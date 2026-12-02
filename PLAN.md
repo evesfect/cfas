@@ -1,16 +1,18 @@
 # unity-orchestration — Implementation Plan
 
-Version 3.1 · 2026-12-01 · Final
+Version 3.2 · 2026-12-02
 
 ---
 
 ## 0. How to use this document
 
 - This is the single source of truth. Each fact is stated once; other sections refer to it by number (e.g. "see §5.3").
+- `AGENTS.md` at the repo root holds the rules every agent working on this repository must follow. It is separate from the game repo's AGENTS.md that agent-kit generates.
 - Coding agents: read §1–§7 before any session, then only your session in §9.
 - **Respect the service boundaries in §3.2.** A change that puts one service's responsibility into another is a plan change: update this document first.
 - Anything not described here is out of scope (§11).
-- Ports, endpoints, file names and command names are defaults. The verification sessions (S01–S02) can change them; when they do, update this document.
+- Ports, endpoints, file names and command names are defaults. When a session finds that something works differently, it updates the affected sections of this plan in the same session. The plan describes only the current design, with no history or superseded options.
+- A session writes a document only when its **Build** line asks for one.
 
 ---
 
@@ -83,7 +85,8 @@ unity-orchestration/
   unity-extensions/   Unity package (installed into the game via git URL), only if needed
   hub/                server/ (Fastify) + web/ (React)
   agent-kit/          policy, skills, CLAUDE.md/AGENTS.md templates, hooks, install script
-  docs/findings/      S01/S02 results
+  docs/findings/      verified Unity CLI and agent CLI behaviour (reference for §5–§6)
+  AGENTS.md           rules for agents working on this repository
   PLAN.md             this document
 ```
 
@@ -466,7 +469,7 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 
 ## 9. Sessions
 
-Format: **Depends** · **Build** · **Done when**. Each session ends with a short note in `docs/` on anything that differs from this plan.
+Format: **Depends** · **Build** · **Done when**.
 
 ### M0 — Ground truth
 
