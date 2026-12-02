@@ -60,6 +60,7 @@ const (
 	TaskApproved     EventType = "task.approved"
 	TaskBlocked      EventType = "task.blocked"
 	TaskClaimed      EventType = "task.claimed"
+	TaskRecovered    EventType = "task.recovered"
 	TaskRejected     EventType = "task.rejected"
 	TaskReleased     EventType = "task.released"
 	TaskScopeChanged EventType = "task.scope_changed"
@@ -132,7 +133,9 @@ type BlockerKind string
 
 // ClaimRequest defines model for ClaimRequest.
 type ClaimRequest struct {
-	Issue int `json:"issue"`
+	// Force Override conflicts (§5.2). Humans only.
+	Force *bool `json:"force,omitempty"`
+	Issue int   `json:"issue"`
 
 	// Mode Mode for the claimed globs (exclusive patterns are always exclusive).
 	Mode    *ScopeMode `json:"mode,omitempty"`
@@ -254,6 +257,9 @@ type ScopeChange struct {
 	Add        *[]ScopeEntry `json:"add,omitempty"`
 	AddSystems *[]string     `json:"addSystems,omitempty"`
 
+	// Force Override conflicts (§5.2). Humans only.
+	Force *bool `json:"force,omitempty"`
+
 	// Remove Globs to remove.
 	Remove *[]string `json:"remove,omitempty"`
 }
@@ -314,6 +320,12 @@ type TaskBlockedData struct {
 // TaskClaimedData defines model for TaskClaimedData.
 type TaskClaimedData struct {
 	Task Task `json:"task"`
+}
+
+// TaskRecoveredData defines model for TaskRecoveredData.
+type TaskRecoveredData struct {
+	From ParticipantId `json:"from"`
+	To   ParticipantId `json:"to"`
 }
 
 // TaskRef defines model for TaskRef.
@@ -797,6 +809,32 @@ func (t *Event_Data) FromTaskStaleData(v TaskStaleData) error {
 
 // MergeTaskStaleData performs a merge with any union data inside the Event_Data, using the provided TaskStaleData
 func (t *Event_Data) MergeTaskStaleData(v TaskStaleData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsTaskRecoveredData returns the union data inside the Event_Data as a TaskRecoveredData
+func (t Event_Data) AsTaskRecoveredData() (TaskRecoveredData, error) {
+	var body TaskRecoveredData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTaskRecoveredData overwrites any union data inside the Event_Data as the provided TaskRecoveredData
+func (t *Event_Data) FromTaskRecoveredData(v TaskRecoveredData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTaskRecoveredData performs a merge with any union data inside the Event_Data, using the provided TaskRecoveredData
+func (t *Event_Data) MergeTaskRecoveredData(v TaskRecoveredData) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

@@ -6,52 +6,118 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/evesfect/unity-orchestration/workreg/internal/api"
 	"github.com/evesfect/unity-orchestration/workreg/internal/config"
+	"github.com/evesfect/unity-orchestration/workreg/internal/git"
 	"github.com/evesfect/unity-orchestration/workreg/internal/server"
 	"github.com/evesfect/unity-orchestration/workreg/internal/store"
 )
 
 var cfg = config.Config{
 	Project: "game",
-	Workreg: config.Workreg{Systems: map[string][]string{
-		"combat": {"Assets/Game/Combat/**"},
-		"ui":     {"Assets/Game/UI/**", "Assets/UI/**"},
-	}},
+	Workreg: config.Workreg{
+		Systems: map[string][]string{
+			"combat": {"Assets/Game/Combat/**"},
+			"ui":     {"Assets/Game/UI/**", "Assets/UI/**"},
+			"audio":  {"Assets/Audio/**"},
+		},
+		Exclusive:       []string{"**/*.unity"},
+		Commit:          config.Commit{Types: []string{"feat", "fix"}},
+		StaleAfterHours: 6,
+	},
 }
 
-var clock = func() time.Time { return time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC) }
+// clock is a settable time source shared by a test and its server.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *clock) Set(t time.Time)     { c.mu.Lock(); defer c.mu.Unlock(); c.now = t }
+func (c *clock) Add(d time.Duration) { c.Set(c.Now().Add(d)) }
 
 type env struct {
 	client *api.ClientWithResponses
 	url    string
+	repo   string
+	srv    *server.Server
+	clock  *clock
 }
 
-// start serves a store at dbPath and returns a client for it; the server and store close with the test.
-func start(t *testing.T, dbPath string) env {
+// start serves a store at dbPath over the git repository repo; the server and store close with the test.
+func start(t *testing.T, dbPath, repo string, waitWindow time.Duration) env {
 	t.Helper()
 	s, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(server.Handler(s, cfg, clock))
-	t.Cleanup(func() { srv.Close(); s.Close() })
-	c, err := api.NewClientWithResponses(srv.URL)
+	c := &clock{now: time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)}
+	srv := server.New(s, cfg, git.New(repo), c.Now)
+	srv.WaitWindow = waitWindow
+	hs := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() { hs.Close(); s.Close() })
+	client, err := api.NewClientWithResponses(hs.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return env{client: c, url: srv.URL}
+	return env{client: client, url: hs.URL, repo: repo, srv: srv, clock: c}
 }
 
-func newEnv(t *testing.T) env {
+// newEnv starts a server whose waits answer "no change yet" after waitWindow (default 2s).
+func newEnv(t *testing.T, waitWindow ...time.Duration) env {
 	t.Helper()
-	return start(t, filepath.Join(t.TempDir(), "workreg.db"))
+	dir := t.TempDir()
+	window := 2 * time.Second
+	if len(waitWindow) > 0 {
+		window = waitWindow[0]
+	}
+	return start(t, filepath.Join(dir, "workreg.db"), newRepo(t), window)
+}
+
+// newRepo creates a git repository with one committed file, README.md.
+func newRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"}, {"config", "user.name", "test"}, {"config", "user.email", "test@example.com"},
+		{"config", "core.autocrlf", "false"},
+	} {
+		gitRun(t, dir, args...)
+	}
+	writeFile(t, dir, "README.md", "game")
+	gitRun(t, dir, "add", "-A")
+	gitRun(t, dir, "commit", "-q", "-m", "init")
+	return dir
+}
+
+func gitRun(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func as(p string) api.Participant { return api.Participant(p) }
@@ -126,7 +192,7 @@ func TestClaimExpandsSystems(t *testing.T) {
 func TestClaimRejectsBadRequests(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	unknown := []string{"audio"}
+	unknown := []string{"network"}
 	r, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XOrchParticipant: as("claude:1")},
 		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &unknown})
 	if err != nil || r.StatusCode() != 400 || errorCode(t, r.Body) != api.ErrorErrorCodeBadRequest {
@@ -165,7 +231,7 @@ func TestListTasksFilters(t *testing.T) {
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
 	claim(t, e, "codex:1", 2, "combat")
-	claim(t, e, "claude:1", 3, "combat")
+	claim(t, e, "claude:1", 3, "audio")
 	r, err := e.client.ReleaseTaskWithResponse(context.Background(), "T3", &api.ReleaseTaskParams{XOrchParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("release T3: %v %s", err, r.Body)
@@ -239,7 +305,7 @@ func TestRelease(t *testing.T) {
 	}
 	h, _ := e.client.TaskHistoryWithResponse(context.Background(), "T1")
 	last := (*h.JSON200)[len(*h.JSON200)-1]
-	if released, err := last.Data.AsTaskReleasedData(); err != nil || last.Type != "task.released" || released.Reverted {
+	if released, err := last.Data.AsTaskReleasedData(); err != nil || last.Type != "task.released" || !released.Reverted {
 		t.Errorf("last event: %s %+v %v", last.Type, released, err)
 	}
 	again, err := e.client.ReleaseTaskWithResponse(context.Background(), "T1", &api.ReleaseTaskParams{XOrchParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
@@ -291,7 +357,7 @@ func TestEventsReplayThenLive(t *testing.T) {
 	if ev := next(); ev.Seq != 2 || *ev.Task != "T2" {
 		t.Fatalf("replayed event: seq %d task %v", ev.Seq, ev.Task)
 	}
-	claim(t, e, "claude:3", 3, "ui")
+	claim(t, e, "claude:3", 3, "audio")
 	if ev := next(); ev.Seq != 3 || *ev.Task != "T3" || ev.Type != "task.claimed" {
 		t.Fatalf("live event: seq %d task %v type %s", ev.Seq, ev.Task, ev.Type)
 	}
@@ -299,12 +365,12 @@ func TestEventsReplayThenLive(t *testing.T) {
 
 func TestStateSurvivesRestart(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "workreg.db")
+	path, repo := filepath.Join(t.TempDir(), "workreg.db"), newRepo(t)
 	s, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(server.Handler(s, cfg, clock))
+	srv := httptest.NewServer(server.New(s, cfg, git.New(repo), time.Now).Handler())
 	first, _ := api.NewClientWithResponses(srv.URL)
 	if r, err := first.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XOrchParticipant: as("claude:1")},
 		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &[]string{"ui"}}); err != nil || r.JSON201 == nil {
@@ -313,7 +379,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	srv.Close()
 	s.Close()
 
-	e := start(t, path)
+	e := start(t, path, repo, 2*time.Second)
 	setState(t, e, "T1", api.TaskStateBlocked)
 	task := claim(t, e, "claude:2", 2, "combat")
 	if task.Id != "T2" {

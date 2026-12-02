@@ -1,5 +1,5 @@
-// Package store persists workreg's participants, tasks and events in SQLite.
-// Every change is written in one transaction together with its event.
+// Package store persists workreg's participants, tasks, holds, edit records and
+// events in SQLite. Each change is written in one transaction together with its event.
 package store
 
 import (
@@ -19,14 +19,28 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/evesfect/unity-orchestration/workreg/internal/api"
+	"github.com/evesfect/unity-orchestration/workreg/internal/scope"
 	"github.com/evesfect/unity-orchestration/workreg/internal/task"
 )
 
-//go:embed schema.sql
-var schema string
+var (
+	//go:embed schema.sql
+	schemaV1 string
+	//go:embed v2.sql
+	schemaV2 string
+	// migrations[i] upgrades a database from user_version i to i+1.
+	migrations = []string{schemaV1, schemaV2}
+)
 
-// ErrNotFound is returned for an unknown task.
+// ErrNotFound is returned for an unknown task or hold.
 var ErrNotFound = errors.New("not found")
+
+// ConflictError lists the other tasks' scope entries a claim or scope change overlaps.
+type ConflictError struct{ Conflicts []api.Conflict }
+
+func (e *ConflictError) Error() string {
+	return fmt.Sprintf("scope overlaps %d entries of other tasks", len(e.Conflicts))
+}
 
 // Store is workreg's database.
 type Store struct {
@@ -35,7 +49,7 @@ type Store struct {
 	subs map[chan struct{}]struct{}
 }
 
-// Open opens or creates the database at path.
+// Open opens or creates the database at path and upgrades its schema.
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
@@ -45,6 +59,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// One connection serializes writes, which makes claims and scope changes atomic.
 	db.SetMaxOpenConns(1)
 	if err := migrate(db); err != nil {
 		db.Close()
@@ -58,28 +73,31 @@ func migrate(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 0 {
-		return nil
+	for ; version < len(migrations); version++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[version]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("schema v%d: %w", version+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", version+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(schema); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
 // Subscribe returns a channel that receives a signal after every committed change.
-// Signals are coalesced: a reader catches up by reading events after its last sequence number.
+// Signals are coalesced: a reader catches up by reading the current state or events.
 func (s *Store) Subscribe() (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	s.mu.Lock()
@@ -119,10 +137,71 @@ func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
 	return nil
 }
 
-// Claim creates a task in implementing with the given scope.
-func (s *Store) Claim(ctx context.Context, project, owner string, issue int, scope []api.ScopeEntry, now time.Time) (api.Task, error) {
+// event is what a task change records.
+type event struct {
+	typ       string
+	attention bool
+	data      any
+}
+
+// change runs fn on an existing task inside a transaction, then reloads the task
+// and records fn's event. fn returns no event when nothing should be recorded.
+func (s *Store) change(ctx context.Context, id, by string, now time.Time, fn func(tx *sql.Tx, seq int64, t api.Task) (*event, error)) (api.Task, error) {
 	var t api.Task
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		seq, err := lookup(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if t, err = load(ctx, tx, seq); err != nil {
+			return err
+		}
+		if by != "" {
+			if err := register(ctx, tx, by, now); err != nil {
+				return err
+			}
+		}
+		ev, err := fn(tx, seq, t)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET updated_at = ? WHERE seq = ?`, stamp(now), seq); err != nil {
+			return err
+		}
+		if t, err = load(ctx, tx, seq); err != nil {
+			return err
+		}
+		if ev == nil {
+			return nil
+		}
+		return appendEvent(ctx, tx, now, ev.typ, t.Project, t.Id, ev.attention, ev.data)
+	})
+	return t, err
+}
+
+// move changes a task's state after checking the §4.1 transition. Leaving failed
+// clears the rejection feedback, and any state change clears the stale flag.
+func move(ctx context.Context, tx *sql.Tx, seq int64, t api.Task, to task.State) error {
+	if err := task.Transition(task.State(t.State), to, t.CommitInfo != nil); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE tasks SET state = ?, stale = 0,
+		rejection = CASE WHEN ? = 'failed' THEN rejection ELSE NULL END WHERE seq = ?`, to, to, seq)
+	return err
+}
+
+// Claim creates a task in implementing. Unless force is set, a scope that overlaps
+// another active task's scope is refused with a ConflictError.
+func (s *Store) Claim(ctx context.Context, project, owner string, issue int, entries []api.ScopeEntry, force bool, now time.Time) (api.Task, error) {
+	var t api.Task
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if !force {
+			if conflicts, err := conflicts(ctx, tx, entries, 0); err != nil {
+				return err
+			} else if len(conflicts) > 0 {
+				return &ConflictError{conflicts}
+			}
+		}
 		if err := register(ctx, tx, owner, now); err != nil {
 			return err
 		}
@@ -136,83 +215,405 @@ func (s *Store) Claim(ctx context.Context, project, owner string, issue int, sco
 		if err != nil {
 			return err
 		}
-		for _, e := range scope {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO scope_entries(task_seq, glob, mode, system) VALUES(?, ?, ?, ?)`,
-				seq, e.Glob, e.Mode, e.System); err != nil {
-				return err
-			}
+		if err := insertEntries(ctx, tx, seq, entries); err != nil {
+			return err
 		}
 		if t, err = load(ctx, tx, seq); err != nil {
 			return err
 		}
-		return appendEvent(ctx, tx, now, "task.claimed", t, api.TaskClaimedData{Task: t})
+		return appendEvent(ctx, tx, now, "task.claimed", project, t.Id, false, api.TaskClaimedData{Task: t})
 	})
 	return t, err
+}
+
+// Conflicts reports the other active tasks' entries that the given entries overlap (a dry run).
+func (s *Store) Conflicts(ctx context.Context, entries []api.ScopeEntry) ([]api.Conflict, error) {
+	return conflicts(ctx, s.db, entries, 0)
+}
+
+// ChangeScope adds and removes scope entries of an active task, refusing overlaps unless forced.
+func (s *Store) ChangeScope(ctx context.Context, id string, add []api.ScopeEntry, remove []string, force bool, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if !task.State(t.State).Active() {
+			return nil, fmt.Errorf("%w: task %s is %s", task.ErrInvalidTransition, t.Id, t.State)
+		}
+		if !force {
+			if conflicts, err := conflicts(ctx, tx, add, seq); err != nil {
+				return nil, err
+			} else if len(conflicts) > 0 {
+				return nil, &ConflictError{conflicts}
+			}
+		}
+		for _, g := range remove {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM scope_entries WHERE task_seq = ? AND glob = ?`, seq, g); err != nil {
+				return nil, err
+			}
+		}
+		if err := insertEntries(ctx, tx, seq, add); err != nil {
+			return nil, err
+		}
+		after, err := load(ctx, tx, seq)
+		return &event{"task.scope_changed", false, api.TaskScopeChangedData{Scope: after.Scope}}, err
+	})
 }
 
 // ChangeState moves a task to another state following the §4.1 transitions.
 // A ref given on the move to awaiting-approval is kept as the task's test reference.
 func (s *Store) ChangeState(ctx context.Context, id string, to task.State, note, ref, by string, now time.Time) (api.Task, error) {
-	var t api.Task
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		seq, err := lookup(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if t, err = load(ctx, tx, seq); err != nil {
-			return err
-		}
-		from := task.State(t.State)
-		if err := task.Transition(from, to, t.CommitInfo != nil); err != nil {
-			return err
-		}
-		if err := register(ctx, tx, by, now); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state = ?, updated_at = ? WHERE seq = ?`, to, stamp(now), seq); err != nil {
-			return err
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if err := move(ctx, tx, seq, t, to); err != nil {
+			return nil, err
 		}
 		if to == task.AwaitingApproval && ref != "" {
 			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET test_ref = ? WHERE seq = ?`, ref, seq); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		if t, err = load(ctx, tx, seq); err != nil {
-			return err
-		}
-		return appendEvent(ctx, tx, now, "task.state_changed", t, api.TaskStateChangedData{
-			From: api.TaskState(from), To: api.TaskState(to), Note: optional(note), Ref: optional(ref),
-		})
+		// Reaching awaiting-approval is the one state change that needs a human (§3.6).
+		return &event{"task.state_changed", to == task.AwaitingApproval, api.TaskStateChangedData{
+			From: t.State, To: api.TaskState(to), Note: optional(note), Ref: optional(ref),
+		}}, nil
 	})
-	return t, err
+}
+
+// SetCommitInfo stores the task's commit type, summary and notes.
+func (s *Store) SetCommitInfo(ctx context.Context, id string, info api.CommitInfo, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if !task.State(t.State).Active() {
+			return nil, fmt.Errorf("%w: task %s is %s", task.ErrInvalidTransition, t.Id, t.State)
+		}
+		raw, err := json.Marshal(info)
+		if err != nil {
+			return nil, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE tasks SET commit_info = ? WHERE seq = ?`, raw, seq)
+		return nil, err
+	})
+}
+
+// Block moves a task to blocked with a reason or a question; questions need a human (§5.10).
+func (s *Store) Block(ctx context.Context, id string, b api.Blocker, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if err := move(ctx, tx, seq, t, task.Blocked); err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET blocker = ?, unblock_pending = 0 WHERE seq = ?`, raw, seq); err != nil {
+			return nil, err
+		}
+		return &event{"task.blocked", b.Kind == api.Question, api.TaskBlockedData{Blocker: b}}, nil
+	})
+}
+
+// Unblock returns a blocked task to implementing and keeps any answer. When someone
+// other than the owner unblocks it, the owner's agent is waiting, so its wait reports it.
+func (s *Store) Unblock(ctx context.Context, id, answer, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if err := move(ctx, tx, seq, t, task.Implementing); err != nil {
+			return nil, err
+		}
+		b := api.Blocker{}
+		if t.Blocker != nil {
+			b = *t.Blocker
+		}
+		b.Answer = optional(answer)
+		raw, err := json.Marshal(b)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET blocker = ?, unblock_pending = ? WHERE seq = ?`,
+			raw, api.ParticipantId(by) != t.Owner, seq); err != nil {
+			return nil, err
+		}
+		return &event{"task.unblocked", false, api.TaskUnblockedData{Answer: optional(answer)}}, nil
+	})
+}
+
+// Reject moves a task awaiting approval to failed and keeps the feedback for its agent.
+func (s *Store) Reject(ctx context.Context, id, feedback, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if t.State != api.TaskStateAwaitingApproval {
+			return nil, fmt.Errorf("%w: task %s is %s, not awaiting-approval", task.ErrInvalidTransition, t.Id, t.State)
+		}
+		if err := move(ctx, tx, seq, t, task.Failed); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET rejection = ? WHERE seq = ?`, feedback, seq); err != nil {
+			return nil, err
+		}
+		return &event{"task.rejected", false, api.TaskRejectedData{Feedback: feedback, RejectedBy: api.ParticipantId(by)}}, nil
+	})
+}
+
+// Approve moves a task awaiting approval to done with the hash of its commit.
+func (s *Store) Approve(ctx context.Context, id, hash, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if err := move(ctx, tx, seq, t, task.Done); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET commit_hash = ? WHERE seq = ?`, hash, seq); err != nil {
+			return nil, err
+		}
+		return &event{"task.approved", false, api.TaskApprovedData{Commit: hash, ApprovedBy: api.ParticipantId(by)}}, nil
+	})
 }
 
 // Release moves a task to released, which frees its scope.
 func (s *Store) Release(ctx context.Context, id, by string, reverted bool, now time.Time) (api.Task, error) {
-	var t api.Task
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if err := move(ctx, tx, seq, t, task.Released); err != nil {
+			return nil, err
+		}
+		return &event{"task.released", false, api.TaskReleasedData{Reverted: reverted}}, nil
+	})
+}
+
+// Recover hands an active task to another participant.
+func (s *Store) Recover(ctx context.Context, id, to, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if !task.State(t.State).Active() {
+			return nil, fmt.Errorf("%w: task %s is %s", task.ErrInvalidTransition, t.Id, t.State)
+		}
+		if err := register(ctx, tx, to, now); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner = ?, stale = 0 WHERE seq = ?`, to, seq); err != nil {
+			return nil, err
+		}
+		return &event{"task.recovered", false, api.TaskRecoveredData{From: t.Owner, To: api.ParticipantId(to)}}, nil
+	})
+}
+
+// SetStale records whether a task is stale; becoming stale records a task.stale event.
+func (s *Store) SetStale(ctx context.Context, id string, stale bool, since, now time.Time) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
 		seq, err := lookup(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if t, err = load(ctx, tx, seq); err != nil {
+		res, err := tx.ExecContext(ctx, `UPDATE tasks SET stale = ? WHERE seq = ? AND stale != ?`, stale, seq, stale)
+		if err != nil {
 			return err
 		}
-		if err := task.Transition(task.State(t.State), task.Released, t.CommitInfo != nil); err != nil {
+		if n, _ := res.RowsAffected(); n == 0 || !stale {
+			return nil
+		}
+		t, err := load(ctx, tx, seq)
+		if err != nil {
 			return err
 		}
+		return appendEvent(ctx, tx, now, "task.stale", t.Project, t.Id, true, api.TaskStaleData{Since: since})
+	})
+}
+
+// Wake reports whether a task needs its agent now (§5.7). It signals no subscribers,
+// because waits re-check on every signal. An unblock is reported to one wait only.
+func (s *Store) Wake(ctx context.Context, id string) (task.WakeResult, bool, error) {
+	seq, err := lookup(ctx, s.db, id)
+	if err != nil {
+		return task.WakeResult{}, false, err
+	}
+	var (
+		state              task.State
+		rejection, blocker sql.NullString
+		pending            bool
+	)
+	if err := s.db.QueryRowContext(ctx, `SELECT state, rejection, blocker, unblock_pending FROM tasks WHERE seq = ?`, seq).
+		Scan(&state, &rejection, &blocker, &pending); err != nil {
+		return task.WakeResult{}, false, err
+	}
+	answer := ""
+	if pending && blocker.Valid {
+		var b api.Blocker
+		if err := json.Unmarshal([]byte(blocker.String), &b); err != nil {
+			return task.WakeResult{}, false, err
+		}
+		if b.Answer != nil {
+			answer = *b.Answer
+		}
+	}
+	w, ok := task.Wake(id, state, rejection.String, pending, answer)
+	if ok && w.Reason == task.WakeAnswered {
+		// Only the wait that clears the flag reports the unblock.
+		res, err := s.db.ExecContext(ctx, `UPDATE tasks SET unblock_pending = 0 WHERE seq = ? AND unblock_pending = 1`, seq)
+		if err != nil {
+			return task.WakeResult{}, false, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return task.WakeResult{}, false, nil
+		}
+	}
+	return w, ok, nil
+}
+
+// Owned is one scope entry of an active task.
+type Owned struct {
+	Task  api.TaskRef
+	Entry api.ScopeEntry
+}
+
+// ActiveEntries lists the scope entries of all active tasks, oldest task first.
+func (s *Store) ActiveEntries(ctx context.Context) ([]Owned, error) {
+	return activeEntries(ctx, s.db, 0)
+}
+
+func activeEntries(ctx context.Context, q querier, exceptSeq int64) ([]Owned, error) {
+	rows, err := q.QueryContext(ctx, `SELECT t.seq, t.issue, t.owner, e.glob, e.mode, e.system
+		FROM scope_entries e JOIN tasks t ON t.seq = e.task_seq
+		WHERE t.state NOT IN ('done', 'released') AND t.seq != ? ORDER BY t.seq, e.rowid`, exceptSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var owned []Owned
+	for rows.Next() {
+		var (
+			o      Owned
+			seq    int64
+			system sql.NullString
+		)
+		if err := rows.Scan(&seq, &o.Task.Issue, &o.Task.Owner, &o.Entry.Glob, &o.Entry.Mode, &system); err != nil {
+			return nil, err
+		}
+		o.Task.Id = fmt.Sprintf("T%d", seq)
+		if system.Valid {
+			o.Entry.System = &system.String
+		}
+		owned = append(owned, o)
+	}
+	return owned, rows.Err()
+}
+
+func conflicts(ctx context.Context, q querier, entries []api.ScopeEntry, exceptSeq int64) ([]api.Conflict, error) {
+	others, err := activeEntries(ctx, q, exceptSeq)
+	if err != nil {
+		return nil, err
+	}
+	found := []api.Conflict{}
+	for _, e := range entries {
+		for _, o := range others {
+			if scope.Conflict(scope.Entry{Glob: e.Glob, Mode: scope.Mode(e.Mode)}, scope.Entry{Glob: o.Entry.Glob, Mode: scope.Mode(o.Entry.Mode)}) {
+				found = append(found, api.Conflict{Glob: e.Glob, OtherGlob: o.Entry.Glob, Task: o.Task})
+			}
+		}
+	}
+	return found, nil
+}
+
+func insertEntries(ctx context.Context, tx *sql.Tx, seq int64, entries []api.ScopeEntry) error {
+	for _, e := range entries {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO scope_entries(task_seq, glob, mode, system) VALUES(?, ?, ?, ?)`,
+			seq, e.Glob, e.Mode, e.System); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PlaceHold stores a write-hold.
+func (s *Store) PlaceHold(ctx context.Context, project string, req api.HoldRequest, by string, now time.Time) (api.Hold, error) {
+	var h api.Hold
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		if err := register(ctx, tx, by, now); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state = ?, updated_at = ? WHERE seq = ?`, task.Released, stamp(now), seq); err != nil {
+		paths, _ := json.Marshal(req.Paths)
+		exempt := []string{}
+		if req.ExemptTasks != nil {
+			exempt = *req.ExemptTasks
+		}
+		exemptRaw, _ := json.Marshal(exempt)
+		res, err := tx.ExecContext(ctx, `INSERT INTO holds(paths, reason, expires_at, exempt, placed_by) VALUES(?, ?, ?, ?, ?)`,
+			paths, req.Reason, stamp(req.ExpiresAt), exemptRaw, by)
+		if err != nil {
 			return err
 		}
-		if t, err = load(ctx, tx, seq); err != nil {
+		seq, err := res.LastInsertId()
+		if err != nil {
 			return err
 		}
-		return appendEvent(ctx, tx, now, "task.released", t, api.TaskReleasedData{Reverted: reverted})
+		h = api.Hold{Id: fmt.Sprintf("H%d", seq), Paths: req.Paths, Reason: req.Reason, ExpiresAt: req.ExpiresAt.UTC(),
+			ExemptTasks: &exempt, PlacedBy: api.ParticipantId(by)}
+		return appendEvent(ctx, tx, now, "hold.placed", project, "", false, api.HoldPlacedData{Hold: h})
 	})
-	return t, err
+	return h, err
+}
+
+// LiftHold removes a write-hold.
+func (s *Store) LiftHold(ctx context.Context, project, id string, now time.Time) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		n, ok := strings.CutPrefix(id, "H")
+		seq, err := strconv.ParseInt(n, 10, 64)
+		if !ok || err != nil {
+			return ErrNotFound
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM holds WHERE seq = ?`, seq)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return appendEvent(ctx, tx, now, "hold.lifted", project, "", false, api.HoldLiftedData{HoldId: id})
+	})
+}
+
+// Holds lists the holds that have not expired.
+func (s *Store) Holds(ctx context.Context, now time.Time) ([]api.Hold, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, paths, reason, expires_at, exempt, placed_by FROM holds WHERE expires_at > ? ORDER BY seq`, stamp(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	holds := []api.Hold{}
+	for rows.Next() {
+		var (
+			h                        api.Hold
+			seq                      int64
+			paths, exempt, expiresAt string
+		)
+		if err := rows.Scan(&seq, &paths, &h.Reason, &expiresAt, &exempt, &h.PlacedBy); err != nil {
+			return nil, err
+		}
+		h.Id = fmt.Sprintf("H%d", seq)
+		if h.ExpiresAt, err = time.Parse(time.RFC3339Nano, expiresAt); err != nil {
+			return nil, err
+		}
+		var ex []string
+		if err := json.Unmarshal([]byte(paths), &h.Paths); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(exempt), &ex); err != nil {
+			return nil, err
+		}
+		h.ExemptTasks = &ex
+		holds = append(holds, h)
+	}
+	return holds, rows.Err()
+}
+
+// RecordEdit records that a participant edited a path.
+func (s *Store) RecordEdit(ctx context.Context, path, participant string, now time.Time) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if err := register(ctx, tx, participant, now); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO edits(path, participant, at) VALUES(?, ?, ?)`, path, participant, stamp(now))
+		return err
+	})
+}
+
+// LastEditor returns the participant that last recorded an edit of path, or "".
+func (s *Store) LastEditor(ctx context.Context, path string) (string, error) {
+	var p string
+	err := s.db.QueryRowContext(ctx, `SELECT participant FROM edits WHERE path = ? ORDER BY rowid DESC LIMIT 1`, path).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return p, err
 }
 
 // Task returns one task.
@@ -279,7 +680,7 @@ func (s *Store) Events(ctx context.Context, after int64, taskID string) ([]api.E
 		if e.Ts, err = time.Parse(time.RFC3339Nano, ts); err != nil {
 			return nil, err
 		}
-		if tid.Valid {
+		if tid.Valid && tid.String != "" {
 			e.Task = &tid.String
 		}
 		if err := e.Data.UnmarshalJSON(data); err != nil {
@@ -316,8 +717,8 @@ func load(ctx context.Context, q querier, seq int64) (api.Task, error) {
 		commitInfo, blocker, testRef, hash sql.NullString
 	)
 	err := q.QueryRowContext(ctx,
-		`SELECT project, issue, owner, state, commit_info, blocker, test_ref, commit_hash, created_at, updated_at FROM tasks WHERE seq = ?`, seq).
-		Scan(&t.Project, &t.Issue, &t.Owner, &t.State, &commitInfo, &blocker, &testRef, &hash, &created, &updated)
+		`SELECT project, issue, owner, state, commit_info, blocker, test_ref, commit_hash, stale, created_at, updated_at FROM tasks WHERE seq = ?`, seq).
+		Scan(&t.Project, &t.Issue, &t.Owner, &t.State, &commitInfo, &blocker, &testRef, &hash, &t.Stale, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Task{}, ErrNotFound
 	} else if err != nil {
@@ -376,13 +777,13 @@ func register(ctx context.Context, tx *sql.Tx, id string, now time.Time) error {
 	return err
 }
 
-func appendEvent(ctx context.Context, tx *sql.Tx, now time.Time, typ string, t api.Task, data any) error {
+func appendEvent(ctx context.Context, tx *sql.Tx, now time.Time, typ, project, taskID string, attention bool, data any) error {
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO events(ts, type, project, task, attention, data) VALUES(?, ?, ?, ?, 0, ?)`,
-		stamp(now), typ, t.Project, t.Id, raw)
+	_, err = tx.ExecContext(ctx, `INSERT INTO events(ts, type, project, task, attention, data) VALUES(?, ?, ?, ?, ?, ?)`,
+		stamp(now), typ, project, nullable(taskID), attention, raw)
 	return err
 }
 
@@ -393,4 +794,11 @@ func optional(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

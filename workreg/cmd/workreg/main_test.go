@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/evesfect/unity-orchestration/workreg/internal/config"
+	"github.com/evesfect/unity-orchestration/workreg/internal/git"
 	"github.com/evesfect/unity-orchestration/workreg/internal/server"
 	"github.com/evesfect/unity-orchestration/workreg/internal/store"
 )
@@ -29,7 +30,7 @@ func TestClaimThenShow(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Project: "game", Workreg: config.Workreg{Systems: map[string][]string{"ui": {"Assets/UI/**"}}}}
-	srv := httptest.NewServer(server.Handler(s, cfg, time.Now))
+	srv := httptest.NewServer(server.New(s, cfg, git.New(t.TempDir()), time.Now).Handler())
 	t.Cleanup(func() { srv.Close(); s.Close() })
 	env := func(string) string { return "" }
 
