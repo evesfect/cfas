@@ -144,7 +144,8 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 - **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error, `2` conflict/denied/held and `3` timeout. The CLI is a thin REST client, and `serve` runs the service.
 - **Identity:** the participant ID comes from env `ORCH_ID` (`human:<name>`, `claude:<n>`, `codex:<n>`) or `--as`. The hub sets it for the sessions it launches. A participant is registered the first time it is used.
 - **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database.
-- **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The hub generates its TypeScript types and mock servers from them.
+- **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The Go services generate their server types and interfaces from them with `oapi-codegen` (generated code is committed); the hub generates its TypeScript types and mock servers from them.
+- **Go services:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3` for `orchestration.yaml`; `github.com/bmatcuk/doublestar/v4` for scope globs; git through the `git` command. Domain rules (state machines, conflicts, the barrier, turns, error attribution) are plain functions without I/O.
 - **`orchestration.yaml`** (each service reads only its own sections):
 
 ```yaml
@@ -471,12 +472,12 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S02 · Agent CLI verification** — done. Results are in §5.7 and §6.4–§6.5; reference and sample hooks in `docs/findings/`.
 
-**S03 · Repository skeleton and contracts**
+**S03 · Contracts and Go skeletons**
 - **Depends:** —
 - **Build:**
-  - Monorepo skeleton (§3.3) with lint/test CI per module.
-  - Full OpenAPI contracts and event schemas for `workreg` and `unityval` (§6.1–6.2).
-- **Done when:** the contracts pass linting and respect §3.2 (no endpoint gives one service another's responsibility); CI passes for each module.
+  - Full OpenAPI contracts and event schemas for `workreg` and `unityval` (§6.1–6.2), with a lint CI.
+  - Go module skeletons for `workreg` and `unityval` (§3.3, §3.6), with format, vet and test CI per module.
+- **Done when:** the contracts pass linting and respect §3.2 (no endpoint gives one service another's responsibility); CI passes for the contracts and each Go module.
 
 ### M1 — Coordinated agents
 
@@ -496,7 +497,7 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S06 · Hub foundation and UI design**
 - **Depends:** S03
-- **Build:** server and web skeleton (§6.4), SQLite, typed clients and mock servers from `contracts/`, SSE fan-in to one browser WebSocket, a service-health page. Decide the component library and page layouts here.
+- **Build:** `hub/` with server and web skeleton (§6.4) and its lint/test CI, SQLite, typed clients and mock servers from `contracts/`, SSE fan-in to one browser WebSocket, a service-health page. Decide the component library and page layouts here.
 - **Done when:** the hub shows live events from the mocks and from real services when they are running, and recovers when a service restarts.
 
 **S07 · Terminals**
