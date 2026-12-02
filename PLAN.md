@@ -141,10 +141,10 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 - **REST:** JSON. Errors use the form `{"error":{"code":"...","message":"..."}}`.
 - **Events:** each service exposes `GET /events?since=<seq>` as Server-Sent Events, with the envelope `{seq, ts, type, project, task?, data}`. `seq` is persisted, so consumers resume after a restart without losing events.
 - **Human-attention events** (e.g. a round is waiting for "Run now", a question was asked, a task is awaiting approval) are marked `attention: true`. The hub shows them. A service can also run an optional `notifyCommand` from `orchestration.yaml` for them, for example to show a desktop notification.
-- **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error and `2` conflict/denied/held. The CLI is a thin REST client, and `serve` runs the service.
+- **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error and `2` conflict/denied/held. The CLI is a thin REST client, and `serve` runs the service. The CLI finds its service with `--url` or the env `WORKREG_URL` / `UNITYVAL_URL`, defaulting to the local port.
 - **Identity:** the participant ID comes from env `ORCH_ID` (`human:<name>`, `claude:<n>`, `codex:<n>`) or `--as`. The hub sets it for the sessions it launches. A participant is registered the first time it is used.
-- **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database.
-- **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The Go services generate their server types and interfaces from them with `oapi-codegen` (generated code is committed); the hub generates its TypeScript types and mock servers from them.
+- **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database. Each service keeps its database in the per-user application data folder (`%LOCALAPPDATA%\unity-orchestration\` on Windows), overridable with `--data`; the game repo holds only configuration. A service finds the game repo with `serve --repo <path>`.
+- **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The Go services generate their server types and interfaces, and the client their CLI uses, from them with `oapi-codegen` (generated code is committed; CI fails if it differs from the contract); the hub generates its TypeScript types and mock servers from them.
 - **Go services:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3` for `orchestration.yaml`; `github.com/bmatcuk/doublestar/v4` for scope globs; git through the `git` command. Domain rules (state machines, conflicts, the barrier, turns, error attribution) are plain functions without I/O.
 - **`orchestration.yaml`** (each service reads only its own sections):
 
@@ -194,7 +194,9 @@ unityval:
 | `done` | Approved, committed, scope released | Done |
 | `released` | Scope released without completion (abandoned or recovered) | Ready |
 
-Transitions: `implementing ⇄ blocked`, `implementing → awaiting-test → testing → {failed | awaiting-approval}`, `awaiting-test → failed` (compile or setup errors), `failed → implementing`, `awaiting-approval → {done | failed}`, and any state `→ released`. Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope until `done` or `released`.
+Task IDs are `T` followed by a number (`T1`, `T2`, …).
+
+Transitions: `implementing ⇄ blocked`, `implementing → awaiting-test → testing → {failed | awaiting-approval}`, `awaiting-test → failed` (compile or setup errors), `awaiting-test → implementing` (readiness withdrawn), `testing → awaiting-test` (emergency stop, §5.4), `failed → implementing`, `awaiting-approval → {done | failed}`, and any state except `done` and `released` `→ released`. Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope until `done` or `released`.
 
 ### 4.2 Round (owned by `unityval`)
 
