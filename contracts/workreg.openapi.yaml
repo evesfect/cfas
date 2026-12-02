@@ -547,7 +547,7 @@ components:
   schemas:
     ParticipantId:
       type: string
-      pattern: "^(human|claude|codex):[A-Za-z0-9._-]+$"
+      pattern: "^(human|claude|codex|service):[A-Za-z0-9._-]+$"
 
     Project:
       type: object
@@ -588,10 +588,18 @@ components:
           description: Mode for the claimed globs (exclusive patterns are always exclusive).
           allOf: [{ $ref: "#/components/schemas/ScopeMode" }]
           default: write
+        force:
+          type: boolean
+          default: false
+          description: Override conflicts (§5.2). Humans only.
 
     ScopeChange:
       type: object
       properties:
+        force:
+          type: boolean
+          default: false
+          description: Override conflicts (§5.2). Humans only.
         add:
           type: array
           items: { $ref: "#/components/schemas/ScopeEntry" }
@@ -795,6 +803,7 @@ components:
             - task.rejected
             - task.released
             - task.stale
+            - task.recovered
             - hold.placed
             - hold.lifted
         project: { type: string }
@@ -812,6 +821,7 @@ components:
             - $ref: "#/components/schemas/TaskRejectedData"
             - $ref: "#/components/schemas/TaskReleasedData"
             - $ref: "#/components/schemas/TaskStaleData"
+            - $ref: "#/components/schemas/TaskRecoveredData"
             - $ref: "#/components/schemas/HoldPlacedData"
             - $ref: "#/components/schemas/HoldLiftedData"
 
@@ -863,6 +873,12 @@ components:
         reverted:
           type: boolean
           description: Whether the task's changed files were reverted.
+    TaskRecoveredData:
+      type: object
+      required: [from, to]
+      properties:
+        from: { $ref: "#/components/schemas/ParticipantId" }
+        to: { $ref: "#/components/schemas/ParticipantId" }
     TaskStaleData:
       type: object
       required: [since]

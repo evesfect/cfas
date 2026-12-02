@@ -294,7 +294,7 @@ components:
   schemas:
     ParticipantId:
       type: string
-      pattern: "^(human|claude|codex):[A-Za-z0-9._-]+$"
+      pattern: "^(human|claude|codex|service):[A-Za-z0-9._-]+$"
 
     Priority:
       type: string
