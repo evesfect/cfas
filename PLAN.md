@@ -142,7 +142,7 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 - **Events:** each service exposes `GET /events?since=<seq>` as Server-Sent Events, with the envelope `{seq, ts, type, project, task?, data}`. `seq` is persisted, so consumers resume after a restart without losing events.
 - **Human-attention events** (e.g. a round is waiting for "Run now", a question was asked, a task is awaiting approval) are marked `attention: true`. The hub shows them. A service can also run an optional `notifyCommand` from `orchestration.yaml` for them, for example to show a desktop notification.
 - **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error and `2` conflict/denied/held. The CLI is a thin REST client, and `serve` runs the service. The CLI finds its service with `--url` or the env `WORKREG_URL` / `UNITYVAL_URL`, defaulting to the local port.
-- **Identity:** the participant ID comes from env `ORCH_ID` (`human:<name>`, `claude:<n>`, `codex:<n>`) or `--as`. The hub sets it for the sessions it launches. A participant is registered the first time it is used.
+- **Identity:** the participant ID comes from env `ORCH_ID` (`human:<name>`, `claude:<n>`, `codex:<n>`) or `--as`. The hub sets it for the sessions it launches. Services call other services as `service:<name>` (e.g. `unityval` as `service:unityval`). A participant is registered the first time it is used.
 - **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database. Each service keeps its database in the per-user application data folder (`%LOCALAPPDATA%\unity-orchestration\` on Windows), overridable with `--data`; the game repo holds only configuration. A service finds the game repo with `serve --repo <path>`.
 - **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The Go services generate their server types and interfaces, and the client their CLI uses, from them with `oapi-codegen` (generated code is committed; CI fails if it differs from the contract); the hub generates its TypeScript types and mock servers from them.
 - **Go services:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3` for `orchestration.yaml`; `github.com/bmatcuk/doublestar/v4` for scope globs; git through the `git` command. Domain rules (state machines, conflicts, the barrier, turns, error attribution) are plain functions without I/O.
@@ -243,9 +243,10 @@ This is the shared policy. CLAUDE.md, AGENTS.md and the skills are generated fro
 
 ### 5.2 Scopes and conflicts (`workreg`)
 
-- A scope is a set of path globs, each with a mode: `write`, `exclusive` or `read`. Systems expand to globs through `orchestration.yaml`. `.meta` files follow their asset, and paths that match `exclusive` patterns are always exclusive.
+- A scope is a set of path globs, each with a mode: `write`, `exclusive` or `read`. Systems expand to globs through `orchestration.yaml`. `.meta` files follow their asset, paths that match `exclusive` patterns are always exclusive, and paths compare case-insensitively.
 - **Conflict rules:** two `write` globs that overlap conflict. `exclusive` conflicts with any write. `read` never conflicts; overlapping holders are only shown as watchers. Globs are treated as overlapping if the literal prefix of one is a prefix of the other's. This is conservative, and false positives are acceptable.
-- Claims and scope additions are atomic (one SQLite transaction). A conflict returns exit code 2 with the holders and their issues. A human resolves it by overriding, waiting or re-splitting the issue.
+- Claims and scope additions are atomic (one SQLite transaction). A conflict returns exit code 2 with the holders and their issues. A human resolves it by overriding (`--force`), waiting or re-splitting the issue.
+- **Human-only actions:** only `human:` participants may force a claim or scope change, answer a question, approve, reject or recover a task; `workreg` refuses these from agents and services.
 - **Scope audit**, which runs on `describe` and is also available as `workreg audit`: changed files from `git status` are matched against active scopes. Files changed in another task's scope are reported as conflicts. Unowned changed files are attributed using the PostToolUse edit records (§6.5) where they exist; otherwise they are reported as "unattributed".
 - **Owner of a path:** the task whose write scope contains it. Write scopes cannot overlap, so a path has at most one owner (`workreg owner <path>`).
 - **Write-holds** are generic: any client can place a hold on a set of paths with a reason, a time limit and a list of exempt tasks. `workreg hold-check <path>`, which agent hooks call, refuses a write to a held path unless the path's owner is exempt; a path no task owns is refused while held. `unityval` is the client that uses holds (§5.3).
@@ -307,7 +308,7 @@ An agent uses credits only while it is taking a turn of its CLI. After declaring
 |---|---|---|
 | `testing` | The task moved to `testing` (set by `unityval`) | What to test: the issue's "How to test" |
 | `failed` | Compile or setup errors (set by `unityval`), or a human rejected the task | `unityval result T` or the feedback text |
-| `answered` | A human answered the agent's question | The answer text |
+| `answered` | Someone other than the owner unblocked the task, usually answering its question | The answer text, or that it may continue |
 | `done` / `released` | Approved and committed, or released | Stop |
 
 The agent starts `workreg wait T` and ends its turn while it runs, so waiting costs nothing; the agent takes one short turn when the wait returns. This covers the whole task lifetime, including turns, approval and rejection.
@@ -339,7 +340,7 @@ Approved-by: <human-participant-id>
 ```
 
 - `type` is one of `workreg.commit.types`.
-- `system` is the task's primary system.
+- `system` is the task's primary system; a task claimed only by paths has none, and its subject omits `(<system>)`.
 - `summary` is imperative and at most 72 characters (`describe` rejects longer ones).
 - The test reference is an opaque string that `unityval` attaches when it moves the task to `awaiting-approval` (e.g. `round 12, turn 2`). `workreg` does not interpret it.
 
@@ -365,9 +366,9 @@ Behaviour is defined in §4–§5. This section lists only the interfaces.
 |---|---|
 | `serve` | — |
 | `list [--active] [--mine]` / `show T` | `GET /projects`, `GET /tasks?active=1`, `GET /tasks/:id` |
-| `claim --issue N --systems/--paths [--mode]` | `POST /tasks` |
+| `claim --issue N --systems/--paths [--mode] [--force]` | `POST /tasks` |
 | `conflicts --systems/--paths` (dry run) | `POST /conflicts/check` |
-| `scope add\|remove T ...` | `PATCH /tasks/:id/scope` |
+| `scope add T --systems/--paths [--force]` / `scope remove T <glob>...` | `PATCH /tasks/:id/scope` |
 | `status T <state> [--note] [--ref]` | `PATCH /tasks/:id/state` |
 | `describe T --type --summary --notes` | `PUT /tasks/:id/commit-info` |
 | `wait T` | `GET /tasks/:id/wait` (long-poll) |
