@@ -30,3 +30,7 @@
 - Test logic and contracts, not code the compiler or the code generator already guarantees: no tests for generated code, flag parsing, logging or plain accessors.
 - Keep tests fast: no sleeps; time comes from an injected clock; waiting is tested with channels; tests run in parallel.
 - Use real SQLite and real git in temporary folders; never a real Unity Editor in automated tests.
+
+## Proposals
+
+- Before recommending an option, weigh the real alternatives against the plan on their merits, and name any gap in the plan instead of filling it by analogy with other tools.
