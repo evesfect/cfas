@@ -11,3 +11,14 @@
 - docs/development.md documents the product's requirements, setup, build and run steps for code that exists in this repo; update it only when those change.
 - Use TODO comments only for actionable follow-up work; include an issue reference when available.
 - Follow Ponytail approach: make the smallest complete change, use best code practices, and do not add documentation that does not help a caller, maintainer, or user.
+
+## Commits
+
+- Commit only when the user asks, and do not offer or prompt to commit otherwise. Never push, amend or rebase unless asked.
+- When asked to commit, first propose the commits: each subject with the files or changes it contains, and its exact body if it has one, shown apart from that description. Commit only after the user approves or adjusts the proposal.
+- One commit per finished change. Separate changes go in separate commits; unrelated changes stay out.
+- Subject: `<type>(<scope>): <summary>`, in the imperative, saying what the commit does.
+  - Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`.
+  - Scope: the component (`workreg`, `unityval`, `hub`, `agent-kit`, `unity-extensions`, `contracts`) or `plan`. Omit it when the change spans several.
+- Add a body only for what the subject and diff don't show, such as the reason for a decision. No narrative of how the work went.
+- Stage files by path. Never commit secrets, local settings or scratch output.
