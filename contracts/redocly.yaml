@@ -6,3 +6,5 @@ rules:
   info-license: off
   # Listing endpoints and the event stream have no client errors to describe.
   operation-4xx-response: off
+  # The hub's WebSocket answers 101 Switching Protocols, not a 2xx.
+  operation-2xx-response: off

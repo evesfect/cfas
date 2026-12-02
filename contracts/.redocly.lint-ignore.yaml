@@ -1,0 +1,4 @@
+# ClientMessage is what clients send over /ws; OpenAPI has no place for WebSocket input to reference it.
+hub.openapi.yaml:
+  no-unused-components:
+    - '#/components/schemas/ClientMessage'

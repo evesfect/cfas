@@ -1,0 +1,398 @@
+openapi: 3.0.3
+info:
+  title: hub
+  version: 0.1.0
+  description: >
+    The hub server's interface for its clients (hub-web now, a native client
+    later). Clients are presentation only: every human action is one call to
+    this API (PLAN.md §6.4, HUB-UI-PLAN.md).
+servers:
+  - url: http://127.0.0.1:7400
+security: []
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Whether each service is reachable.
+      responses:
+        "200":
+          description: One entry per service the hub follows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /ws:
+    get:
+      operationId: connect
+      summary: The client WebSocket.
+      description: >
+        Upgrades to a WebSocket. The server sends text messages, each one
+        Message as JSON: the current health and sessions right after
+        connecting and on every change, every service event as it arrives,
+        and the output of the sessions the client subscribed to. The client
+        sends text messages, each one ClientMessage as JSON.
+      responses:
+        "101":
+          description: Switched to the WebSocket protocol; messages follow the Message schema.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+
+  /sessions:
+    get:
+      operationId: listSessions
+      summary: Every session, running or ended, oldest first.
+      responses:
+        "200":
+          description: The sessions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Session" }
+    post:
+      operationId: createSession
+      summary: Start a session in the game repository.
+      description: >
+        An agent session runs the agent's CLI as `claude:<id>` or
+        `codex:<id>`; a shell session runs the shell given, or the shell
+        setting, as the owner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSession" }
+      responses:
+        "201":
+          description: The started session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400":
+          description: >
+            The request is invalid, the owner is not set for a shell session,
+            or a shell is given for an agent session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: The process could not be started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /sessions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    patch:
+      operationId: renameSession
+      summary: Rename a session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionRename" }
+      responses:
+        "200":
+          description: The renamed session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "404":
+          description: No such session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      operationId: killSession
+      summary: End a running session's process and everything it started.
+      responses:
+        "204":
+          description: The session has ended, or had already ended.
+        "404":
+          description: No such session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /shells:
+    get:
+      operationId: listShells
+      summary: The shells found on the hub's machine, the usual default first.
+      responses:
+        "200":
+          description: The shells.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ShellCommand" }
+
+  /settings:
+    get:
+      operationId: getSettings
+      summary: The hub's settings.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+    patch:
+      operationId: updateSettings
+      summary: Change some of the hub's settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SettingsUpdate" }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "400":
+          description: A value is invalid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+components:
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+
+    SessionKind:
+      type: string
+      enum: [agent, shell]
+
+    AgentName:
+      type: string
+      enum: [claude, codex]
+
+    SessionState:
+      type: string
+      enum: [running, exited, crashed]
+      description: >
+        exited: the process ended with exit code 0 or was killed through the
+        API. crashed: it ended any other way, including the hub server
+        stopping while it ran.
+
+    TerminalKind:
+      type: string
+      enum: [conpty, unix]
+      description: >
+        The session's pseudo-terminal. ConPTY (Windows) repaints the screen
+        after a resize, so a client's emulator must not reflow its buffer
+        too (xterm.js: windowsPty).
+
+    Session:
+      type: object
+      required: [id, name, kind, participant, state, terminal, createdAt]
+      properties:
+        id: { type: integer, format: int64, description: "Never reused." }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/SessionKind" }
+        agent: { $ref: "#/components/schemas/AgentName" }
+        participant:
+          type: string
+          description: The session's ORCH_ID, e.g. `claude:3` or `human:eve`.
+        state: { $ref: "#/components/schemas/SessionState" }
+        terminal: { $ref: "#/components/schemas/TerminalKind" }
+        exitCode: { type: integer }
+        createdAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+
+    NewSession:
+      type: object
+      description: A shell session runs `shell` if given, else the shell setting; an agent session takes no `shell`.
+      required: [kind]
+      properties:
+        kind: { $ref: "#/components/schemas/SessionKind" }
+        agent: { $ref: "#/components/schemas/AgentName" }
+        name:
+          type: string
+          description: Defaults to the participant ID.
+        shell: { $ref: "#/components/schemas/Command" }
+
+    SessionRename:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+
+    Settings:
+      type: object
+      description: "`shell` is what a shell session runs unless it is started with another."
+      required: [owner, scrollbackBytes, shell]
+      properties:
+        owner:
+          type: string
+          description: The owner's `human:` participant ID; empty until set.
+        scrollbackBytes:
+          type: integer
+          description: How much of each session's newest output the hub keeps to replay; applies to sessions started after a change.
+        shell: { $ref: "#/components/schemas/Command" }
+
+    SettingsUpdate:
+      type: object
+      properties:
+        owner: { type: string }
+        scrollbackBytes: { type: integer, minimum: 1 }
+        shell: { $ref: "#/components/schemas/Command" }
+
+    Command:
+      type: array
+      description: A program and its arguments.
+      minItems: 1
+      items: { type: string, minLength: 1 }
+
+    ShellCommand:
+      type: object
+      required: [name, command]
+      properties:
+        name: { type: string, description: "For example \"Git Bash\"." }
+        command: { $ref: "#/components/schemas/Command" }
+
+    ServiceName:
+      type: string
+      enum: [workreg, unityval]
+
+    ServiceHealth:
+      type: object
+      required: [name, url, reachable]
+      properties:
+        name: { $ref: "#/components/schemas/ServiceName" }
+        url: { type: string }
+        reachable:
+          type: boolean
+          description: True while the hub is connected to the service's event stream.
+        error:
+          type: string
+          description: Why the service is unreachable.
+
+    Health:
+      type: object
+      required: [services]
+      properties:
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/ServiceHealth" }
+
+    HealthMessage:
+      type: object
+      required: [type, services]
+      properties:
+        type: { type: string, enum: [health] }
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/ServiceHealth" }
+
+    EventMessage:
+      type: object
+      required: [type, service, event]
+      properties:
+        type: { type: string, enum: [event] }
+        service: { $ref: "#/components/schemas/ServiceName" }
+        event:
+          type: object
+          additionalProperties: true
+          description: The service's event, unchanged (the Event schema in that service's contract).
+
+    SessionsMessage:
+      type: object
+      required: [type, sessions]
+      properties:
+        type: { type: string, enum: [sessions] }
+        sessions:
+          type: array
+          items: { $ref: "#/components/schemas/Session" }
+
+    OutputMessage:
+      type: object
+      required: [type, session, offset, data]
+      properties:
+        type: { type: string, enum: [output] }
+        session: { type: integer, format: int64 }
+        offset:
+          type: integer
+          format: int64
+          description: Position of data's first byte in everything the session has written.
+        data:
+          type: string
+          format: byte
+          description: The terminal's raw output, base64-encoded.
+
+    Message:
+      oneOf:
+        - $ref: "#/components/schemas/HealthMessage"
+        - $ref: "#/components/schemas/EventMessage"
+        - $ref: "#/components/schemas/SessionsMessage"
+        - $ref: "#/components/schemas/OutputMessage"
+      discriminator:
+        propertyName: type
+        mapping:
+          health: "#/components/schemas/HealthMessage"
+          event: "#/components/schemas/EventMessage"
+          sessions: "#/components/schemas/SessionsMessage"
+          output: "#/components/schemas/OutputMessage"
+
+    SubscribeMessage:
+      type: object
+      required: [type, session, since]
+      description: >
+        Start receiving a session's output from offset since, or from the
+        oldest output still kept if since is older.
+      properties:
+        type: { type: string, enum: [subscribe] }
+        session: { type: integer, format: int64 }
+        since: { type: integer, format: int64 }
+
+    UnsubscribeMessage:
+      type: object
+      required: [type, session]
+      properties:
+        type: { type: string, enum: [unsubscribe] }
+        session: { type: integer, format: int64 }
+
+    InputMessage:
+      type: object
+      required: [type, session, data]
+      properties:
+        type: { type: string, enum: [input] }
+        session: { type: integer, format: int64 }
+        data:
+          type: string
+          description: Keystrokes as typed, written to the terminal unchanged.
+
+    ResizeMessage:
+      type: object
+      required: [type, session, cols, rows]
+      description: Sets the session's terminal size; the latest resize wins.
+      properties:
+        type: { type: string, enum: [resize] }
+        session: { type: integer, format: int64 }
+        cols: { type: integer, minimum: 1 }
+        rows: { type: integer, minimum: 1 }
+
+    ClientMessage:
+      oneOf:
+        - $ref: "#/components/schemas/SubscribeMessage"
+        - $ref: "#/components/schemas/UnsubscribeMessage"
+        - $ref: "#/components/schemas/InputMessage"
+        - $ref: "#/components/schemas/ResizeMessage"
+      discriminator:
+        propertyName: type
+        mapping:
+          subscribe: "#/components/schemas/SubscribeMessage"
+          unsubscribe: "#/components/schemas/UnsubscribeMessage"
+          input: "#/components/schemas/InputMessage"
+          resize: "#/components/schemas/ResizeMessage"
