@@ -34,3 +34,4 @@
 ## Proposals
 
 - Before recommending an option, weigh the real alternatives against the plan on their merits, and name any gap in the plan instead of filling it by analogy with other tools.
+- When a tool resists your approach (for example, git cannot split changes into the proposed commits), treat it as a sign the approach is wrong: rethink and re-propose instead of building a workaround.
