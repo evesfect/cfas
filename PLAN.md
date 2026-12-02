@@ -93,8 +93,9 @@ The game repository gets these files (created in S03):
 <game>/
   orchestration.yaml           systems map, profiles, policies (§3.6)
   CLAUDE.md, AGENTS.md         generated from agent-kit
-  .claude/settings.json        hooks + permission rules
-  <skills dirs>                installed by agent-kit (locations confirmed in S02)
+  .claude/settings.json        Claude Code hooks + permission rules
+  .codex/hooks.json            Codex hooks
+  .claude/skills/, .agents/skills/   skills for Claude Code and Codex
   AgentScripts/                setup scripts outside Assets/ (§5.6)
   .github/ISSUE_TEMPLATE/task.yml
 ```
@@ -254,7 +255,7 @@ When the Editor recompiles, it sees every file on disk. So a round has to includ
 
 - A round **opens** when a task submits and no round is open.
 - **Membership is fixed when the round opens.** Members are every `workreg` task in `implementing`, `blocked`, `failed` or `submitted` whose write scope touches `importedRoots`. Members that release leave the round.
-- **Write-hold:** when the round opens, `unityval` places a hold on `importedRoots` for every task that is not a member. A task claimed after that may read and plan, but may not write there until the round has compiled and the hold is lifted. It belongs to the next round. The hold is enforced by the Claude Code PreToolUse hook and, for Codex, by the mechanism S02 chooses.
+- **Write-hold:** when the round opens, `unityval` places a hold on `importedRoots` for every task that is not a member. A task claimed after that may read and plan, but may not write there until the round has compiled and the hold is lifted. It belongs to the next round. The hold is enforced by a PreToolUse hook in both Claude Code and Codex (§6.5).
 - **Seal:** the round seals when all members have submitted. If `maxWaitMinutes` passes first, the round seals anyway (`autoSealOnTimeout`) or emits an attention event. A human can seal or abort it at any time.
 - Compile errors in files of members that were not ready count against those members only. If such errors block a ready task, that task is carried into the next round at no cost.
 - **Workspace fingerprint** = git HEAD plus a content hash of the changed files under `importedRoots`. If the fingerprint and profile match an earlier result, that result is reused and does not count as an attempt.
@@ -306,14 +307,10 @@ An agent uses credits only while it is taking a turn. After submitting or asking
 | `failed` | Validation failed (set by `unityval`) or a human rejected the task | `unityval result T` or the feedback text |
 | `answered` | A human answered the agent's question | The answer text |
 | `done` / `released` | Approved and committed, or released | Stop |
-| `awaiting-approval` | Only with `--stop-at-approval` (method C) | Stop |
 
-Waiting methods per CLI (S02 confirms which applies to each):
-
-| Method | How | Cost while waiting |
-|---|---|---|
-| **B. Background wait** (default) | The agent starts `workreg wait T` as a background command and ends its turn. The agent CLI wakes the agent when the command exits. Covers the whole task lifetime, including approval and rejection | None. One short turn when it returns |
-| **C. Blocking wait** (fallback for CLIs without background wake) | The agent runs `workreg wait T --timeout 9m --stop-at-approval` in the foreground and calls it again on exit code 3. Once the task reaches `awaiting-approval`, the agent stops waiting and ends its turn; a later rejection is picked up at the start of its next turn (§5.1 step 0) | One small turn per timeout |
+The agent starts `workreg wait T` and ends its turn while it runs, so waiting costs nothing; the agent takes one short turn when the wait returns. This covers the whole task lifetime, including approval and rejection.
+- **Claude Code:** the agent starts the wait as a background command (`run_in_background`). Claude Code wakes the agent when the command exits.
+- **Codex:** a command keeps running after the turn ends, but its exit does not wake the agent. So when `CODEX_THREAD_ID` is set, `workreg wait` itself wakes the agent on return with `codex queue --thread <id> --message <result>`.
 
 Validation passing on its own is not a wake reason. `unityval` never contacts agents: it only changes task state in `workreg`, and `workreg wait` returns because of that change.
 
@@ -348,7 +345,7 @@ Approved-by: <human-participant-id>
 
 - After `maxFailedRoundsPerTask` failures, `submit` requires `--reason` (what changed and why it should pass now). At twice the budget, `unityval` moves the task to `blocked` with a question for a human.
 - Agents receive compact, task-specific diagnostics only. Full logs stay on disk.
-- No LLM is used anywhere in coordination, and there are no polling loops beyond `workreg wait`'s timeout in method C.
+- No LLM is used anywhere in coordination, and there are no polling loops.
 
 ### 5.10 Questions (`workreg`)
 
@@ -371,7 +368,7 @@ Behaviour is defined in §4–§5. This section lists only the interfaces.
 | `scope add\|remove T ...` | `PATCH /tasks/:id/scope` |
 | `status T <state> [--note] [--ref]` | `PATCH /tasks/:id/state` |
 | `describe T --type --summary --notes` | `PUT /tasks/:id/commit-info` |
-| `wait T [--timeout] [--stop-at-approval]` | `GET /tasks/:id/wait?timeout=<s>` |
+| `wait T` | `GET /tasks/:id/wait` (long-poll) |
 | `blocker T --reason\|--question` / `unblock T [--answer]` | `POST /tasks/:id/blocker`, `DELETE /tasks/:id/blocker` |
 | `audit [T]` | `GET /audit` |
 | `hold-check <path>` | `GET /holds?path=`; `POST /holds`, `DELETE /holds/:id` |
@@ -418,7 +415,7 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 - **Stack:** Fastify, React + Vite + Tailwind, TanStack Query, SQLite, node-pty, xterm.js, Octokit (REST + GraphQL). The component library and page layouts are decided in S06.
 - **Features:**
   - **Terminals:** create, rename, interrupt and kill sessions; tabs and split panes; sessions that survive a browser disconnect.
-  - **Task assignment:** start a session for an issue (or reuse an idle one), with cwd set to the game repo, env `ORCH_ID` and `ORCH_SESSION`, and a one-line first prompt: *"Work on issue #N following CLAUDE.md/AGENTS.md."* This is the only time the hub sends text to an agent; after that, only humans type into terminals.
+  - **Task assignment:** start a session for an issue (or reuse an idle one), with cwd set to the game repo, env `ORCH_ID` and `ORCH_SESSION`, Codex started with `--sandbox danger-full-access` (inside its sandbox neither `unity` nor `codex queue` works without an approval prompt), and a one-line first prompt: *"Work on issue #N following CLAUDE.md/AGENTS.md."* This is the only time the hub sends text to an agent; after that, only humans type into terminals.
   - **GitHub:** issues and Projects, plus Status sync from `workreg` events.
   - **Views:** work, validation, agent activity, the approval and question inbox, Editor priority and round controls, and metrics.
   - **Remote access.**
@@ -430,9 +427,9 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 
 - `policy.md` holds the §5.1 text and is the single source.
 - The CLAUDE.md/AGENTS.md templates and the two skills (`workreg`, `unityval`) are generated from it, with the waiting method per CLI (§5.7).
-- Coordination hooks (to `workreg`): PreToolUse → `hold-check`; PostToolUse → records edited paths.
+- Coordination hooks (to `workreg`): PreToolUse → `hold-check`; PostToolUse → records edited paths. Claude Code matches `Write|Edit|MultiEdit|NotebookEdit`; Codex matches `apply_patch`, and the human trusts each Codex hook once with `/hooks`. Writes made through shell commands are not caught; the scope audit (§5.2) reports them.
 - Observation hooks (to the hub, for dashboards and metrics only): Stop/Notification → `POST hub /api/agent-events`. These do nothing if the hub is not reachable.
-- Permission rules deny the forbidden Unity commands and git commands from §5.1.
+- Claude Code permission rules deny the forbidden Unity commands and git commands from §5.1 with infix wildcards (`Bash(unity *test run*)`) and deny the PowerShell tool, so Bash is the only shell. Codex has no equivalent deny rules (exec-policy rules are untested), so for Codex the §5.1 limits rest on the policy text.
 - An install script copies all of this into a game repo.
 
 ---
@@ -458,7 +455,6 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 | **M3 Remote and measured** | S19–S21 | Metrics show the §1 criteria; a collaborator works remotely; one week-long trial is completed on the real game. |
 
 **Parallel work.** Each session's **Depends** line is authoritative; any sessions whose dependencies are met can run at the same time. The hub runs against mock servers generated from `contracts/`, so the service and hub tracks don't block each other. Typical groups:
-- S01 ‖ S02
 - S04 ‖ S06 (after S03)
 - S05 ‖ S07 ‖ S09
 - S11 any time
@@ -476,18 +472,10 @@ Format: **Depends** · **Build** · **Done when**. Each session ends with a shor
 
 **S01 · Unity CLI verification** — done. Results are in §5.4–§5.6 and §6.3; reference in `docs/findings/unity.md`.
 
-**S02 · Agent CLI verification**
-- **Depends:** —
-- **Build:** `docs/findings/agents.md` + sample hook scripts. Answer:
-  1. Claude Code: does a background command that exits wake an idle session (method B), and how long can it run? Hook payloads (PreToolUse, PostToolUse, Stop, Notification); permission deny rules for the §5.1 commands.
-  2. Codex CLI: does an equivalent background wake exist? If not, confirm method C. Whether hooks exist (for write-hold); where skills are stored; whether it can reach localhost services and `unity` from its sandbox on Windows.
-  3. The foreground tool-call time limit in each CLI (sets method C's `--timeout`).
-  4. Whether node-pty on Windows (ConPTY) runs both CLIs interactively without problems (input, resize, colors).
-  5. Where each CLI records token and model usage.
-- **Done when:** each question has a verdict; the waiting method per CLI and the Codex write-hold mechanism are chosen; §5.7 is updated.
+**S02 · Agent CLI verification** — done. Results are in §5.7 and §6.4–§6.5; reference and sample hooks in `docs/findings/`.
 
 **S03 · Repository, contracts and game setup**
-- **Depends:** S01, S02
+- **Depends:** —
 - **Build:**
   - Monorepo skeleton (§3.3) with lint/test CI per module.
   - Full OpenAPI contracts and event schemas for `workreg` and `unityval` (§6.1–6.2).
@@ -578,7 +566,7 @@ Format: **Depends** · **Build** · **Done when**. Each session ends with a shor
 **S18 · Agent kit v2 and validation trial**
 - **Depends:** S16, S17
 - **Build:** the unityval skill, setup-script guidance, policy updates.
-- **Done when:** M2 DoD is met on real issues, with at least one failed and one passed round in each priority mode, and with both waiting methods in use.
+- **Done when:** M2 DoD is met on real issues, with at least one failed and one passed round in each priority mode, and with both Claude Code and Codex agents.
 
 ### M3 — Remote and measured
 
@@ -607,12 +595,6 @@ Format: **Depends** · **Build** · **Done when**. Each session ends with a shor
 
 | Question | Resolved in |
 |---|---|
-| Which Pipeline commands cover each need, and which need extensions? | S01 |
-| How is auto-refresh kept off between rounds? | S01 |
-| How are per-test failure details and screenshots obtained? | S01 |
-| Which waiting method (B or C) does each agent CLI support? | S02 |
-| How is write-hold enforced for Codex? | S02 |
-| How much usage data is available programmatically? | S02, S19 |
 | How are changes and compile errors attributed in a shared tree? | §5.2, tested in S05 and S13 |
 | Is write-hold time an acceptable cost? | Measured in S19 and S21 |
 

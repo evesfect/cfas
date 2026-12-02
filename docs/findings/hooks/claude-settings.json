@@ -1,0 +1,31 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/hold-check.js\"" }]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "PowerShell",
+      "Bash(unity *script recompile*)",
+      "Bash(unity *test run*)",
+      "Bash(unity *test cancel*)",
+      "Bash(unity *editor.playmode start*)",
+      "Bash(unity *script run*)",
+      "Bash(unity test*)",
+      "Bash(unity run*)",
+      "Bash(unity build*)",
+      "Bash(unity recompile*)",
+      "Bash(git switch*)",
+      "Bash(git checkout*)",
+      "Bash(git rebase*)",
+      "Bash(git stash*)",
+      "Bash(git reset*)",
+      "Bash(git commit*)",
+      "Bash(git push*)"
+    ]
+  }
+}
