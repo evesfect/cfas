@@ -8,6 +8,6 @@
 - In C#, add XML documentation for published library or external API members.
 - Do not add XML comments to every application member by default.
 - Do not modify README.md unless the user explicitly asks for a README change.
-- Put contributor setup and development workflow in docs/development.md.
+- docs/development.md documents the product's requirements, setup, build and run steps for code that exists in this repo; update it only when those change.
 - Use TODO comments only for actionable follow-up work; include an issue reference when available.
 - Follow Ponytail approach: make the smallest complete change, use best code practices, and do not add documentation that does not help a caller, maintainer, or user.
