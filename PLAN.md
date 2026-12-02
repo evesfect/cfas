@@ -141,7 +141,7 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 - **REST:** JSON. Errors use the form `{"error":{"code":"...","message":"..."}}`.
 - **Events:** each service exposes `GET /events?since=<seq>` as Server-Sent Events, with the envelope `{seq, ts, type, project, task?, data}`. `seq` is persisted, so consumers resume after a restart without losing events.
 - **Human-attention events** (e.g. a round is waiting for "Run now", a question was asked, a task is awaiting approval) are marked `attention: true`. The hub shows them. A service can also run an optional `notifyCommand` from `orchestration.yaml` for them, for example to show a desktop notification.
-- **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error, `2` conflict/denied/held and `3` timeout. The CLI is a thin REST client, and `serve` runs the service.
+- **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error and `2` conflict/denied/held. The CLI is a thin REST client, and `serve` runs the service.
 - **Identity:** the participant ID comes from env `ORCH_ID` (`human:<name>`, `claude:<n>`, `codex:<n>`) or `--as`. The hub sets it for the sessions it launches. A participant is registered the first time it is used.
 - **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database.
 - **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The Go services generate their server types and interfaces from them with `oapi-codegen` (generated code is committed); the hub generates its TypeScript types and mock servers from them.
@@ -233,7 +233,7 @@ This is the shared policy. CLAUDE.md, AGENTS.md and the skills are generated fro
    ```
 6. **Wait** with `workreg wait T` (§5.7).
 7. **When the wait returns,** act on its `reason`:
-   - `turn`: test your own behaviour (§5.6), then end the turn with `unityval done T --passed|--failed --report "..." [--evidence <files>]`. After a failed turn, fix and declare ready again; after a passed turn, wait again for approval.
+   - `testing`: it is your turn; test your own behaviour (§5.6), then end the turn with `unityval done T --passed|--failed --report "..." [--evidence <files>]`. After a failed turn, fix and declare ready again; after a passed turn, wait again for approval.
    - `failed`: read `unityval result T` (compile or setup errors) or the rejection feedback, fix only what is reported, and declare ready again. Once the retry budget is used up, add `--reason` to `ready` (§5.9).
    - `answered`: continue. `done` or `released`: stop.
 8. **Questions** go through `workreg blocker T --question "..."`, then wait the same way.
@@ -245,7 +245,8 @@ This is the shared policy. CLAUDE.md, AGENTS.md and the skills are generated fro
 - **Conflict rules:** two `write` globs that overlap conflict. `exclusive` conflicts with any write. `read` never conflicts; overlapping holders are only shown as watchers. Globs are treated as overlapping if the literal prefix of one is a prefix of the other's. This is conservative, and false positives are acceptable.
 - Claims and scope additions are atomic (one SQLite transaction). A conflict returns exit code 2 with the holders and their issues. A human resolves it by overriding, waiting or re-splitting the issue.
 - **Scope audit**, which runs on `describe` and is also available as `workreg audit`: changed files from `git status` are matched against active scopes. Files changed in another task's scope are reported as conflicts. Unowned changed files are attributed using the PostToolUse edit records (§6.5) where they exist; otherwise they are reported as "unattributed".
-- **Write-holds** are generic: any client can place a hold on a set of paths with a reason and a time limit. Writes to held paths are refused by `workreg hold-check <path>`, which agent hooks call. `unityval` is the client that uses holds (§5.3).
+- **Owner of a path:** the task whose write scope contains it. Write scopes cannot overlap, so a path has at most one owner (`workreg owner <path>`).
+- **Write-holds** are generic: any client can place a hold on a set of paths with a reason, a time limit and a list of exempt tasks. `workreg hold-check <path>`, which agent hooks call, refuses a write to a held path unless the path's owner is exempt; a path no task owns is refused while held. `unityval` is the client that uses holds (§5.3).
 - **Stale claims:** a claim is flagged when nothing has changed in its scope for `staleAfterHours` (no state change and no file mtime change). A human recovers stale claims with `workreg recover`.
 - **Releasing an unfinished task** reverts its changed files by default; the human can choose to keep them.
 
@@ -253,10 +254,10 @@ This is the shared policy. CLAUDE.md, AGENTS.md and the skills are generated fro
 
 When the Editor recompiles, it sees every file on disk. So a round compiles only when no member has unfinished work.
 
-- A round **opens** when a task declares ready and no round is open.
+- A round **opens** when a task declares ready and no round is open. When a round closes, the next one opens at once if any task is `awaiting-test`.
 - **Membership is fixed when the round opens.** Members are every `workreg` task in `implementing`, `blocked`, `failed` or `awaiting-test` whose write scope touches `importedRoots`. Members that release leave the round.
 - **Barrier:** the round compiles only when every member is `awaiting-test`. There is no timeout. After `attentionAfterMinutes`, an attention event names the members still being waited for; a human may wait, answer a question or release a task.
-- **Write-hold:** when the round opens, `unityval` places a hold on `importedRoots` for every task that is not a member. A task claimed after that may read and plan, but may not write there until the round has compiled and run its setup scripts. It belongs to the next round. The hold is enforced by a PreToolUse hook in both Claude Code and Codex (§6.5).
+- **Write-hold:** when the round opens, `unityval` places a hold on `importedRoots` that exempts the round's members. A task claimed after that may read and plan, but may not write there until the round has compiled and run its setup scripts. It belongs to the next round. The hold is enforced by a PreToolUse hook in both Claude Code and Codex (§6.5).
 
 ### 5.4 Editor priority and access (`unityval`)
 
@@ -281,7 +282,7 @@ Applies to both modes:
 2. `unity command script recompile`, then poll `script recompile_status` until it reports `completed` or `up_to_date`. Connection errors during the domain reload are expected. Recompile refreshes the whole Asset Database, so it also imports changed scenes and assets. Auto-refresh stays off between rounds through the machine-wide Auto Refresh preference (checked in §5.4).
 3. Read `failed` and the `errors` array (`path(line,col): error ...`), not `compilationFailed`, which can lag.
 4. Attribute each error by its file path to the owner of that scope, which `unityval` looks up in `workreg`. Errors with no owner emit an attention event and go to all members.
-5. On failure: each owner gets only its own errors (at most `maxDiagnosticLinesPerTask` lines, with the full output saved to disk), and its task is moved to `failed` in `workreg`. The other members stay `awaiting-test` and are not woken. The round closes, and the next round opens at once.
+5. On failure: each owner gets only its own errors (at most `maxDiagnosticLinesPerTask` lines, with the full output saved to disk), and its task is moved to `failed` in `workreg`. The other members stay `awaiting-test` and are not woken. The round closes (§5.3).
 
 Known consequence: if a human recompiles by hand in the Editor, it also imports agents' unfinished code. This is accepted.
 
@@ -289,7 +290,7 @@ Known consequence: if a human recompiles by hand in the Editor, it also imports 
 
 - **Setup scripts** are how agents change scenes, prefabs and assets persistently without touching YAML. A script is a static C# entry point in `AgentScripts/<issue>/` (outside `Assets/`, so writing it triggers no import). After the compile, `unityval` runs each member's script with `unity command script run --file ... --entry ...`, one at a time. A script may use the newly compiled types and must save what it changes. Scripts must be **idempotent**, because a round can rerun them. The assets they modify must be in the task's exclusive scope. A failing script fails only its own task. Scripts are committed together with their task.
 - After setup, `unityval` lifts the round's write-hold in `workreg`.
-- **Turns** go one at a time, in the order the members declared ready. `unityval` moves the task to `testing` in `workreg`, which wakes its agent with `turn`.
+- **Turns** go one at a time, in the order the members declared ready. `unityval` moves the task to `testing` in `workreg`, which wakes its agent with `testing`.
 - **During its turn** an agent tests only its own task's behaviour. It may use any Unity command and change anything live (`script eval`, method reload, inspector values, Play Mode, MPPM scenarios, profiling, screenshots), but it never recompiles or refreshes the Asset Database. It starts and stops Play Mode itself. Unsaved changes are discarded when the turn ends; anything meant to persist goes into code or a setup script.
 - **A turn ends** with `unityval done T --passed|--failed --report "..." [--evidence <files>]`. `unityval` stores the report and evidence and moves the task to `awaiting-approval` or `failed`. A turn that exceeds `turn.maxMinutes` ends as failed.
 - **Between turns** `unityval` stops Play Mode and any MPPM scenario, discards unsaved scene changes and reopens the scene that was open before the turn.
@@ -302,7 +303,7 @@ An agent uses credits only while it is taking a turn of its CLI. After declaring
 
 | `reason` | Trigger | `next` |
 |---|---|---|
-| `turn` | The task moved to `testing` (set by `unityval`) | What to test: the issue's "How to test" |
+| `testing` | The task moved to `testing` (set by `unityval`) | What to test: the issue's "How to test" |
 | `failed` | Compile or setup errors (set by `unityval`), or a human rejected the task | `unityval result T` or the feedback text |
 | `answered` | A human answered the agent's question | The answer text |
 | `done` / `released` | Approved and committed, or released | Stop |
@@ -370,7 +371,9 @@ Behaviour is defined in §4–§5. This section lists only the interfaces.
 | `wait T` | `GET /tasks/:id/wait` (long-poll) |
 | `blocker T --reason\|--question` / `unblock T [--answer]` | `POST /tasks/:id/blocker`, `DELETE /tasks/:id/blocker` |
 | `audit [T]` | `GET /audit` |
-| `hold-check <path>` | `GET /holds?path=`; `POST /holds`, `DELETE /holds/:id` |
+| `owner <path>` | `GET /owners?path=` |
+| `record-edit <path>` (PostToolUse hook) | `POST /edits` |
+| `hold-check <path>` | `GET /holds/check?path=`; `GET /holds`, `POST /holds`, `DELETE /holds/:id` |
 | `approve T…` / `reject T --feedback` | `POST /tasks/:id/approve`, `POST /tasks/:id/reject` |
 | `release T [--keep-files]` / `recover T --to <id>\|--release` | `POST /tasks/:id/release`, `POST /tasks/:id/recover` |
 | `history [T]` | `GET /tasks/:id/history`, `GET /events` |
@@ -382,6 +385,7 @@ Behaviour is defined in §4–§5. This section lists only the interfaces.
 | `serve [--fake-editor]` | — |
 | `ready T [--setup] [--reason]` / `cancel T` | `POST /tasks/:task/ready`, `DELETE /tasks/:task/ready` |
 | `done T --passed\|--failed --report [--evidence]` | `POST /turns/current/done` |
+| `turn end` (human; ends the current turn as failed) | `POST /turns/current/end` |
 | `result T [--full]` | `GET /tasks/:task/result` (compile and setup errors, turn report) |
 | `turn-check <command>` | `GET /turns/check?participant=&command=` (for hooks) |
 | `status` | `GET /status` (round, members and readiness, who the barrier waits for, current turn and queue, lock, priority, Editor health) |
@@ -426,7 +430,7 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 - Coordination hooks, in both Claude Code and Codex (the human trusts each Codex hook once with `/hooks`):
   - PreToolUse on file writes (Claude Code `Write|Edit|MultiEdit|NotebookEdit`, Codex `apply_patch`) → `workreg hold-check`. Writes made through shell commands are not caught; the scope audit (§5.2) reports them.
   - PreToolUse on shell commands that call `unity` → `unityval turn-check`: read-only commands are always allowed, Editor-driving commands only during the agent's own turn, and recompile or refresh never.
-  - PostToolUse → records edited paths for `workreg`.
+  - PostToolUse → `workreg record-edit`, which records edited paths with the participant.
 - Observation hooks (to the hub, for dashboards and metrics only): Stop/Notification → `POST hub /api/agent-events`. These do nothing if the hub is not reachable.
 - Claude Code permission rules deny the forbidden git commands from §5.1 and `unity` recompile commands with infix wildcards (`Bash(unity *script recompile*)`), and deny the PowerShell tool, so Bash is the only shell.
 - **Install script:** onboards a game repo by writing the files in §3.3 (`orchestration.yaml` from a template, leaving only the systems map to fill in) and creating the GitHub labels, Project fields and Status options (§7).

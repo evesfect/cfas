@@ -1,5 +1,5 @@
 // PreToolUse hook for Claude Code and Codex: refuses file writes to paths under a workreg write-hold.
-// Runs `workreg hold-check <path>` for each written path. Exit 3 means held (stdout is the reason);
+// Runs `workreg hold-check <path>` for each written path. Exit 2 means held (stdout is the reason);
 // anything else, including workreg being absent, allows the write.
 const { spawnSync } = require('child_process');
 
@@ -25,7 +25,7 @@ process.stdin.on('data', d => raw += d).on('end', () => {
   const payload = JSON.parse(raw);
   for (const path of writtenPaths(payload.tool_name, payload.tool_input || {})) {
     const r = holdCheck(path, payload.cwd);
-    if (r.status === 3) {
+    if (r.status === 2) {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
         permissionDecisionReason: `${path} is write-held: ${r.stdout.trim()}. Do not write there until the hold is lifted; work elsewhere or wait.` } }));
       return;
