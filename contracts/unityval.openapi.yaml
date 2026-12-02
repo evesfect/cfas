@@ -39,6 +39,7 @@ paths:
       responses:
         "204":
           description: Withdrawn; the task is implementing again.
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/StateError" }
 
@@ -97,6 +98,7 @@ paths:
       responses:
         "204":
           description: Ended; cleanup runs and the next turn starts.
+        "400": { $ref: "#/components/responses/BadRequest" }
         "409": { $ref: "#/components/responses/StateError" }
 
   /turns/check:
@@ -179,6 +181,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Round" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/StateError" }
 
@@ -201,6 +204,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Round" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /rounds:
