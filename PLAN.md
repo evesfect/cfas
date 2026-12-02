@@ -32,7 +32,7 @@ Several coding agents (Claude Code, Codex CLI) and humans work at the same time 
 1. **One workspace.** One git working tree, one Unity project, one running Unity Editor. No worktrees, copies or second Editor instances.
 2. **Clear service boundaries.** Each service owns one concern and its own data, and talks to the others only through their public APIs (§3.2).
 3. **The hub manages; the services orchestrate.** The hub is where humans assign tasks, watch work, approve and analyse. Coordination mechanics (claims, conflicts, rounds, waiting and waking agents) live entirely in `workreg` and `unityval`, and no service calls the hub.
-4. **Unity access goes through Unity CLI.** Automation talks to the running Editor only through the official Unity CLI (`unity`) and the project's Unity Pipeline package (`com.unity.pipeline`). Custom C# is added only as `[CliCommand]` tools, for gaps that S01 confirms.
+4. **Unity access goes through Unity CLI.** Automation talks to the running Editor only through the official Unity CLI (`unity`) and the project's Unity Pipeline package (`com.unity.pipeline`). Custom C# is added only as `[CliCommand]` tools, for gaps the Pipeline package does not cover (§6.3).
 5. **Local execution.** Agents, services and Unity run on the development PC. Remote access only connects to that PC.
 6. **Deterministic coordination.** No supervisor LLM, no LLM conflict checks, and no agent polling loops.
 7. **Implement fully, then validate.** Agents never compile, run tests or enter Play Mode themselves. They submit their work to `unityval`.
@@ -51,7 +51,7 @@ Several coding agents (Claude Code, Codex CLI) and humans work at the same time 
 |---|---|---|---|
 | `workreg` | Service + CLI, single executable | Go | **Work coordination:** who works on what, task state, waiting, approval, commits |
 | `unityval` | Service + CLI, single executable | Go | **Editor use:** when and how the one Editor compiles, sets up and tests |
-| `unity-extensions` | Unity package of `[CliCommand]` tools | C# | Editor operations that Unity Pipeline lacks (decided in S01). It may end up empty. |
+| `unity-extensions` | Unity package of `[CliCommand]` tools | C# | Editor operations that Unity Pipeline lacks: one tool (§6.3). |
 | `hub` | Web app (Node backend + React frontend) | TypeScript | **Management:** terminals, task assignment, GitHub, dashboards, approvals, Editor controls, metrics, remote access |
 | `agent-kit` | Configuration files | Markdown / JSON / scripts | Shared policy, skills, CLAUDE.md / AGENTS.md templates, hooks, permission rules |
 
@@ -226,8 +226,8 @@ This is the shared policy. CLAUDE.md, AGENTS.md and the skills are generated fro
 3. **Implement the whole task.** Run `workreg scope add` before touching any path outside your scope.
    - Code: edit `.cs` files on disk.
    - Scenes, prefabs, ScriptableObjects and other assets: never hand-edit their YAML. Write an idempotent setup script instead (§5.6).
-   - Allowed Unity commands are **read-only**: `unity status`, `unity command editor_status`, `unity command list_tests`, `unity command` (listing), and `unity command eval` for read-only inspection.
-   - Forbidden: `recompile`, `run_tests`, `editor_play`, `run_script`, any mutating `eval`, and `unity test`/`run`/`build`/`recompile`. Never switch, rebase, stash, reset, commit or push in git.
+   - Allowed Unity commands are **read-only**: `unity status`, `unity command editor status`, `unity command test list`, `unity command` (listing), and `unity command script eval` for read-only inspection.
+   - Forbidden: `script recompile`, `test run`, `test cancel`, `editor.playmode start`, `script run`, any mutating `script eval`, and `unity test`/`run`/`build`/`recompile`. A `test run` also cancels any test run in progress, including a round's. Never switch, rebase, stash, reset, commit or push in git.
 4. **Self-check statically.** Read every API you call, check references, leave no TODOs, cover every acceptance criterion, and write the tests your validation profile requires.
 5. **Describe and submit:**
    ```
@@ -273,15 +273,15 @@ There is a single setting, `priority`. Change it with `unityval priority user|ag
 Applies to both modes:
 - **Switching to `user` during a round:** the round stops at the next safe boundary (after the compile or between test runs). Its members go back to `submitted`.
 - **Emergency stop** (`unityval round abort --now`): cancels tests, exits Play Mode, releases the lock and returns members to `submitted`.
-- **Before each round:** `unityval` runs `set_autotick --enable true` (needed when the Editor is not focused) and checks `editor_status`. If it reports `blocked_by_dialog`, the round waits and emits an attention event with the dialog's title, message and buttons. The CLI cannot click dialogs.
-- **Editor not reachable:** for example in Safe Mode after a restart with compile errors, which `unity pipeline list` detects. The round is aborted with an attention event; a human fixes it and restarts Unity. Rule: never restart the Editor while a round is open.
+- **Before each round:** `unityval` runs `editor set_auto_tick --enabled true` (needed when the Editor is not focused; lost when the Editor restarts) and checks `editor status`. If `autoRefresh` is not `disabled`, it emits an attention event. If the call exits 18, a modal dialog is open: the round waits and emits an attention event with the dialog's title, message and buttons. The CLI cannot click dialogs.
+- **Editor not reachable:** for example in Safe Mode after a restart with compile errors. `unity status` then reports the Editor running but its Pipeline server unreachable (`STATUS_PIPELINE_LOAD_PENDING`); it does not name Safe Mode. The round is aborted with an attention event; a human fixes it and restarts Unity. Rule: never restart the Editor while a round is open.
 - `unityval` never kills or restarts Unity.
 
 ### 5.5 Compilation (`unityval`)
 
 1. Take the lock (`round:R`) according to §5.4.
-2. `unity command recompile`, then poll `recompile_status` until it reports `completed` or `up_to_date`. Connection errors during the domain reload are expected. Auto-refresh stays off between rounds, using the mechanism S01 chooses.
-3. Read the `errors` array (file and line).
+2. `unity command script recompile`, then poll `script recompile_status` until it reports `completed` or `up_to_date`. Connection errors during the domain reload are expected. Recompile refreshes the whole Asset Database, so it also imports changed scenes and assets. Auto-refresh stays off between rounds through the machine-wide Auto Refresh preference (checked in §5.4).
+3. Read `failed` and the `errors` array (`path(line,col): error ...`), not `compilationFailed`, which can lag.
 4. Lift the round's write-hold in `workreg`.
 5. Attribute each error by its file path to the owner of that scope, which `unityval` looks up in `workreg`. Errors with no owner emit an attention event and go to all members.
 6. On failure: each owner gets only its own errors (at most `maxDiagnosticLinesPerTask` lines, with the full output saved to disk), and its task is moved to `failed` in `workreg`. Tasks that were not implicated stay `submitted`. The round closes, and the next round opens at once.
@@ -290,11 +290,11 @@ Known consequence: if a human recompiles by hand in the Editor, it also imports 
 
 ### 5.6 Setup scripts, tests and evidence (`unityval`)
 
-- **Setup scripts** are how agents change scenes, prefabs and assets without touching YAML or driving the Editor themselves. A script is a static C# entry point in `AgentScripts/<issue>/` (outside `Assets/`, so writing it triggers no import). After the compile, `unityval` runs each member's script with `unity command run_script --file ... --entry ...`, one at a time. A script may use the newly compiled types and must save what it changes. Scripts must be **idempotent**, because a round can rerun them. The assets they modify must be in the task's exclusive scope. A failing script fails only its own task. Scripts are committed together with their task.
+- **Setup scripts** are how agents change scenes, prefabs and assets without touching YAML or driving the Editor themselves. A script is a static C# entry point in `AgentScripts/<issue>/` (outside `Assets/`, so writing it triggers no import). After the compile and before any tests, `unityval` runs each member's script with `unity command script run --file ... --entry ...`, one at a time. A script may use the newly compiled types and must save what it changes. Scripts must be **idempotent**, because a round can rerun them. The assets they modify must be in the task's exclusive scope. A failing script fails only its own task. Scripts are committed together with their task.
 - **Gameplay scenarios are PlayMode tests.** There is no separate scenario format. State is reset with the Test Framework's setup and teardown and by reloading the scene.
-- **Batching:** take the union of the tests the members requested, removing duplicates by full test name. Run all EditMode tests in one `run_tests --mode editor` run and all PlayMode tests in one `--mode playmode` run (`--async_tests true`, then poll `test_status`). Tests marked `[Category("Isolated")]` each get their own run.
-- **Failure details:** Pipeline can return an opaque result when a test fails. S01 decides how to get the per-test details (a narrower re-run, the Test Runner results file, or an extension command).
-- **Evidence:** console output per run, saved test results, and screenshots for the `visual` profile (mechanism decided in S01). Video recording is out of scope until a task needs it.
+- **Batching:** take the union of the tests the members requested, removing duplicates by full test name. Run all EditMode tests in one run and all PlayMode tests in one run, through the exact-name test command in `unity-extensions` (§6.3), started async and polled. Tests marked `[Category("Isolated")]` each get their own run.
+- **Failure details:** each failed test's message and `file:line` stack trace come from `test status --detail failures`.
+- **Evidence:** console output per run, saved test results, and screenshots for the `visual` profile (`capture game_view --output-path`). Video recording is out of scope until a task needs it.
 - **Results:** each test result goes only to the tasks that requested that test. If all of a task's tests pass, `unityval` moves it to `awaiting-approval`; otherwise to `failed`.
 
 ### 5.7 Waiting (`workreg`)
@@ -397,19 +397,21 @@ Behaviour is defined in §4–§5. This section lists only the interfaces.
 
 ### 6.3 Unity integration (`unityval` adapter + `unity-extensions`)
 
-| Need | Pipeline command (from the installed skill) | Verify in S01 |
-|---|---|---|
-| Health, dialogs | `editor_status`, `unity pipeline list` | `blocked_by_dialog` and Safe Mode detection |
-| Unfocused operation | `set_autotick --enable true` | Does it survive domain reloads? |
-| Compile | `recompile` + `recompile_status` (`errors`) | Picks up new and changed files while auto-refresh is off; timings |
-| Auto-refresh off | `eval` / extension | Which mechanism holds across reloads and restarts |
-| Tests | `list_tests`, `run_tests --mode --filter --filter_type --async_tests`, `test_status`, `cancel_tests` | How to get per-test failure details |
-| Setup scripts | `run_script --file --entry` | Sees newly compiled types; can save scenes and prefabs |
-| Play Mode | `editor_play` (plus stop) | Clean exit; unsaved-scene behaviour |
-| Screenshots | — | Existing command, or an extension |
-| Concurrency | — | Behaviour when an agent's read-only call arrives during a `unityval` operation |
+Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/findings/unity.md`.
 
-`unity-extensions` contains `[CliCommand]` tools only for the rows S01 marks as missing.
+| Need | Command | Behaviour |
+|---|---|---|
+| Health, dialogs | `editor status`, `unity status` | Dialog: exit 18 with title, message and buttons. Safe Mode: only seen as "running, server unreachable" |
+| Unfocused operation | `editor set_auto_tick --enabled true` | Survives domain reloads, not restarts |
+| Compile | `script recompile` + `script recompile_status` (`failed`, `errors`) | Picks up new and changed files with auto-refresh off; 10–16 s for a change |
+| Auto-refresh off | Auto Refresh preference (`kAutoRefreshMode` = 0), read as `editor status` `autoRefresh` | Holds across reloads and restarts |
+| Tests | `test list`, `test status --detail failures`, `test cancel`; exact-name runs via `unity-extensions` | Per-test failure details available; `test run --filter` takes one substring only |
+| Setup scripts | `script run --file --entry` | Sees newly compiled types; saves scenes and prefabs |
+| Play Mode | `editor.playmode start` / `stop` | Clean exit; unsaved scene changes kept in memory, not saved |
+| Screenshots | `capture game_view --output-path` | Works in Play Mode while unfocused |
+| Concurrency | — | Commands run one at a time; read-only calls answer during rounds; any `test run` cancels the run in progress |
+
+`unity-extensions` contains one `[CliCommand]` tool: run an exact list of test names in one run, with results that survive the Play Mode domain reload.
 
 ### 6.4 `hub`
 
@@ -459,7 +461,7 @@ Behaviour is defined in §4–§5. This section lists only the interfaces.
 - S01 ‖ S02
 - S04 ‖ S06 (after S03)
 - S05 ‖ S07 ‖ S09
-- S11 any time after S01
+- S11 any time
 - S12–S14 ‖ S08, S10
 - S15 ‖ S16
 - S19 ‖ S20
@@ -472,10 +474,7 @@ Format: **Depends** · **Build** · **Done when**. Each session ends with a shor
 
 ### M0 — Ground truth
 
-**S01 · Unity CLI verification**
-- **Depends:** —
-- **Build:** run every "Verify in S01" item in §6.3 against the real game through `unity command`, and write the results to `docs/findings/unity.md`.
-- **Done when:** each item has a yes/no/workaround verdict with measured timings (recompile, each test mode, setup script); the auto-refresh mechanism is chosen; the list of `unity-extensions` commands is final (possibly empty); §6.3 is updated.
+**S01 · Unity CLI verification** — done. Results are in §5.4–§5.6 and §6.3; reference in `docs/findings/unity.md`.
 
 **S02 · Agent CLI verification**
 - **Depends:** —
@@ -494,7 +493,7 @@ Format: **Depends** · **Build** · **Done when**. Each session ends with a shor
   - Full OpenAPI contracts and event schemas for `workreg` and `unityval` (§6.1–6.2).
   - In the game repo: `orchestration.yaml` with the real systems map; EditMode and PlayMode test assemblies with one sample test each; assembly definitions per system where they are cheap to add (recommended); the issue form; an `AgentScripts/` folder.
   - On GitHub: the Project fields, labels and Status options (§7).
-- **Done when:** the contracts pass linting and respect §3.2 (no endpoint gives one service another's responsibility); the sample tests run through `unity command run_tests`; one real issue is written using the template.
+- **Done when:** the contracts pass linting and respect §3.2 (no endpoint gives one service another's responsibility); the sample tests run through `unity command test run`; one real issue is written using the template.
 
 ### M1 — Coordinated agents
 
@@ -539,8 +538,8 @@ Format: **Depends** · **Build** · **Done when**. Each session ends with a shor
 ### M2 — Batched validation with approval
 
 **S11 · unity-extensions**
-- **Depends:** S01
-- **Build:** the `[CliCommand]` tools listed in S01's findings. Skip this session if the list is empty.
+- **Depends:** —
+- **Build:** the `[CliCommand]` tool in §6.3.
 - **Done when:** each command works through `unity command` 20 times in a row, including across domain reloads.
 
 **S12 · unityval core and Editor priority**
