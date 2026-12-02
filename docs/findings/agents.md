@@ -38,11 +38,11 @@ Samples: [hooks/hold-check.js](hooks/hold-check.js) (works with both CLIs), [hoo
 
 **Hooks.** Configured in `~/.codex/hooks.json`, `<repo>/.codex/hooks.json` (trusted projects only) or `[hooks]` in `config.toml`, in the same JSON shape as Claude Code. Each new or changed hook must be trusted once by the human with `/hooks`. Payloads carry `session_id`, `turn_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`, `permission_mode`, and for tools `tool_name`, `tool_input`, `tool_use_id` (`tool_response` on PostToolUse). Shell commands are `Bash` with `tool_input.command`. File edits are `apply_patch` with the patch text in `tool_input.command` (`*** Update File: <relative path>`). The same `permissionDecision: "deny"` output blocks a call. There is no Notification event.
 
-## Terminals (node-pty)
+## Terminals
 
-node-pty 1.1.0 installs from prebuilt binaries and runs both CLIs in ConPTY. Input, Ctrl+C, 24-bit color and resize work.
+`github.com/aymanbagabas/go-pty` v0.2.3 (Go, ConPTY) runs both CLIs and `cmd.exe`: input, resize, colour (24-bit from the CLIs; ConPTY rewrites console colours as 256-colour codes, e.g. `ESC[38;5;9m`) and Ctrl+C work. Verified 2026-12-02.
+- Ctrl+C (byte `0x03`) reaches console programs such as `ping` only if the parent process does not ignore Ctrl+C, a setting children inherit. Call `SetConsoleCtrlHandler(NULL, FALSE)` before starting terminals. The CLIs read `0x03` as a key and work either way.
 - One-time prompts (folder trust, feature offers) take the first keystrokes. Send the first prompt only once the input box is showing, in a folder both CLIs already trust.
-- A finished PTY can keep Node's event loop alive; kill it explicitly.
 
 ## Usage records
 
