@@ -8,6 +8,7 @@ Version 4.0 · 2026-12-02
 
 - This is the single source of truth. Each fact is stated once; other sections refer to it by number (e.g. "see §5.3").
 - `AGENTS.md` at the repo root holds the rules every agent working on this repository must follow. It is separate from the game repo's AGENTS.md that agent-kit generates.
+- `HUB-UI-PLAN.md` is the source of truth for the hub's user interface: layout, windows, sidebar pages, shortcuts, states shown and theme. This plan does not repeat it.
 - Coding agents: read §1–§7 before any session, then only your session in §9.
 - **Respect the service boundaries in §3.2.** A change that puts one service's responsibility into another is a plan change: update this document first.
 - Anything not described here is out of scope (§11).
@@ -39,7 +40,7 @@ Several coding agents (Claude Code, Codex CLI) and humans work at the same time 
 6. **Deterministic coordination.** No supervisor LLM, no LLM conflict checks, and no agent polling loops.
 7. **Implement fully, then test in your turn.** Agents implement the whole task, declare ready, and drive the Editor only during their own turn. They never recompile.
 8. **Humans decide.** A task is done and committed only after a human approves it. The human chooses who has priority in the Editor (§5.4).
-9. **Reuse before building.** Use Unity CLI + Pipeline, the native agent CLIs, GitHub Projects, node-pty and xterm.js.
+9. **Reuse before building.** Use Unity CLI + Pipeline, the native agent CLIs, GitHub Projects, a pseudo-terminal library (`go-pty`) and xterm.js.
 10. **Visible from day one.** Each service is built together with its hub view, so it can be tested and watched in the browser.
 11. **Accepted risks.** Ready changes from different tasks can still break the combined compile. Semantic conflicts cannot always be detected, and participants have to cooperate.
 
@@ -53,7 +54,8 @@ Several coding agents (Claude Code, Codex CLI) and humans work at the same time 
 |---|---|---|---|
 | `workreg` | Service + CLI, single executable | Go | **Work coordination:** who works on what, task state, waiting, approval, commits |
 | `unityval` | Service + CLI, single executable | Go | **Editor use:** when the one Editor compiles, and whose turn it is to use it |
-| `hub` | Web app (Node backend + React frontend) | TypeScript | **Management:** terminals, task assignment, GitHub, dashboards, approvals, Editor controls, metrics, remote access |
+| `hub` | Service, single executable | Go | **Management:** terminals, task assignment, GitHub, dashboards, approvals, Editor controls, metrics, remote access |
+| `hub-web` | Web client of the hub | TypeScript (React) | **Presentation only:** shows the hub's state and sends human actions through the hub API |
 | `agent-kit` | Configuration files | Markdown / JSON / scripts | Shared policy, skills, CLAUDE.md / AGENTS.md templates, hooks, permission rules, game repo onboarding |
 
 ### 3.2 Service boundaries
@@ -61,8 +63,8 @@ Several coding agents (Claude Code, Codex CLI) and humans work at the same time 
 | | `workreg` | `unityval` | `hub` |
 |---|---|---|---|
 | **Owns** | Participants, tasks, scopes, conflicts, task state, write-holds, questions, commit info, approvals, commits, **waiting for agents** | Editor priority, Editor lock, rounds, turns, compile and setup results, turn reports, evidence | Terminal sessions, issue→session assignment, GitHub sync, UI, agent activity display, metrics, remote auth |
-| **Depends on** | git, file system | `workreg` API, Unity CLI | `workreg` API, `unityval` API, GitHub API, node-pty |
-| **Called by** | agents, humans, `unityval`, `hub` | agents, humans, `hub` | humans (browser) |
+| **Depends on** | git, file system | `workreg` API, Unity CLI | `workreg` API, `unityval` API, GitHub API, pseudo-terminals |
+| **Called by** | agents, humans, `unityval`, `hub` | agents, humans, `hub` | hub clients (`hub-web` now; a native client may follow) |
 | **Knows nothing about** | Unity, rounds, turns, GitHub, the hub, terminals | git, GitHub, the hub, terminals, commit format | How coordination decisions are made; it only shows state and sends human actions |
 | **Never does** | Talk to Unity; decide whether work passes | Write to git; store task state itself; wake agents | Wake or prompt agents; change service state except through the same API calls a human could make with the CLI; store coordination data |
 
@@ -81,10 +83,12 @@ unity-orchestration/
   contracts/          OpenAPI specs + event schemas (the only shared code surface)
   workreg/            Go module → workreg.exe
   unityval/           Go module → unityval.exe
-  hub/                server/ (Fastify) + web/ (React)
+  hub/                Go module → hub.exe (the hub server)
+  hub-web/            web client of the hub (React)
   agent-kit/          policy, skills, CLAUDE.md/AGENTS.md templates, hooks, install script
   docs/findings/      verified Unity CLI and agent CLI behaviour (reference for §5–§6)
   AGENTS.md           rules for agents working on this repository
+  HUB-UI-PLAN.md      the hub's user interface design
   PLAN.md             this document
 ```
 
@@ -103,12 +107,12 @@ agent-kit's install script writes these files into a game repository (S10):
 ### 3.4 Topology
 
 ```
- Browser (local, or remote via Tailscale)
-        │ HTTP + one WebSocket
- ┌──────▼───────────────────────────┐
- │ hub :7400  (management)          │──── GitHub (Octokit REST + GraphQL)
- │ node-pty: claude / codex / shell │
- └──┬──────────────┬────────────────┘
+ hub clients: hub-web in a browser (local, or remote via Tailscale); a native client later
+        │ hub API: REST + one WebSocket (contracts/hub.openapi.yaml)
+ ┌──────▼────────────────────────────────┐
+ │ hub :7400  (management)               │──── GitHub (REST + GraphQL)
+ │ pseudo-terminals: claude / codex / sh │
+ └──┬──────────────┬─────────────────────┘
     │ REST + SSE   │ REST + SSE            (hub → services only; never the reverse)
  ┌──▼───────┐   ┌──▼────────┐  unity command   ┌──────────────────────────┐
  │ workreg  │◄──┤ unityval  ├─────────────────►│ Unity Editor (one)       │
@@ -144,7 +148,7 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 - **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error and `2` conflict/denied/held. The CLI is a thin REST client, and `serve` runs the service. The CLI finds its service with `--url` or the env `WORKREG_URL` / `UNITYVAL_URL`, defaulting to the local port.
 - **Identity:** the participant ID comes from env `ORCH_ID` (`human:<name>`, `claude:<n>`, `codex:<n>`) or `--as`. The hub sets it for the sessions it launches. Services call other services as `service:<name>` (e.g. `unityval` as `service:unityval`). A participant is registered the first time it is used.
 - **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database. Each service keeps its database in the per-user application data folder (`%LOCALAPPDATA%\unity-orchestration\` on Windows), overridable with `--data`; the game repo holds only configuration. A service finds the game repo with `serve --repo <path>`.
-- **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The Go services generate their server types and interfaces, and the client their CLI uses, from them with `oapi-codegen` (generated code is committed; CI fails if it differs from the contract); the hub generates its TypeScript types and mock servers from them.
+- **Contracts:** OpenAPI files in `contracts/` are written in S03, before any code. The Go services generate their server types and interfaces, and the client their CLI uses, from them with `oapi-codegen` (generated code is committed; CI fails if it differs from the contract). The hub server generates its `workreg` and `unityval` clients the same way, and `hub-web` generates its TypeScript types from `contracts/hub.openapi.yaml`.
 - **Go services:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3` for `orchestration.yaml`; `github.com/bmatcuk/doublestar/v4` for scope globs; git through the `git` command. Domain rules (state machines, conflicts, the barrier, turns, error attribution) are plain functions without I/O.
 - **`orchestration.yaml`** (each service reads only its own sections):
 
@@ -319,7 +323,7 @@ The agent starts `workreg wait T` and ends its turn while it runs, so waiting co
 
 ### 5.8 Approval and commits (`workreg`)
 
-- In `awaiting-approval`, a human reviews the task: the diff of its files, the agent's summary and notes, and its turn report and evidence (in the hub inbox, or `workreg show T` + `unityval result T`). Several tasks can be approved at once.
+- In `awaiting-approval`, a human reviews the task: the diff of its files, the agent's summary and notes, and its turn report and evidence (by asking the agent in its terminal, or with `workreg show T` + `unityval result T` in a shell), then approves or rejects in the agent's window or a shell session (`HUB-UI-PLAN.md` §5.5). Several tasks can be approved at once from a shell.
 - **Approve** (`workreg approve T`, or the hub button that calls it): `workreg` stages exactly the task's changed files (pathspec from the scope audit), commits with the standard message below, and releases the scope (`done`). Commits run one at a time.
 - **Reject** (`workreg reject T --feedback "..."`): the task becomes `failed`, and the agent's `workreg wait` returns with the feedback.
 - Human-owned tasks may use the same flow, or the human commits by hand.
@@ -415,16 +419,25 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 
 ### 6.4 `hub`
 
-- **Stack:** Fastify, React + Vite + Tailwind, TanStack Query, SQLite, node-pty, xterm.js, Octokit (REST + GraphQL). The component library and page layouts are decided in S06.
+- **The hub server holds all behaviour; clients are presentation only.** Every human action in a client is one hub API call, and a terminal is a byte stream the client renders. A native client (Tauri) can be added later without changing the server.
+- **Server stack:** Go (§3.6), `go-pty` for pseudo-terminals (Windows ConPTY), `go-github` for REST and a GraphQL client for Projects, SQLite, a WebSocket library. On Windows the server restores normal Ctrl+C handling at startup, because terminals inherit an "ignore Ctrl+C" setting from a parent that has one.
+- **Web client stack (`hub-web`):** React + Vite + Blueprint.js, TanStack Query, xterm.js. Its interface follows `HUB-UI-PLAN.md`; windows, workspaces and layouts are client state and never reach the server.
 - **Features:**
-  - **Terminals:** create, rename, interrupt and kill sessions; tabs and split panes; sessions that survive a browser disconnect.
+  - **Sessions:** agent sessions (Claude Code or Codex, with or without an issue) and shell sessions (a plain terminal running as the signed-in user, `ORCH_ID` = their `human:` ID). The API creates, renames and kills sessions; everything else, such as interrupting an agent, is typed into its terminal.
+    - Sessions belong to the hub server: closing, reloading or reconnecting a client never affects them. They end when the hub server stops; on its next start, a session still recorded as running is marked crashed.
+    - An agent session's participant ID is `claude:<n>` or `codex:<n>`, where `n` is the session's number, never reused.
+    - A session has one terminal size, set by the most recent window showing it to be resized or activated. Windows take their size from the layout grid, so other windows showing the same session keep their own size.
+    - The server keeps the newest output of each session, up to the scrollback setting, and replays it to a client that subscribes.
+    - A shell session runs the shell chosen when it is started, from the shells the hub finds on its machine (on Windows: Windows PowerShell, PowerShell 7, Command Prompt, Git Bash, WSL), or else the default shell setting.
+  - **Settings:** stored in the hub's database and changed from the Settings page: the owner's `human:` ID (also `hub serve --owner`), the scrollback size and the default shell.
+  - **Approval in a window:** Approve and Reject call `workreg` as the signed-in user (`HUB-UI-PLAN.md` §5.5).
   - **Task assignment:** start a session for an issue (or reuse an idle one), with cwd set to the game repo, env `ORCH_ID` and `ORCH_SESSION`, Codex started with `--sandbox danger-full-access` (inside its sandbox neither `unity` nor `codex queue` works without an approval prompt), and a one-line first prompt: *"Work on issue #N following CLAUDE.md/AGENTS.md."* This is the only time the hub sends text to an agent; after that, only humans type into terminals.
   - **GitHub:** issues and Projects, plus Status sync from `workreg` events.
-  - **Views:** work; testing (readiness, who the barrier waits for, the current turn and queue, "end turn" and emergency stop); agent activity; the approval and question inbox with turn reports and evidence; Editor priority and round controls; metrics.
+  - **Interface:** windows, sidebar pages and the toolbar as defined in `HUB-UI-PLAN.md`.
   - **Remote access.**
 - **Server modules:** `sessions`, `github`, `services` (typed clients + SSE fan-in), `activity`, `metrics`, `auth`.
-- **Browser transport:** REST for queries and commands, plus one WebSocket for terminal streams and pushed events.
-- **Auth:** in local mode the hub binds to localhost and needs no login. In remote mode, Tailscale Serve proxies the hub and the user comes from the `Tailscale-User-Login` header, checked against an allowlist. Roles are `owner`, `collaborator` (terminals, issues, approvals) and `viewer`. Terminal input, launching processes, approvals and Editor controls need `owner` or `collaborator`.
+- **Client transport:** REST for queries and commands, plus one WebSocket for terminal streams and pushed events, both described in `contracts/hub.openapi.yaml`. The server sends terminals' raw output and keeps recent output to replay when a client reconnects; it never interprets terminal output.
+- **Auth:** in local mode the hub binds to localhost and needs no login; the signed-in user is the owner, whose `human:` participant ID is a hub setting. In remote mode, Tailscale Serve proxies the hub and the user comes from the `Tailscale-User-Login` header, checked against an allowlist. Roles are `owner`, `collaborator` (terminals, issues, approvals) and `viewer`. Terminal input, launching processes, approvals and Editor controls need `owner` or `collaborator`.
 
 ### 6.5 `agent-kit`
 
@@ -460,7 +473,7 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 | **M2 Batched testing with approval** | S11–S17 | 3 agents declare ready and wait without model calls; their changes compile together once; each agent tests its own behaviour in its turn, under both priority modes; only owners of compile or setup errors are woken with `failed`; approved tasks are committed in the standard format; everything is visible and controllable in the hub. |
 | **M3 Remote and measured** | S18–S20 | Metrics show the §1 criteria; a collaborator works remotely; one week-long trial is completed on the real game. |
 
-**Parallel work.** Each session's **Depends** line is authoritative; any sessions whose dependencies are met can run at the same time. The hub runs against mock servers generated from `contracts/`, so the service and hub tracks don't block each other. Typical groups:
+**Parallel work.** Each session's **Depends** line is authoritative; any sessions whose dependencies are met can run at the same time. The hub's tests use fake services and the hub shows a missing service as unreachable, so the service and hub tracks don't block each other. Typical groups:
 - S04 ‖ S06 (after S03)
 - S05 ‖ S07 ‖ S09
 - S11–S13 ‖ S08, S10
@@ -504,17 +517,17 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S06 · Hub foundation and UI design**
 - **Depends:** S03
-- **Build:** `hub/` with server and web skeleton (§6.4) and its lint/test CI, SQLite, typed clients and mock servers from `contracts/`, SSE fan-in to one browser WebSocket, a service-health page. Decide the component library and page layouts here.
-- **Done when:** the hub shows live events from the mocks and from real services when they are running, and recovers when a service restarts.
+- **Build:** `contracts/hub.openapi.yaml`; the `hub/` server skeleton (§6.4): following each service's event stream, fan-in to one client WebSocket, service health; the `hub-web/` skeleton with its types generated from the hub contract, and the app shell from `HUB-UI-PLAN.md` §2–§4 and §11 (top bar with workspace tabs and service health, toolbar, sidebar toggle, empty window panel, theme variables); lint/test CI for both.
+- **Done when:** the hub shows live events from the running services, shows a missing service as unreachable, and recovers when a service restarts. Automated tests use fake services; mock servers generated from the contracts cannot stream live events.
 
-**S07 · Terminals**
+**S07 · Sessions and windows**
 - **Depends:** S06
-- **Build:** node-pty sessions (create, rename, interrupt, kill), xterm.js with resize, scrollback history, tabs and split panes, sessions that survive a browser disconnect, and reconnect with scrollback replay.
-- **Done when:** a Claude session keeps running through a browser close and reopen, and input, resize and scrollback behave the same as in a native terminal.
+- **Build:** the hub's SQLite database; agent and shell sessions in the hub server (create, rename, kill), independent of clients, with scrollback replay; settings (owner ID, scrollback size, default shell) and the shells found on the hub's machine; in `hub-web`, the window panel of `HUB-UI-PLAN.md` §5 with the terminal view (xterm.js): layout grid, resizing, moving, minimizing, hide others, workspaces, selection, the Sessions and Settings sidebar pages, the saved layout, and the appearance of `HUB-UI-PLAN.md` §11. The Task and Stats views are not in S07 and not yet assigned to a session.
+- **Done when:** a Claude session keeps running through a browser close and reopen; input, resize and scrollback behave the same as in a native terminal; and every window action in `HUB-UI-PLAN.md` §5 works with the mouse and its shortcut.
 
-**S08 · Work view**
+**S08 · Work tab**
 - **Depends:** S05, S07
-- **Build:** active tasks, scopes, conflicts, holds, stale flags and waiting state; human actions (claim, release, recover, override) through the `workreg` API; links from a task to its terminal.
+- **Build:** the Work tab (`HUB-UI-PLAN.md` §3): active tasks, scopes, conflicts, holds, stale flags and waiting state; human actions (claim, release, recover, override) through the `workreg` API; links from a task to its session's window.
 - **Done when:** every human-facing `workreg` CLI action is also available in the UI, and each one maps to exactly one API call.
 
 **S09 · GitHub integration and task assignment**
@@ -547,9 +560,9 @@ Format: **Depends** · **Build** · **Done when**.
 - **Build:** the turn queue, waking through `workreg` state, `done` with reports and evidence, `turn-check`, the turn time limit, cleanup between turns, emergency stop and the retry budget (§5.6, §5.9).
 - **Done when:** three members get their turns in ready order; a scene change left unsaved in one turn is gone in the next; a turn that exceeds `turn.maxMinutes` ends as failed and the next turn starts; `turn-check` refuses Editor-driving commands outside the agent's turn and recompile always; an emergency stop during Play Mode leaves the Editor usable.
 
-**S14 · Testing view**
+**S14 · Testing tab**
 - **Depends:** S08, S13
-- **Build:** the current round with members, readiness and who the barrier waits for; the current turn and queue; the priority switch in the header; the "Run now" prompt; "end turn" and the emergency stop; compile and setup results; turn reports and the evidence viewer; history.
+- **Build:** the Testing tab (`HUB-UI-PLAN.md` §3): the current round with members, readiness and who the barrier waits for; the current turn and queue; "end turn" and the emergency stop; compile and setup results; turn reports and the evidence viewer; history. The priority switch in the toolbar and the "Run now" notification.
 - **Done when:** every human-facing `unityval` action is also available in the UI, and each one maps to exactly one API call.
 
 **S15 · Agent activity view**
@@ -557,7 +570,7 @@ Format: **Depends** · **Build** · **Done when**.
 - **Build:** `/api/agent-events` ingest from observation hooks, PTY process state, the activity display (§4.4), conversation IDs, crashed and exited sessions shown next to their tasks (a human can then use `recover`).
 - **Done when:** each agent's activity and current task are visible live, and stopping the hub has no effect on any agent's work or waiting.
 
-**S16 · Approval and question inbox**
+**S16 · Approval and question inbox** — scope to be decided before this session: approval now happens in the agent's window or a shell, and questions in the terminal (`HUB-UI-PLAN.md` §5.5), so what remains of the inbox is open.
 - **Depends:** S14
 - **Build:** one inbox for `awaiting-approval` tasks and open questions: the diff, summary and notes, turn report and evidence; approve (single and batch), reject with feedback, and answer, all through `workreg`; grouping of attention events into a digest.
 - **Done when:** a task goes from declaring ready through its turn and approval to a correctly formatted commit and Done on GitHub, and a rejection resumes the waiting agent, with every action taken in the hub.
@@ -609,6 +622,6 @@ Do not build any of these unless a demonstrated requirement is recorded in this 
 - Shared code or a shared database between `workreg` and `unityval`.
 - Separate workspaces, worktrees or Editor instances; Unity CLI batch commands (`unity test`/`run`/`build`) for rounds; cloud execution; microservice or container deployment.
 - A custom Unity communication layer or MCP server (Unity CLI + Pipeline covers this), or mandatory MCP of any kind.
-- A separate UI for `workreg` or `unityval` (the hub is the UI).
+- A separate UI for `workreg` or `unityval` (the hub is the UI); behaviour in a hub client instead of the hub server; Electron-style wrappers of `hub-web`.
 - Automatic commits without human approval.
 - A custom test or scenario format (agents test interactively), video recording (until a task needs it), and a custom auth system (Tailscale identity first).
