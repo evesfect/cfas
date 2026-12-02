@@ -1,0 +1,580 @@
+openapi: 3.0.3
+info:
+  title: unityval
+  version: 0.1.0
+  description: >
+    Use of the one Unity Editor: rounds with a barrier, one compile, setup
+    scripts and agent testing turns (PLAN.md §4.2–§4.3, §5.3–§5.6, §5.9, §6.2).
+servers:
+  - url: http://127.0.0.1:7420
+security: []
+
+paths:
+  /tasks/{task}/ready:
+    parameters:
+      - $ref: "#/components/parameters/Task"
+    post:
+      operationId: declareReady
+      summary: Declare a task ready to test; opens a round if none is open.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReadyRequest" }
+      responses:
+        "200":
+          description: The task is awaiting-test; the round it belongs to.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Round" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+    delete:
+      operationId: withdrawReady
+      summary: Withdraw readiness before the round compiles.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      responses:
+        "204":
+          description: Withdrawn; the task is implementing again.
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /tasks/{task}/result:
+    parameters:
+      - $ref: "#/components/parameters/Task"
+    get:
+      operationId: getResult
+      summary: The task's latest compile errors, setup error and turn report.
+      parameters:
+        - name: full
+          in: query
+          description: Include the full diagnostics instead of the task's capped lines.
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /turns/current/done:
+    post:
+      operationId: endTurn
+      summary: The agent ends its own turn with its verdict, report and evidence.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TurnDone" }
+      responses:
+        "200":
+          description: The stored result; the task moved to awaiting-approval or failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /turns/current/end:
+    post:
+      operationId: endTurnByHuman
+      summary: A human ends the current turn; the task fails with the given reason.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        "204":
+          description: Ended; cleanup runs and the next turn starts.
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /turns/check:
+    get:
+      operationId: checkTurn
+      summary: Whether a participant may run a unity command now (turn-check hook).
+      parameters:
+        - name: participant
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/ParticipantId" }
+        - name: command
+          in: query
+          required: true
+          description: The full shell command as the agent wrote it.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TurnCheck" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /status:
+    get:
+      operationId: getStatus
+      summary: Round, readiness, current turn, lock, priority and Editor health.
+      responses:
+        "200":
+          description: Status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+
+  /priority:
+    put:
+      operationId: setPriority
+      summary: Switch Editor priority (§5.4).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority]
+              properties:
+                priority: { $ref: "#/components/schemas/Priority" }
+      responses:
+        "200":
+          description: The new status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /rounds/current:
+    get:
+      operationId: getCurrentRound
+      summary: The open round.
+      responses:
+        "200":
+          description: The round.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Round" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /rounds/current/run:
+    post:
+      operationId: runRound
+      summary: Start a round waiting in waiting-run (user priority, "Run now").
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      responses:
+        "200":
+          description: The round, now compiling.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Round" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /rounds/current/abort:
+    post:
+      operationId: abortRound
+      summary: Abort the round; with now, also an emergency stop (§5.4).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                now: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The aborted round.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Round" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /rounds:
+    get:
+      operationId: listRounds
+      summary: Past and current rounds, newest first.
+      responses:
+        "200":
+          description: Rounds.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Round" }
+
+  /evidence/{file}:
+    get:
+      operationId: getEvidence
+      summary: An evidence file stored from a turn.
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /events:
+    get:
+      operationId: streamEvents
+      summary: Server-Sent Events stream, resumable by sequence number (§3.6).
+      description: >
+        Each SSE message carries one Event as JSON in its data field.
+        The event's data has the schema named after its type (for example
+        turn.started → TurnStartedData).
+      parameters:
+        - name: since
+          in: query
+          description: Resume after this sequence number.
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: The event stream; each message's data is one Event.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/Event" }
+
+components:
+  parameters:
+    Task:
+      name: task
+      in: path
+      required: true
+      description: The workreg task id.
+      schema: { type: string }
+    Participant:
+      name: X-Orch-Participant
+      in: header
+      required: true
+      description: The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
+      schema: { $ref: "#/components/schemas/ParticipantId" }
+
+  responses:
+    BadRequest:
+      description: The request is malformed.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No such task, round or file.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    StateError:
+      description: >
+        Not allowed now: invalid_state, not_a_member, not_your_turn, no_round,
+        reason_required or editor_unreachable.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    ParticipantId:
+      type: string
+      pattern: "^(human|claude|codex):[A-Za-z0-9._-]+$"
+
+    Priority:
+      type: string
+      enum: [user, agents]
+
+    RoundState:
+      type: string
+      enum: [open, waiting-run, compiling, setup, turns, closed, aborted]
+
+    SetupScript:
+      type: object
+      required: [file, entry]
+      properties:
+        file:
+          type: string
+          description: Path under AgentScripts/<issue>/.
+        entry:
+          type: string
+          description: Static entry point, Type.Method.
+
+    ReadyRequest:
+      type: object
+      properties:
+        setup: { $ref: "#/components/schemas/SetupScript" }
+        reason:
+          type: string
+          description: Required once the retry budget is used up (§5.9).
+
+    MemberOutcome:
+      type: string
+      enum: [passed, failed, compile-failed, setup-failed, timed-out, ended-by-human]
+
+    Member:
+      type: object
+      required: [task, issue, owner, ready]
+      properties:
+        task: { type: string }
+        issue: { type: integer }
+        owner: { $ref: "#/components/schemas/ParticipantId" }
+        ready: { type: boolean }
+        readyAt: { type: string, format: date-time }
+        outcome: { $ref: "#/components/schemas/MemberOutcome" }
+
+    Turn:
+      type: object
+      required: [task, startedAt, deadline]
+      properties:
+        task: { type: string }
+        startedAt: { type: string, format: date-time }
+        deadline: { type: string, format: date-time }
+
+    Round:
+      type: object
+      required: [id, state, members, waitingFor, queue, openedAt]
+      properties:
+        id: { type: integer }
+        state: { $ref: "#/components/schemas/RoundState" }
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/Member" }
+        waitingFor:
+          type: array
+          description: Members the barrier is still waiting for.
+          items: { type: string }
+        currentTurn: { $ref: "#/components/schemas/Turn" }
+        queue:
+          type: array
+          description: Members still to get a turn, in order.
+          items: { type: string }
+        openedAt: { type: string, format: date-time }
+        closedAt: { type: string, format: date-time }
+
+    CompileError:
+      type: object
+      required: [path, line, column, message]
+      properties:
+        path: { type: string }
+        line: { type: integer }
+        column: { type: integer }
+        code:
+          type: string
+          description: Compiler code, e.g. CS0103.
+        message: { type: string }
+
+    TurnReport:
+      type: object
+      required: [passed, report, evidence, endedBy]
+      properties:
+        passed: { type: boolean }
+        report: { type: string }
+        evidence:
+          type: array
+          description: Stored file names, served by GET /evidence/{file}.
+          items: { type: string }
+        endedBy:
+          type: string
+          enum: [agent, timeout, human, emergency-stop]
+
+    TaskResult:
+      type: object
+      required: [task, compileErrors, truncated]
+      properties:
+        task: { type: string }
+        round: { type: integer }
+        compileErrors:
+          type: array
+          items: { $ref: "#/components/schemas/CompileError" }
+        setupError: { type: string }
+        turn: { $ref: "#/components/schemas/TurnReport" }
+        testRef:
+          type: string
+          description: The test reference passed to workreg on a passed turn.
+        truncated:
+          type: boolean
+          description: Diagnostics were capped at maxDiagnosticLinesPerTask.
+        full:
+          type: string
+          description: Full diagnostics, only when requested with full.
+
+    TurnDone:
+      type: object
+      required: [task, passed, report]
+      properties:
+        task: { type: string }
+        passed: { type: boolean }
+        report: { type: string, minLength: 1 }
+        evidence:
+          type: array
+          description: Local file paths; unityval copies them into its evidence store.
+          items: { type: string }
+
+    TurnCheck:
+      type: object
+      required: [allowed, reason]
+      properties:
+        allowed: { type: boolean }
+        reason: { type: string }
+
+    Dialog:
+      type: object
+      required: [title, message, buttons]
+      properties:
+        level: { type: string }
+        title: { type: string }
+        message: { type: string }
+        buttons:
+          type: array
+          items: { type: string }
+
+    EditorHealth:
+      type: object
+      required: [reachable]
+      properties:
+        reachable: { type: boolean }
+        dialog: { $ref: "#/components/schemas/Dialog" }
+        autoRefresh:
+          type: string
+          description: The Editor's autoRefresh value; anything but disabled raises attention.
+
+    Status:
+      type: object
+      required: [lock, priority, editor]
+      properties:
+        round: { $ref: "#/components/schemas/Round" }
+        lock:
+          type: string
+          description: idle or round:<id>.
+        priority: { $ref: "#/components/schemas/Priority" }
+        editor: { $ref: "#/components/schemas/EditorHealth" }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [not_found, bad_request, invalid_state, not_a_member, not_your_turn, no_round, reason_required, editor_unreachable]
+            message: { type: string }
+
+    Event:
+      type: object
+      description: Event envelope (§3.6).
+      required: [seq, ts, type, project, attention, data]
+      properties:
+        seq: { type: integer, format: int64 }
+        ts: { type: string, format: date-time }
+        type:
+          type: string
+          enum:
+            - round.opened
+            - round.state_changed
+            - round.waiting
+            - round.compile_failed
+            - setup.failed
+            - turn.started
+            - turn.ended
+            - editor.attention
+            - priority.changed
+        project: { type: string }
+        task: { type: string }
+        attention: { type: boolean }
+        data:
+          description: The schema named after the event type.
+          oneOf:
+            - $ref: "#/components/schemas/RoundOpenedData"
+            - $ref: "#/components/schemas/RoundStateChangedData"
+            - $ref: "#/components/schemas/RoundWaitingData"
+            - $ref: "#/components/schemas/RoundCompileFailedData"
+            - $ref: "#/components/schemas/SetupFailedData"
+            - $ref: "#/components/schemas/TurnStartedData"
+            - $ref: "#/components/schemas/TurnEndedData"
+            - $ref: "#/components/schemas/EditorAttentionData"
+            - $ref: "#/components/schemas/PriorityChangedData"
+
+    RoundOpenedData:
+      type: object
+      required: [round]
+      properties:
+        round: { $ref: "#/components/schemas/Round" }
+    RoundStateChangedData:
+      type: object
+      required: [round, from, to]
+      properties:
+        round: { type: integer }
+        from: { $ref: "#/components/schemas/RoundState" }
+        to: { $ref: "#/components/schemas/RoundState" }
+    RoundWaitingData:
+      type: object
+      required: [round, waitingFor]
+      properties:
+        round: { type: integer }
+        waitingFor:
+          type: array
+          items: { type: string }
+    RoundCompileFailedData:
+      type: object
+      required: [round, tasks]
+      properties:
+        round: { type: integer }
+        tasks:
+          type: array
+          description: Tasks with errors in their files.
+          items: { type: string }
+        unattributed:
+          type: integer
+          description: Errors in files no task owns.
+    SetupFailedData:
+      type: object
+      required: [round, task, error]
+      properties:
+        round: { type: integer }
+        task: { type: string }
+        error: { type: string }
+    TurnStartedData:
+      type: object
+      required: [round, turn]
+      properties:
+        round: { type: integer }
+        turn: { $ref: "#/components/schemas/Turn" }
+    TurnEndedData:
+      type: object
+      required: [round, task, passed, endedBy]
+      properties:
+        round: { type: integer }
+        task: { type: string }
+        passed: { type: boolean }
+        endedBy:
+          type: string
+          enum: [agent, timeout, human, emergency-stop]
+    EditorAttentionData:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [dialog, unreachable, auto-refresh]
+        dialog: { $ref: "#/components/schemas/Dialog" }
+        detail: { type: string }
+    PriorityChangedData:
+      type: object
+      required: [priority]
+      properties:
+        priority: { $ref: "#/components/schemas/Priority" }

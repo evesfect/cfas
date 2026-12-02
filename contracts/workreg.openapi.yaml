@@ -1,0 +1,877 @@
+openapi: 3.0.3
+info:
+  title: workreg
+  version: 0.1.0
+  description: >
+    Work coordination for agents and humans in one shared working tree:
+    claims, scopes, task state, write-holds, waiting, approval and commits
+    (PLAN.md §4.1, §5.1–§5.2, §5.7–§5.8, §5.10, §6.1).
+servers:
+  - url: http://127.0.0.1:7410
+security: []
+
+paths:
+  /projects:
+    get:
+      operationId: listProjects
+      summary: List the projects this service coordinates.
+      responses:
+        "200":
+          description: Projects.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Project" }
+
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: List tasks.
+      parameters:
+        - name: active
+          in: query
+          description: Only tasks that are not done or released.
+          schema: { type: boolean }
+        - name: mine
+          in: query
+          description: Only tasks owned by the calling participant.
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/ParticipantOptional"
+      responses:
+        "200":
+          description: Tasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      operationId: claimTask
+      summary: Claim an issue with a scope (atomic).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClaimRequest" }
+      responses:
+        "201":
+          description: The new task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/ScopeConflict" }
+
+  /tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      operationId: getTask
+      summary: Get one task.
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /conflicts/check:
+    post:
+      operationId: checkConflicts
+      summary: Dry run of a claim; reports conflicts without claiming.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClaimRequest" }
+      responses:
+        "200":
+          description: Conflicts that a claim with this scope would hit (empty when none).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conflicts]
+                properties:
+                  conflicts:
+                    type: array
+                    items: { $ref: "#/components/schemas/Conflict" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /tasks/{id}/scope:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    patch:
+      operationId: changeScope
+      summary: Add to or remove from a task's scope (atomic).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScopeChange" }
+      responses:
+        "200":
+          description: The task with its new scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/ScopeConflict" }
+
+  /tasks/{id}/state:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    patch:
+      operationId: changeState
+      summary: Move a task to another state (§4.1 transitions only).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StateChange" }
+      responses:
+        "200":
+          description: The task in its new state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /tasks/{id}/commit-info:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    put:
+      operationId: describeTask
+      summary: Set the commit type, summary and notes; runs the scope audit.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommitInfo" }
+      responses:
+        "200":
+          description: The task with its commit info and the scope audit.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [task, audit]
+                properties:
+                  task: { $ref: "#/components/schemas/Task" }
+                  audit: { $ref: "#/components/schemas/AuditReport" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /tasks/{id}/wait:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      operationId: waitForTask
+      summary: Long-poll until the task needs its agent (§5.7).
+      description: >
+        Holds the request open. Returns 200 as soon as the task needs its
+        agent, or 204 when the server-side limit passes with no change; the
+        CLI then reconnects.
+      responses:
+        "200":
+          description: The task needs its agent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WaitResult" }
+        "204":
+          description: No change yet; reconnect.
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /tasks/{id}/blocker:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: block
+      summary: Block the task with a reason or a question (§5.10).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BlockRequest" }
+      responses:
+        "200":
+          description: The blocked task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+    delete:
+      operationId: unblock
+      summary: Unblock the task, answering its question if it asked one.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                answer: { type: string }
+      responses:
+        "200":
+          description: The unblocked task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /audit:
+    get:
+      operationId: audit
+      summary: Match changed files from git status against active scopes (§5.2).
+      parameters:
+        - name: task
+          in: query
+          description: Limit the report to one task's files.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The audit report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditReport" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /owners:
+    get:
+      operationId: getOwner
+      summary: The task whose write scope contains a path, if any.
+      parameters:
+        - $ref: "#/components/parameters/PathQuery"
+      responses:
+        "200":
+          description: The owner (absent when no task owns the path).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path]
+                properties:
+                  path: { type: string }
+                  owner: { $ref: "#/components/schemas/TaskRef" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /edits:
+    post:
+      operationId: recordEdit
+      summary: Record that the calling participant edited a path (PostToolUse hook).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string }
+      responses:
+        "204":
+          description: Recorded.
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /holds:
+    get:
+      operationId: listHolds
+      summary: List active write-holds.
+      responses:
+        "200":
+          description: Active holds.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Hold" }
+    post:
+      operationId: placeHold
+      summary: Place a write-hold on paths, exempting some tasks.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HoldRequest" }
+      responses:
+        "201":
+          description: The hold.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Hold" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /holds/check:
+    get:
+      operationId: checkHold
+      summary: Whether a write to a path is allowed (§5.2).
+      description: >
+        A write to a held path is refused unless the path's owner is exempt
+        from every hold on it. A path no task owns is refused while held.
+      parameters:
+        - $ref: "#/components/parameters/PathQuery"
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HoldCheck" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /holds/{holdId}:
+    parameters:
+      - name: holdId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      operationId: liftHold
+      summary: Lift a write-hold.
+      responses:
+        "204":
+          description: Lifted.
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /tasks/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: approveTask
+      summary: Commit exactly the task's files and mark it done (§5.8).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      responses:
+        "200":
+          description: The done task, with its commit hash.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /tasks/{id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: rejectTask
+      summary: Reject the task with feedback; it becomes failed.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feedback]
+              properties:
+                feedback: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The failed task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /tasks/{id}/release:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: releaseTask
+      summary: Release the task's scope; reverts its changed files unless kept (§5.2).
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                keepFiles: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The released task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/StateError" }
+
+  /tasks/{id}/recover:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: recoverTask
+      summary: Hand a stale task to another participant, or release it.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to:
+                  type: string
+                  description: The participant that takes over the task.
+                release:
+                  type: boolean
+                  description: Release instead of handing over.
+                keepFiles: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The recovered task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /tasks/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      operationId: taskHistory
+      summary: All events of one task, oldest first.
+      responses:
+        "200":
+          description: Events.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Event" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /events:
+    get:
+      operationId: streamEvents
+      summary: Server-Sent Events stream, resumable by sequence number (§3.6).
+      description: >
+        Each SSE message carries one Event as JSON in its data field.
+        The event's data has the schema named after its type (for example
+        task.state_changed → TaskStateChangedData).
+      parameters:
+        - $ref: "#/components/parameters/Since"
+      responses:
+        "200":
+          description: The event stream; each message's data is one Event.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/Event" }
+
+components:
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Participant:
+      name: X-Orch-Participant
+      in: header
+      required: true
+      description: The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
+      schema: { $ref: "#/components/schemas/ParticipantId" }
+    ParticipantOptional:
+      name: X-Orch-Participant
+      in: header
+      required: false
+      description: The calling participant; required when `mine` is set.
+      schema: { $ref: "#/components/schemas/ParticipantId" }
+    PathQuery:
+      name: path
+      in: query
+      required: true
+      description: Path relative to the repository root, or absolute inside it.
+      schema: { type: string }
+    Since:
+      name: since
+      in: query
+      description: Resume after this sequence number.
+      schema: { type: integer, format: int64, minimum: 0 }
+
+  responses:
+    BadRequest:
+      description: The request is malformed or breaks a rule (e.g. a summary that is too long).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No such task, hold or path.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ScopeConflict:
+      description: The scope overlaps another task's scope (CLI exit code 2).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ConflictError" }
+    StateError:
+      description: The task's state does not allow this (invalid_transition or commit_info_required).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    ParticipantId:
+      type: string
+      pattern: "^(human|claude|codex):[A-Za-z0-9._-]+$"
+
+    Project:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+
+    TaskState:
+      type: string
+      enum: [implementing, blocked, awaiting-test, testing, failed, awaiting-approval, done, released]
+
+    ScopeMode:
+      type: string
+      enum: [write, exclusive, read]
+
+    ScopeEntry:
+      type: object
+      required: [glob, mode]
+      properties:
+        glob: { type: string }
+        mode: { $ref: "#/components/schemas/ScopeMode" }
+        system:
+          type: string
+          description: The system this glob came from, if any.
+
+    ClaimRequest:
+      type: object
+      required: [issue]
+      properties:
+        issue: { type: integer, minimum: 1 }
+        systems:
+          type: array
+          items: { type: string }
+        paths:
+          type: array
+          items: { type: string }
+        mode:
+          description: Mode for the claimed globs (exclusive patterns are always exclusive).
+          allOf: [{ $ref: "#/components/schemas/ScopeMode" }]
+          default: write
+
+    ScopeChange:
+      type: object
+      properties:
+        add:
+          type: array
+          items: { $ref: "#/components/schemas/ScopeEntry" }
+        addSystems:
+          type: array
+          items: { type: string }
+        remove:
+          type: array
+          description: Globs to remove.
+          items: { type: string }
+
+    StateChange:
+      type: object
+      required: [state]
+      properties:
+        state: { $ref: "#/components/schemas/TaskState" }
+        note: { type: string }
+        ref:
+          type: string
+          description: Opaque reference set by the caller (unityval passes the test reference, §5.8).
+
+    CommitInfo:
+      type: object
+      required: [type, summary, notes]
+      properties:
+        type:
+          type: string
+          description: One of workreg.commit.types in orchestration.yaml.
+        summary: { type: string, minLength: 1, maxLength: 72 }
+        notes:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { type: string, minLength: 1 }
+
+    BlockRequest:
+      type: object
+      description: Exactly one of reason or question.
+      properties:
+        reason: { type: string, minLength: 1 }
+        question: { type: string, minLength: 1 }
+
+    Blocker:
+      type: object
+      required: [kind, text]
+      properties:
+        kind: { type: string, enum: [reason, question] }
+        text: { type: string }
+        answer: { type: string }
+
+    TaskRef:
+      type: object
+      required: [id, issue, owner]
+      properties:
+        id: { type: string }
+        issue: { type: integer }
+        owner: { $ref: "#/components/schemas/ParticipantId" }
+
+    Task:
+      type: object
+      required: [id, project, issue, owner, state, scope, stale, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        project: { type: string }
+        issue: { type: integer }
+        owner: { $ref: "#/components/schemas/ParticipantId" }
+        state: { $ref: "#/components/schemas/TaskState" }
+        scope:
+          type: array
+          items: { $ref: "#/components/schemas/ScopeEntry" }
+        commitInfo: { $ref: "#/components/schemas/CommitInfo" }
+        blocker: { $ref: "#/components/schemas/Blocker" }
+        testRef:
+          type: string
+          description: The test reference attached when the task reached awaiting-approval.
+        commit:
+          type: string
+          description: The commit hash once approved.
+        stale: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    Conflict:
+      type: object
+      required: [glob, otherGlob, task]
+      properties:
+        glob:
+          type: string
+          description: The requested glob.
+        otherGlob:
+          type: string
+          description: The overlapping glob held by the other task.
+        task: { $ref: "#/components/schemas/TaskRef" }
+
+    AuditFile:
+      type: object
+      required: [path, status]
+      properties:
+        path: { type: string }
+        status:
+          type: string
+          enum: [owned, foreign, unattributed]
+          description: >
+            owned: in the audited task's scope; foreign: in another task's scope;
+            unattributed: in no scope and no edit record names a task.
+        task: { $ref: "#/components/schemas/TaskRef" }
+        editedBy: { $ref: "#/components/schemas/ParticipantId" }
+
+    AuditReport:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/AuditFile" }
+
+    WaitResult:
+      type: object
+      required: [reason, next]
+      properties:
+        reason:
+          type: string
+          enum: [testing, failed, answered, done, released]
+        next:
+          type: string
+          description: What to do next (§5.7).
+
+    HoldRequest:
+      type: object
+      required: [paths, reason, expiresAt]
+      properties:
+        paths:
+          type: array
+          minItems: 1
+          items: { type: string }
+        reason: { type: string, minLength: 1 }
+        expiresAt: { type: string, format: date-time }
+        exemptTasks:
+          type: array
+          items: { type: string }
+
+    Hold:
+      allOf:
+        - $ref: "#/components/schemas/HoldRequest"
+        - type: object
+          required: [id, placedBy]
+          properties:
+            id: { type: string }
+            placedBy: { $ref: "#/components/schemas/ParticipantId" }
+
+    HoldCheck:
+      type: object
+      required: [path, allowed]
+      properties:
+        path: { type: string }
+        allowed: { type: boolean }
+        owner: { $ref: "#/components/schemas/TaskRef" }
+        hold:
+          description: The hold that refuses the write.
+          allOf: [{ $ref: "#/components/schemas/Hold" }]
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [not_found, bad_request, invalid_transition, conflict, held, commit_info_required]
+            message: { type: string }
+
+    ConflictError:
+      allOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          required: [conflicts]
+          properties:
+            conflicts:
+              type: array
+              items: { $ref: "#/components/schemas/Conflict" }
+
+    Event:
+      type: object
+      description: Event envelope (§3.6).
+      required: [seq, ts, type, project, attention, data]
+      properties:
+        seq: { type: integer, format: int64 }
+        ts: { type: string, format: date-time }
+        type:
+          type: string
+          enum:
+            - task.claimed
+            - task.state_changed
+            - task.scope_changed
+            - task.blocked
+            - task.unblocked
+            - task.approved
+            - task.rejected
+            - task.released
+            - task.stale
+            - hold.placed
+            - hold.lifted
+        project: { type: string }
+        task: { type: string }
+        attention: { type: boolean }
+        data:
+          description: The schema named after the event type.
+          oneOf:
+            - $ref: "#/components/schemas/TaskClaimedData"
+            - $ref: "#/components/schemas/TaskStateChangedData"
+            - $ref: "#/components/schemas/TaskScopeChangedData"
+            - $ref: "#/components/schemas/TaskBlockedData"
+            - $ref: "#/components/schemas/TaskUnblockedData"
+            - $ref: "#/components/schemas/TaskApprovedData"
+            - $ref: "#/components/schemas/TaskRejectedData"
+            - $ref: "#/components/schemas/TaskReleasedData"
+            - $ref: "#/components/schemas/TaskStaleData"
+            - $ref: "#/components/schemas/HoldPlacedData"
+            - $ref: "#/components/schemas/HoldLiftedData"
+
+    TaskClaimedData:
+      type: object
+      required: [task]
+      properties:
+        task: { $ref: "#/components/schemas/Task" }
+    TaskStateChangedData:
+      type: object
+      required: [from, to]
+      properties:
+        from: { $ref: "#/components/schemas/TaskState" }
+        to: { $ref: "#/components/schemas/TaskState" }
+        note: { type: string }
+        ref: { type: string }
+    TaskScopeChangedData:
+      type: object
+      required: [scope]
+      properties:
+        scope:
+          type: array
+          items: { $ref: "#/components/schemas/ScopeEntry" }
+    TaskBlockedData:
+      type: object
+      required: [blocker]
+      properties:
+        blocker: { $ref: "#/components/schemas/Blocker" }
+    TaskUnblockedData:
+      type: object
+      properties:
+        answer: { type: string }
+    TaskApprovedData:
+      type: object
+      required: [commit, approvedBy]
+      properties:
+        commit: { type: string }
+        approvedBy: { $ref: "#/components/schemas/ParticipantId" }
+    TaskRejectedData:
+      type: object
+      required: [feedback, rejectedBy]
+      properties:
+        feedback: { type: string }
+        rejectedBy: { $ref: "#/components/schemas/ParticipantId" }
+    TaskReleasedData:
+      type: object
+      required: [reverted]
+      properties:
+        reverted:
+          type: boolean
+          description: Whether the task's changed files were reverted.
+    TaskStaleData:
+      type: object
+      required: [since]
+      properties:
+        since: { type: string, format: date-time }
+    HoldPlacedData:
+      type: object
+      required: [hold]
+      properties:
+        hold: { $ref: "#/components/schemas/Hold" }
+    HoldLiftedData:
+      type: object
+      required: [holdId]
+      properties:
+        holdId: { type: string }
