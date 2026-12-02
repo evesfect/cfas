@@ -1,0 +1,486 @@
+/* Every colour the hub uses, after Postman's dark theme. A preset is another set of values for these names. */
+:root {
+  --hub-font: "Inter", system-ui, sans-serif;
+  --hub-background: #202020;
+  --hub-panel: #252525;
+  --hub-raised: #2f2f2f;
+  --hub-border: #363636;
+  --hub-hover: #333333;
+  --hub-text: #e6e6e6;
+  --hub-text-dimmed: #a6a6a6;
+  --hub-accent: #ff6c37;
+  --hub-approval: #ffb400;
+  --hub-reachable: #49b47e;
+  --hub-unreachable: #eb5757;
+  --hub-active: var(--hub-accent);
+  --hub-selected: #5c8df6;
+  --hub-scrollbar: #4a4a4a;
+}
+
+/* Blueprint's colours, mapped onto the hub's so its components match. */
+:root,
+.bp6-dark {
+  --bp-typography-family-default: var(--hub-font);
+  --bp-typography-size-body-medium: 12px;
+  --bp-palette-black: #161616;
+  --bp-palette-dark-gray-1: #202020;
+  --bp-palette-dark-gray-2: #252525;
+  --bp-palette-dark-gray-3: #2f2f2f;
+  --bp-palette-dark-gray-4: #383838;
+  --bp-palette-dark-gray-5: #424242;
+  --bp-palette-gray-1: #6b6b6b;
+  --bp-palette-gray-2: #808080;
+  --bp-palette-gray-3: #959595;
+  --bp-palette-gray-4: #a6a6a6;
+  --bp-palette-gray-5: #c4c4c4;
+  --bp-palette-light-gray-1: #d4d4d4;
+  --bp-palette-light-gray-2: #dcdcdc;
+  --bp-palette-light-gray-3: #e6e6e6;
+  --bp-palette-light-gray-4: #ededed;
+  --bp-palette-light-gray-5: #f5f5f5;
+  --bp-intent-primary-rest: #ff6c37;
+  --bp-intent-primary-hover: #e85d2a;
+  --bp-intent-primary-active: #cf4f1f;
+  --bp-intent-primary-disabled: #ff6c3766;
+}
+
+/* Blueprint writes a few of its blues as fixed values. */
+.bp6-dark .bp6-tree-node-selected > .bp6-tree-node-content,
+.bp6-dark .bp6-slider-progress.bp6-intent-primary {
+  background-color: var(--hub-accent);
+}
+
+.bp6-dark .bp6-editable-text.bp6-editable-text-editing::before,
+.bp6-dark .bp6-input:focus,
+.bp6-dark .bp6-html-select select:focus {
+  box-shadow: inset 0 0 0 1px var(--hub-accent);
+}
+
+.bp6-dark .bp6-tab[aria-selected="true"],
+.bp6-dark .bp6-tab:not([aria-disabled="true"]):hover {
+  color: var(--hub-text);
+}
+
+.bp6-dark .bp6-tab-indicator-wrapper .bp6-tab-indicator {
+  background-color: var(--hub-accent);
+}
+
+.bp6-dark .bp6-menu,
+.bp6-dark .bp6-popover .bp6-popover-content {
+  background-color: var(--hub-raised);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hub-scrollbar) transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  font-family: var(--hub-font);
+  background: var(--hub-background);
+  color: var(--hub-text);
+}
+
+.hub {
+  display: grid;
+  grid-template: "toolbar topbar topbar" auto "toolbar panel sidebar" 1fr / auto 1fr auto;
+  height: 100%;
+  font-size: 12px;
+  background: var(--hub-background) center / cover no-repeat;
+}
+
+.toolbar {
+  grid-area: toolbar;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 2px;
+  background: var(--hub-panel);
+  border-right: 1px solid var(--hub-border);
+}
+
+.toolbar-separator {
+  border-top: 1px solid var(--hub-border);
+  margin: 2px 4px;
+}
+
+.topbar {
+  grid-area: topbar;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 6px;
+  background: var(--hub-panel);
+  border-bottom: 1px solid var(--hub-border);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.health-dot.reachable {
+  background: var(--hub-reachable);
+}
+
+.health-dot.unreachable {
+  background: var(--hub-unreachable);
+}
+
+.window-panel {
+  grid-area: panel;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.hub:not(.has-background) .window-panel {
+  background: var(--hub-background);
+}
+
+.workspace-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.separator {
+  background: var(--hub-border);
+}
+
+.separator.vertical {
+  width: 1px;
+}
+
+.separator.horizontal {
+  height: 1px;
+}
+
+.separator:hover,
+.separator[data-separator-state="drag"] {
+  background: var(--hub-accent);
+}
+
+.window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+}
+
+.window.selected {
+  outline-color: var(--hub-selected);
+}
+
+.window.active {
+  outline-color: var(--hub-active);
+}
+
+.window-topbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  flex: none;
+  padding: 0 4px;
+  background: var(--hub-panel);
+  border-bottom: 1px solid var(--hub-border);
+}
+
+.window-title {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--hub-text-dimmed);
+}
+
+.drag-handle {
+  display: flex;
+  cursor: grab;
+  padding: 0 4px;
+  color: var(--hub-text-dimmed);
+}
+
+/* The terminal's colour; its opacity lets the background image show through. */
+.terminal-view {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 0 0 4px;
+  background: var(--hub-terminal-background);
+}
+
+.terminal-host {
+  height: 100%;
+}
+
+/* xterm.css paints the viewport black; the colour comes from .terminal-view instead.
+   xterm draws its own scrollbar, so the viewport's native one stays hidden. */
+.terminal-view .xterm .xterm-viewport {
+  background-color: transparent;
+  scrollbar-width: none;
+}
+
+.window-missing {
+  padding: 8px;
+  color: var(--hub-text-dimmed);
+}
+
+/* Where a dragged window will land. */
+.drop-outline {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--hub-accent);
+  background: color-mix(in srgb, var(--hub-accent) 15%, transparent);
+}
+
+.drop-outline.center {
+  inset: 0;
+}
+
+.drop-outline.top {
+  inset: 0 0 50% 0;
+}
+
+.drop-outline.bottom {
+  inset: 50% 0 0 0;
+}
+
+.drop-outline.left {
+  inset: 0 50% 0 0;
+}
+
+.drop-outline.right {
+  inset: 0 0 0 50%;
+}
+
+.lasso {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed var(--hub-selected);
+}
+
+/* The sidebar: a strip of page icons beside the page, like Blender's Properties editor. */
+.sidebar {
+  grid-area: sidebar;
+  display: flex;
+  width: 340px;
+  min-height: 0;
+  background: var(--hub-panel);
+  border-left: 1px solid var(--hub-border);
+}
+
+.sidebar > .bp6-tabs.bp6-vertical {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar .bp6-tab-list {
+  padding: 4px 2px;
+  gap: 2px;
+  background: var(--hub-background);
+  border-right: 1px solid var(--hub-border);
+}
+
+.sidebar .bp6-tabs.bp6-vertical > .bp6-tab-list .bp6-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  color: var(--hub-text-dimmed);
+}
+
+.sidebar .bp6-tabs.bp6-vertical > .bp6-tab-list .bp6-tab[aria-selected="true"] {
+  color: var(--hub-accent);
+  background: var(--hub-raised);
+}
+
+.sidebar .bp6-tabs.bp6-vertical > .bp6-tab-list .bp6-tab-indicator {
+  display: none;
+}
+
+.bp6-tab:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.sidebar .bp6-tabs.bp6-vertical > .bp6-tab-panel {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: hidden auto;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+/* Postman-style section labels: small, upper-case, dimmed. */
+.section-label {
+  flex: 1;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hub-text-dimmed);
+}
+
+.section-note {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.settings-section {
+  margin-bottom: 18px;
+}
+
+/* Label left, control right, help under the control, like Postman's settings. */
+.settings-section .bp6-form-group.bp6-inline {
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.settings-section .bp6-form-group.bp6-inline > .bp6-label {
+  width: 92px;
+  flex: none;
+  margin: 0;
+  line-height: 24px;
+  color: var(--hub-text-dimmed);
+}
+
+.settings-section .bp6-form-helper-text {
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.settings-section .bp6-form-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-section .bp6-form-content > .bp6-button {
+  align-self: flex-start;
+}
+
+.settings-section .bp6-slider {
+  margin: 4px 8px 0;
+  width: auto;
+}
+
+.settings-section .bp6-form-group.bp6-inline > .bp6-form-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-error {
+  color: var(--hub-unreachable);
+  overflow-wrap: anywhere;
+}
+
+/* A select with an iconoir caret in place of Blueprint's. */
+.hub-select {
+  position: relative;
+}
+
+.hub-select .bp6-html-select .bp6-icon {
+  display: none;
+}
+
+.hub-select > svg {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--hub-text-dimmed);
+}
+
+.scheme-import textarea {
+  width: 100%;
+  min-height: 72px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+}
+
+.session-tree .bp6-tree-node-content {
+  height: 26px;
+}
+
+.session-tree .bp6-tree-node-content:hover {
+  background: var(--hub-hover);
+}
+
+.session-row {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: grab;
+}
+
+.session-tree .bp6-tree-node-secondary-label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--hub-text-dimmed);
+}
+
+.keybinds td {
+  vertical-align: middle;
+}
+
+/* Sessions are one level under their group, with no caret spacers. */
+.session-tree .bp6-tree-node-caret-none {
+  display: none;
+}
+
+.session-tree .bp6-tree-node-content {
+  padding-right: 2px;
+}
+
+.session-tree .bp6-tree-node-content > svg {
+  flex: none;
+  margin-right: 6px;
+  color: var(--hub-text-dimmed);
+}
+
+.session-tree .bp6-tree-node-content-0 {
+  padding-left: 0;
+}
+
+.session-tree .bp6-tree-node-content-1 {
+  padding-left: 8px;
+}
