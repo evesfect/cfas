@@ -7,7 +7,7 @@ Claude Code 2.1.334 and Codex CLI 0.172.0 on Windows 11, verified 2026-12-02.
 | Waiting (§5.7) | `workreg wait T` with `run_in_background`; the CLI wakes the session when it exits | `workreg wait T` keeps running after the turn; on return it calls `codex queue --thread $CODEX_THREAD_ID` |
 | Sandbox | None | Started with `--sandbox danger-full-access` |
 | Write-hold | PreToolUse hook on `Write\|Edit\|MultiEdit\|NotebookEdit` | PreToolUse hook on `apply_patch` |
-| Forbidden commands | `permissions.deny` rules; PowerShell tool denied | Policy text only |
+| Blocking commands | `permissions.deny` rules (PowerShell tool must be denied too) or a PreToolUse hook on `Bash` | PreToolUse hook on `Bash`; no deny rules |
 | Skills | `.claude/skills/` | `~/.agents/skills/`, `<repo>/.agents/skills/` |
 | Shell | Git Bash | Windows PowerShell 5.1 (`curl` is `Invoke-WebRequest`; use `curl.exe`) |
 

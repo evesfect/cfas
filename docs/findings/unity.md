@@ -12,11 +12,11 @@ Verified 2026-12-01 against the game `abitphysical` (Unity 6000.7.0b10), Unity C
 | Unfocused operation | `editor set_auto_tick --enabled true` | **Yes.** Persists across domain reloads (SessionState), lost on Editor restart. Set it before every round. |
 | Auto-refresh off | Editor preference `kAutoRefreshMode = 0` | **Yes.** Machine-wide EditorPrefs value; survives reloads and restarts (already off on this machine). Read it as `autoRefresh` in `editor status`. Set it in Preferences > Asset Pipeline > Auto Refresh, or with `script eval 'UnityEditor.EditorPrefs.SetInt("kAutoRefreshMode", 0);'`. |
 | Compile | `script recompile` + `script recompile_status` | **Yes.** Picks up new and changed files with auto-refresh off. `recompile` calls `AssetDatabase.Refresh()`, so it also imports changed scenes, prefabs and assets. Read `failed` and `errors`; each error is `"Assets\\…\\File.cs(line,col): error CSxxxx: message"`, all files listed. `compilationFailed` can lag a few seconds after a fixed compile. A repeat `recompile` with errors still standing exits 6 with `{"status":"failed"}`. |
-| Tests | `test list`, `test run`, `test status`, `test cancel` | **Yes, one gap.** Per-test failures are not opaque: `test run` (EditMode) and `test status --detail failures` return `{fullName, status, duration, message, stackTrace}` with `file:line`. PlayMode needs `--async-tests true` and polling `test status`. `--filter-type category --filter Isolated` works. **Gap:** `--filter` is one case-insensitive substring (`assembly`, `testname`) or one exact category; a list of exact test names cannot run in one run. |
-| Setup scripts | `script run --file AgentScripts/... --entry Type.Method` | **Yes.** Sees types compiled in the last reload; saved a prefab and a new scene without touching the open scene; reruns idempotent. Fails with "untitled scene unsaved" if run straight after an EditMode test run, so run setup before tests (§5.6 order). Errors map to `file:line` in the script. |
+| Tests | `test list`, `test run`, `test status`, `test cancel` | **Yes.** Per-test failures are not opaque: `test run` (EditMode) and `test status --detail failures` return `{fullName, status, duration, message, stackTrace}` with `file:line`. PlayMode needs `--async-tests true` and polling `test status`. `--filter-type category --filter Isolated` works. `--filter` is one case-insensitive substring (`assembly`, `testname`) or one exact category. |
+| Setup scripts | `script run --file AgentScripts/... --entry Type.Method` | **Yes.** Sees types compiled in the last reload; saved a prefab and a new scene without touching the open scene; reruns idempotent. Fails with "untitled scene unsaved" if run straight after an EditMode test run. Errors map to `file:line` in the script. |
 | Play Mode | `editor.playmode start` / `stop` | **Yes.** Clean entry and exit; turns Run In Background on for the session. Unsaved scene changes stay dirty and in memory; nothing is written to disk. This project enters Play Mode without a domain reload. |
-| Screenshots | `capture game_view --output-path <file>` | **Yes.** ~0.3 s, works in Play Mode while unfocused. No extension needed. |
-| Concurrency | — | **Yes, one hazard.** Commands run strictly one at a time; read-only calls (`editor status`, `console status`, `test list`, `script eval`) answer during test runs and compiles. At the domain reload each caller gets one failed call (~1 s), and an `eval` arriving then waits until the reload ends (~16 s). **Hazard:** any new `test run` cancels the run in progress, so an agent's `test run` silently cancels a round's tests. |
+| Screenshots | `capture game_view --output-path <file>` | **Yes.** ~0.3 s, works in Play Mode while unfocused. |
+| Concurrency | — | **Yes.** Commands run strictly one at a time; read-only calls (`editor status`, `console status`, `test list`, `script eval`) answer during test runs and compiles. At the domain reload each caller gets one failed call (~1 s), and an `eval` arriving then waits until the reload ends (~16 s). Any new `test run` cancels the run in progress. |
 
 ## Timings
 
@@ -32,7 +32,3 @@ Verified 2026-12-01 against the game `abitphysical` (Unity 6000.7.0b10), Unity C
 | `script run` setup script | 0.4–1 s (compile 30–60 ms) |
 | Enter Play Mode until frames advance | 3–6 s |
 | Editor restart with compile errors until Safe Mode prompt | 26 s |
-
-## `unity-extensions`
-
-One command: **run an exact list of test names in one run** (Test Framework `Filter.testNames`), with results persisted across the Play Mode domain reload and read back like `test status`. Needed for the test union in §5.6. Everything else is covered by Pipeline 1.0.1.
