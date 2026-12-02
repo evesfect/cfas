@@ -2,9 +2,9 @@ name: go
 
 on:
   push:
-    paths: ["workreg/**", "unityval/**", ".github/workflows/go.yml"]
+    paths: ["workreg/**", "unityval/**", "contracts/**", ".github/workflows/go.yml"]
   pull_request:
-    paths: ["workreg/**", "unityval/**", ".github/workflows/go.yml"]
+    paths: ["workreg/**", "unityval/**", "contracts/**", ".github/workflows/go.yml"]
 
 jobs:
   check:
@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: ${{ matrix.module }}/go.mod
+      - name: generated code matches the contract
+        run: go generate ./... && git diff --exit-code
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
