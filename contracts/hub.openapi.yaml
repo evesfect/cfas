@@ -162,7 +162,314 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  # Each /workreg operation is one call to the workreg endpoint at the same path
+  # without the prefix (contracts/workreg.openapi.yaml), made as the owner where
+  # workreg needs a participant. workreg's response comes back unchanged.
+  /workreg/tasks:
+    get:
+      operationId: workregListTasks
+      summary: workreg's tasks (`workreg list`).
+      parameters:
+        - name: active
+          in: query
+          description: Only tasks that are not done or released.
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Tasks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+    post:
+      operationId: workregClaimTask
+      summary: Claim an issue as the owner (`workreg claim`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "./workreg.openapi.yaml#/components/schemas/ClaimRequest" }
+      responses:
+        "201":
+          description: The new task.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/NoOwner" }
+        "409": { $ref: "./workreg.openapi.yaml#/components/responses/ScopeConflict" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/tasks/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      operationId: workregTaskHistory
+      summary: One task's events, oldest first (`workreg history T`).
+      responses:
+        "200":
+          description: Events.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "./workreg.openapi.yaml#/components/schemas/Event" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/tasks/{id}/scope:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    patch:
+      operationId: workregChangeScope
+      summary: Add to or remove from a task's scope as the owner (`workreg scope add|remove`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "./workreg.openapi.yaml#/components/schemas/ScopeChange" }
+      responses:
+        "200":
+          description: The task with its new scope.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/NoOwner" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "409": { $ref: "./workreg.openapi.yaml#/components/responses/ScopeConflict" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/tasks/{id}/blocker:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    delete:
+      operationId: workregUnblock
+      summary: Unblock a task as the owner, answering its question (`workreg unblock`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                answer: { type: string }
+      responses:
+        "200":
+          description: The unblocked task.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/NoOwner" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "409": { $ref: "./workreg.openapi.yaml#/components/responses/StateError" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/tasks/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: workregApproveTask
+      summary: Approve a task as the owner, which commits it (`workreg approve`).
+      responses:
+        "200":
+          description: The done task, with its commit hash.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/NoOwner" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "409": { $ref: "./workreg.openapi.yaml#/components/responses/StateError" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/tasks/{id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: workregRejectTask
+      summary: Reject a task as the owner, with feedback (`workreg reject`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feedback]
+              properties:
+                feedback: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The failed task.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/NoOwner" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "409": { $ref: "./workreg.openapi.yaml#/components/responses/StateError" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/tasks/{id}/release:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: workregReleaseTask
+      summary: Release a task as the owner; reverts its changed files unless kept (`workreg release`).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                keepFiles: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The released task.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/NoOwner" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "409": { $ref: "./workreg.openapi.yaml#/components/responses/StateError" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/tasks/{id}/recover:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    post:
+      operationId: workregRecoverTask
+      summary: Hand a task to another participant, or release it, as the owner (`workreg recover`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to:
+                  type: string
+                  description: The participant that takes over the task.
+                release:
+                  type: boolean
+                  description: Release instead of handing over.
+                keepFiles: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The recovered task.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/Task" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/NoOwner" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/conflicts/check:
+    post:
+      operationId: workregCheckConflicts
+      summary: Dry run of a claim (`workreg conflicts`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "./workreg.openapi.yaml#/components/schemas/ClaimRequest" }
+      responses:
+        "200":
+          description: Conflicts that a claim with this scope would hit (empty when none).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conflicts]
+                properties:
+                  conflicts:
+                    type: array
+                    items: { $ref: "./workreg.openapi.yaml#/components/schemas/Conflict" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/audit:
+    get:
+      operationId: workregAudit
+      summary: Changed files matched against active scopes (`workreg audit`).
+      parameters:
+        - name: task
+          in: query
+          description: Limit the report to one task's files.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The audit report.
+          content:
+            application/json:
+              schema: { $ref: "./workreg.openapi.yaml#/components/schemas/AuditReport" }
+        "404": { $ref: "./workreg.openapi.yaml#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/owners:
+    get:
+      operationId: workregGetOwner
+      summary: The task whose write scope contains a path (`workreg owner`).
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: Path relative to the repository root.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The owner (absent when no task owns the path).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path]
+                properties:
+                  path: { type: string }
+                  owner: { $ref: "./workreg.openapi.yaml#/components/schemas/TaskRef" }
+        "400": { $ref: "./workreg.openapi.yaml#/components/responses/BadRequest" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
+  /workreg/holds:
+    get:
+      operationId: workregListHolds
+      summary: Active write-holds.
+      responses:
+        "200":
+          description: Active holds.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "./workreg.openapi.yaml#/components/schemas/Hold" }
+        "502": { $ref: "#/components/responses/WorkregUnreachable" }
+
 components:
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      description: A workreg task ID, e.g. T12.
+      schema: { type: string }
+
+  responses:
+    NoOwner:
+      description: The hub's owner is not set, so it has no participant to act as.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    WorkregUnreachable:
+      description: The hub could not reach workreg.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
   schemas:
     Error:
       type: object
