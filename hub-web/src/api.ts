@@ -6,6 +6,11 @@ export type Settings = Schemas["Settings"];
 export type SettingsUpdate = Schemas["SettingsUpdate"];
 type Session = Schemas["Session"];
 export type ShellCommand = Schemas["ShellCommand"];
+export type Issue = Schemas["Issue"];
+export type IssueList = Schemas["IssueList"];
+export type IssueCreate = Schemas["IssueCreate"];
+export type IssueUpdate = Schemas["IssueUpdate"];
+export type Assignment = Schemas["Assignment"];
 
 // request makes one hub API call and throws the hub's error message on failure.
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -27,3 +32,8 @@ export const killSession = (id: number) => request<void>("DELETE", `/sessions/${
 export const listShells = () => request<ShellCommand[]>("GET", "/shells");
 export const getSettings = () => request<Settings>("GET", "/settings");
 export const updateSettings = (u: SettingsUpdate) => request<Settings>("PATCH", "/settings", u);
+export const listIssues = () => request<IssueList>("GET", "/issues");
+export const createIssue = (i: IssueCreate) => request<Issue>("POST", "/issues", i);
+export const updateIssue = (n: number, u: IssueUpdate) => request<Issue>("PATCH", `/issues/${n}`, u);
+export const assignIssue = (n: number, a: Assignment) => request<Session>("POST", `/issues/${n}/assign`, a);
+export const listIdleSessions = () => request<Session[]>("GET", "/sessions/idle");

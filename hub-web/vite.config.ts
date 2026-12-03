@@ -9,6 +9,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/health": hub,
+      "/issues": hub,
       "/sessions": hub,
       "/settings": hub,
       "/shells": hub,

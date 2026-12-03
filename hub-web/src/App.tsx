@@ -25,6 +25,7 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [viewMode, setViewMode] = useState("Mixed");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [issuesVersion, setIssuesVersion] = useState(0);
   const [layout, setLayout] = useState<Layout>(() => loadLayout(localStorage));
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [activeWindow, setActiveWindow] = useState<string>();
@@ -88,6 +89,9 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
           }
           case "output":
             streams.receive(m);
+            break;
+          case "issues":
+            setIssuesVersion((v) => v + 1);
             break;
         }
       },
@@ -232,6 +236,7 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
       {sidebarOpen && (
         <Sidebar
           sessions={sessions}
+          issuesVersion={issuesVersion}
           openWindow={(session) => setLayout((l) => openWindow(l, l.active, session, crypto.randomUUID()))}
           appearance={appearance}
           setAppearance={setAppearance}
