@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -104,6 +105,9 @@ func TestHoldCheckExitCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := s.Register(context.Background(), "game", api.Claude, "s1", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	cfg := config.Config{Project: "game", Workreg: config.Workreg{Systems: map[string][]string{"ui": {"Assets/UI/**"}}}}
 	srv := httptest.NewServer(server.New(s, cfg, git.New(t.TempDir()), time.Now).Handler())
 	t.Cleanup(func() { srv.Close(); s.Close() })
@@ -115,14 +119,22 @@ func TestHoldCheckExitCodes(t *testing.T) {
 		t.Fatalf("place hold: %v %v", err, resp)
 	}
 
-	for path, want := range map[string]int{"Assets/UI/Menu.cs": 2, "AgentScripts/1/Setup.cs": 0} {
+	for _, tt := range []struct {
+		name, session, path string
+		want                int
+	}{
+		{"a held path is refused", "claude/s1", "Assets/UI/Menu.cs", 2},
+		{"a path outside the hold is allowed", "claude/s1", "AgentScripts/1/Setup.cs", 0},
+		{"an unregistered session is not checked", "claude/other", "Assets/UI/Menu.cs", 0},
+		{"no session is not checked", "", "Assets/UI/Menu.cs", 0},
+	} {
 		var stdout, stderr bytes.Buffer
-		code := run([]string{"--url", srv.URL, "hold-check", path}, &stdout, &stderr, func(string) string { return "" })
-		if code != want {
-			t.Errorf("%s: exit %d, want %d (stderr %q)", path, code, want, stderr.String())
+		code := run([]string{"--url", srv.URL, "--session=" + tt.session, "hold-check", tt.path}, &stdout, &stderr, func(string) string { return "" })
+		if code != tt.want {
+			t.Errorf("%s: exit %d, want %d (stderr %q)", tt.name, code, tt.want, stderr.String())
 		}
-		if want == 2 && !strings.Contains(stdout.String(), "round 1 is compiling") {
-			t.Errorf("%s: stdout %q should give the hold's reason", path, stdout.String())
+		if tt.want == 2 && !strings.Contains(stdout.String(), "round 1 is compiling") {
+			t.Errorf("%s: stdout %q should give the hold's reason", tt.name, stdout.String())
 		}
 	}
 }

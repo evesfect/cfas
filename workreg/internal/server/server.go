@@ -48,7 +48,7 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		},
 	})
-	return api.HandlerWithOptions(strict, api.StdHTTPServerOptions{ErrorHandlerFunc: badRequest})
+	return s.refuseUnregistered(api.HandlerWithOptions(strict, api.StdHTTPServerOptions{ErrorHandlerFunc: badRequest}))
 }
 
 func badRequest(w http.ResponseWriter, _ *http.Request, err error) {
@@ -88,7 +88,7 @@ func scopeConflict(c *store.ConflictError) api.ScopeConflictJSONResponse {
 // participant checks the caller's ID; humanOnly also requires a human (§5.2, §5.8, §5.10).
 func participant(id string, humanOnly bool, action string) error {
 	if !task.ValidParticipant(id) {
-		return fmt.Errorf("participant %q is not of the form human|claude|codex|service:<name>", id)
+		return fmt.Errorf("participant %q is not of the form human|claude|codex|agent|service:<name>", id)
 	}
 	if humanOnly && !strings.HasPrefix(id, "human:") {
 		return fmt.Errorf("only a human may %s", action)
@@ -615,7 +615,9 @@ func (s *Server) RecoverTask(ctx context.Context, r api.RecoverTaskRequestObject
 	case (to == "") == !release:
 		err = errors.New("give exactly one of to or release")
 	case to != "":
-		err = participant(to, false, "")
+		if err = participant(to, false, ""); err == nil {
+			err = s.registered(ctx, to)
+		}
 	}
 	if err != nil {
 		return api.RecoverTask400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil

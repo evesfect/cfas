@@ -54,6 +54,7 @@ func TestValidParticipant(t *testing.T) {
 		"claude:1":          true,
 		"codex:a.b-c":       true,
 		"service:validator": true,
+		"agent:2":           true,
 		"service:":          false,
 		"":                  false,
 		"bot:1":             false,
@@ -62,6 +63,21 @@ func TestValidParticipant(t *testing.T) {
 	} {
 		if got := ValidParticipant(id); got != want {
 			t.Errorf("ValidParticipant(%q) = %v, want %v", id, got, want)
+		}
+	}
+}
+
+func TestNeedsBinding(t *testing.T) {
+	t.Parallel()
+	for id, want := range map[string]bool{
+		"claude:1":          true,
+		"codex:2":           true,
+		"agent:3":           true,
+		"human:eve":         false,
+		"service:validator": false,
+	} {
+		if got := NeedsBinding(id); got != want {
+			t.Errorf("NeedsBinding(%q) = %v, want %v", id, got, want)
 		}
 	}
 }

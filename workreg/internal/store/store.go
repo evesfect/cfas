@@ -28,8 +28,10 @@ var (
 	schemaV1 string
 	//go:embed v2.sql
 	schemaV2 string
+	//go:embed v3.sql
+	schemaV3 string
 	// migrations[i] upgrades a database from user_version i to i+1.
-	migrations = []string{schemaV1, schemaV2}
+	migrations = []string{schemaV1, schemaV2, schemaV3}
 )
 
 // ErrNotFound is returned for an unknown task or hold.

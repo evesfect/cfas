@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -54,6 +55,16 @@ type env struct {
 	clock  *clock
 }
 
+// registerAgents binds the agent IDs the tests act as: claude:1 to claude:3 and codex:4.
+func registerAgents(t *testing.T, s *store.Store) {
+	t.Helper()
+	for i, kind := range []api.ParticipantKind{api.Claude, api.Claude, api.Claude, api.Codex} {
+		if _, _, err := s.Register(context.Background(), cfg.Project, kind, fmt.Sprint("session-", i), "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // start serves a store at dbPath over the git repository repo; the server and store close with the test.
 func start(t *testing.T, dbPath, repo string, waitWindow time.Duration) env {
 	t.Helper()
@@ -61,6 +72,7 @@ func start(t *testing.T, dbPath, repo string, waitWindow time.Duration) env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerAgents(t, s)
 	c := &clock{now: time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)}
 	srv := server.New(s, cfg, git.New(repo), c.Now)
 	srv.WaitWindow = waitWindow
@@ -230,7 +242,7 @@ func TestListTasksFilters(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
-	claim(t, e, "codex:1", 2, "combat")
+	claim(t, e, "codex:4", 2, "combat")
 	claim(t, e, "claude:1", 3, "audio")
 	r, err := e.client.ReleaseTaskWithResponse(context.Background(), "T3", &api.ReleaseTaskParams{XCfasParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
 	if err != nil || r.JSON200 == nil {
@@ -329,7 +341,7 @@ func TestEventsReplayThenLive(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // fails a hung stream instead of blocking forever
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", e.url+"/events?since=1", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", e.url+"/events?since=5", nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -354,11 +366,11 @@ func TestEventsReplayThenLive(t *testing.T) {
 		return api.Event{}
 	}
 
-	if ev := next(); ev.Seq != 2 || *ev.Task != "T2" {
+	if ev := next(); ev.Seq != 6 || *ev.Task != "T2" { // seq 1–4 are the test agents' registrations
 		t.Fatalf("replayed event: seq %d task %v", ev.Seq, ev.Task)
 	}
 	claim(t, e, "claude:3", 3, "audio")
-	if ev := next(); ev.Seq != 3 || *ev.Task != "T3" || ev.Type != "task.claimed" {
+	if ev := next(); ev.Seq != 7 || *ev.Task != "T3" || ev.Type != "task.claimed" {
 		t.Fatalf("live event: seq %d task %v type %s", ev.Seq, ev.Task, ev.Type)
 	}
 }
@@ -370,6 +382,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerAgents(t, s)
 	srv := httptest.NewServer(server.New(s, cfg, git.New(repo), time.Now).Handler())
 	first, _ := api.NewClientWithResponses(srv.URL)
 	if r, err := first.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as("claude:1")},
@@ -386,7 +399,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 		t.Errorf("new task after restart: %s, want T2", task.Id)
 	}
 	h, err := e.client.TaskHistoryWithResponse(context.Background(), "T1")
-	if err != nil || h.JSON200 == nil || len(*h.JSON200) != 2 || (*h.JSON200)[1].Seq != 2 {
+	if err != nil || h.JSON200 == nil || len(*h.JSON200) != 2 || (*h.JSON200)[1].Seq != 6 { // after the registrations and the claim
 		t.Fatalf("history after restart: %v %s", err, h.Body)
 	}
 }

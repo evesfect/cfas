@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -144,5 +145,31 @@ func TestOpenUpgradesVersion1Database(t *testing.T) {
 	}
 	if _, err := s.Holds(context.Background(), time.Now()); err != nil {
 		t.Fatalf("holds table after upgrade: %v", err)
+	}
+}
+
+func TestRegistrationEvents(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ctx, at := context.Background(), time.Unix(0, 0)
+	if _, _, err := s.Register(ctx, "game", api.Claude, "a", "", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Register(ctx, "game", api.Claude, "a", "", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unbind(ctx, "game", "claude:1", at); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.Events(ctx, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	for _, e := range events {
+		types = append(types, string(e.Type))
+	}
+	if want := []string{"participant.registered", "participant.unregistered"}; !slices.Equal(types, want) {
+		t.Errorf("events %v, want %v", types, want)
 	}
 }

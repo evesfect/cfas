@@ -31,7 +31,7 @@ import (
 	"github.com/evesfect/cfas/workreg/internal/store"
 )
 
-const usage = `usage: workreg [--json] [--as participant] [--url address] <command> [arguments]
+const usage = `usage: workreg [--json] [--as participant] [--session kind/id] [--url address] <command> [arguments]
 
 commands:
   serve [--repo dir] [--data dir] [--addr host:port]
@@ -74,6 +74,7 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	global.Usage = func() { fmt.Fprint(stderr, usage) }
 	asJSON := global.Bool("json", false, "print compact JSON")
 	as := global.String("as", getenv("CFAS_ID"), "participant ID")
+	session := global.String("session", "", "agent CLI session, <kind>/<id>, that identifies a registered participant")
 	url := global.String("url", or(getenv("WORKREG_URL"), "http://127.0.0.1:7410"), "service address")
 	if err := global.Parse(args); err != nil {
 		return 1
@@ -93,18 +94,37 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	c := cli{ctx: ctx, client: client, as: api.Participant(*as), url: *url, json: *asJSON, stdout: stdout, stderr: stderr, getenv: getenv}
-	commands := map[string]func([]string) int{
+	c := cli{ctx: ctx, client: client, url: *url, json: *asJSON, stdout: stdout, stderr: stderr, getenv: getenv}
+	if _, ok := c.commands()[cmd]; !ok {
+		fmt.Fprintf(stderr, "unknown command %q\n%s", cmd, usage)
+		return 1
+	}
+	if !anonymous[cmd] {
+		p, err := identify(ctx, client, *as, *session, getenv)
+		switch {
+		// Hooks run in every agent session; one that never registered takes no part.
+		case errors.Is(err, errNotRegistered) && (cmd == "hold-check" || cmd == "record-edit"):
+			return 0
+		case errors.Is(err, errNotRegistered) && cmd == "list":
+		case err != nil:
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		c.as = p
+	}
+	return c.commands()[cmd](args)
+}
+
+// anonymous lists the commands that act as no participant.
+var anonymous = map[string]bool{"show": true, "conflicts": true, "wait": true, "audit": true, "owner": true, "history": true}
+
+func (c cli) commands() map[string]func([]string) int {
+	return map[string]func([]string) int{
 		"list": c.list, "show": c.show, "claim": c.claim, "conflicts": c.conflicts, "scope": c.scope,
 		"status": c.status, "describe": c.describe, "wait": c.wait, "blocker": c.blocker, "unblock": c.unblock,
 		"audit": c.audit, "owner": c.owner, "record-edit": c.recordEdit, "hold-check": c.holdCheck,
 		"approve": c.approve, "reject": c.reject, "release": c.release, "recover": c.recover, "history": c.history,
 	}
-	if command, ok := commands[cmd]; ok {
-		return command(args)
-	}
-	fmt.Fprintf(stderr, "unknown command %q\n%s", cmd, usage)
-	return 1
 }
 
 // exitCode maps an HTTP status to the CLI exit code (§3.6).
@@ -112,10 +132,40 @@ func exitCode(status int) int {
 	switch {
 	case status >= 200 && status < 300:
 		return 0
-	case status == http.StatusConflict:
+	case status == http.StatusConflict, status == http.StatusForbidden:
 		return 2
 	}
 	return 1
+}
+
+var errNotRegistered = errors.New("not registered: run cfas register")
+
+// identify finds the caller's participant ID, in order: --as, CFAS_ID, --session,
+// then the session of the Claude Code or Codex CLI the command runs in (§3.6).
+// A session identifies only a participant registered and bound to it.
+func identify(ctx context.Context, client *api.ClientWithResponses, as, session string, getenv func(string) string) (api.Participant, error) {
+	if as != "" {
+		return api.Participant(as), nil
+	}
+	switch {
+	case session != "":
+	case getenv("CLAUDE_CODE_SESSION_ID") != "":
+		session = "claude/" + getenv("CLAUDE_CODE_SESSION_ID")
+	case getenv("CODEX_THREAD_ID") != "":
+		session = "codex/" + getenv("CODEX_THREAD_ID")
+	default:
+		return "", errNotRegistered
+	}
+	r, err := client.ResolveParticipantWithResponse(ctx, &api.ResolveParticipantParams{AgentSession: session})
+	switch {
+	case err != nil:
+		return "", err
+	case r.StatusCode() == http.StatusNotFound:
+		return "", errNotRegistered
+	case r.JSON200 == nil:
+		return "", fmt.Errorf("resolve %s: %s", session, strings.TrimSpace(string(r.Body)))
+	}
+	return api.Participant(r.JSON200.Id), nil
 }
 
 type cli struct {

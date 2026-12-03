@@ -578,7 +578,7 @@ export interface components {
         "schemas-Error": {
             error: {
                 /** @enum {string} */
-                code: "not_found" | "bad_request" | "invalid_transition" | "conflict" | "held" | "commit_info_required";
+                code: "not_found" | "bad_request" | "invalid_transition" | "conflict" | "held" | "commit_info_required" | "not_registered";
                 message: string;
             };
         };
@@ -667,6 +667,26 @@ export interface components {
         HoldLiftedData: {
             holdId: string;
         };
+        /**
+         * @description agent: a registered shell, for agents without a known session ID.
+         * @enum {string}
+         */
+        ParticipantKind: "human" | "claude" | "codex" | "agent";
+        ParticipantRecord: {
+            id: components["schemas"]["ParticipantId"];
+            kind: components["schemas"]["ParticipantKind"];
+            /** @description `<kind>/<session-id>` for an agent CLI session. */
+            agentSession?: string;
+            /** @description Registered and not unregistered since. */
+            bound: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            unboundAt?: string;
+        };
+        ParticipantData: {
+            participant: components["schemas"]["ParticipantRecord"];
+        };
         /** @description Event envelope (§3.6). */
         Event: {
             /** Format: int64 */
@@ -674,12 +694,12 @@ export interface components {
             /** Format: date-time */
             ts: string;
             /** @enum {string} */
-            type: "task.claimed" | "task.state_changed" | "task.scope_changed" | "task.blocked" | "task.unblocked" | "task.approved" | "task.rejected" | "task.released" | "task.stale" | "task.recovered" | "hold.placed" | "hold.lifted";
+            type: "task.claimed" | "task.state_changed" | "task.scope_changed" | "task.blocked" | "task.unblocked" | "task.approved" | "task.rejected" | "task.released" | "task.stale" | "task.recovered" | "hold.placed" | "hold.lifted" | "participant.registered" | "participant.unregistered";
             project: string;
             task?: string;
             attention: boolean;
             /** @description The schema named after the event type. */
-            data: components["schemas"]["TaskClaimedData"] | components["schemas"]["TaskStateChangedData"] | components["schemas"]["TaskScopeChangedData"] | components["schemas"]["TaskBlockedData"] | components["schemas"]["TaskUnblockedData"] | components["schemas"]["TaskApprovedData"] | components["schemas"]["TaskRejectedData"] | components["schemas"]["TaskReleasedData"] | components["schemas"]["TaskStaleData"] | components["schemas"]["TaskRecoveredData"] | components["schemas"]["HoldPlacedData"] | components["schemas"]["HoldLiftedData"];
+            data: components["schemas"]["TaskClaimedData"] | components["schemas"]["TaskStateChangedData"] | components["schemas"]["TaskScopeChangedData"] | components["schemas"]["TaskBlockedData"] | components["schemas"]["TaskUnblockedData"] | components["schemas"]["TaskApprovedData"] | components["schemas"]["TaskRejectedData"] | components["schemas"]["TaskReleasedData"] | components["schemas"]["TaskStaleData"] | components["schemas"]["TaskRecoveredData"] | components["schemas"]["HoldPlacedData"] | components["schemas"]["HoldLiftedData"] | components["schemas"]["ParticipantData"];
         };
         ScopeChange: {
             /**

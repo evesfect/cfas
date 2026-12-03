@@ -41,6 +41,7 @@ const (
 	ConflictErrorErrorCodeHeld               ConflictErrorErrorCode = "held"
 	ConflictErrorErrorCodeInvalidTransition  ConflictErrorErrorCode = "invalid_transition"
 	ConflictErrorErrorCodeNotFound           ConflictErrorErrorCode = "not_found"
+	ConflictErrorErrorCodeNotRegistered      ConflictErrorErrorCode = "not_registered"
 )
 
 // Defines values for ErrorErrorCode.
@@ -51,22 +52,33 @@ const (
 	ErrorErrorCodeHeld               ErrorErrorCode = "held"
 	ErrorErrorCodeInvalidTransition  ErrorErrorCode = "invalid_transition"
 	ErrorErrorCodeNotFound           ErrorErrorCode = "not_found"
+	ErrorErrorCodeNotRegistered      ErrorErrorCode = "not_registered"
 )
 
 // Defines values for EventType.
 const (
-	HoldLifted       EventType = "hold.lifted"
-	HoldPlaced       EventType = "hold.placed"
-	TaskApproved     EventType = "task.approved"
-	TaskBlocked      EventType = "task.blocked"
-	TaskClaimed      EventType = "task.claimed"
-	TaskRecovered    EventType = "task.recovered"
-	TaskRejected     EventType = "task.rejected"
-	TaskReleased     EventType = "task.released"
-	TaskScopeChanged EventType = "task.scope_changed"
-	TaskStale        EventType = "task.stale"
-	TaskStateChanged EventType = "task.state_changed"
-	TaskUnblocked    EventType = "task.unblocked"
+	HoldLifted              EventType = "hold.lifted"
+	HoldPlaced              EventType = "hold.placed"
+	ParticipantRegistered   EventType = "participant.registered"
+	ParticipantUnregistered EventType = "participant.unregistered"
+	TaskApproved            EventType = "task.approved"
+	TaskBlocked             EventType = "task.blocked"
+	TaskClaimed             EventType = "task.claimed"
+	TaskRecovered           EventType = "task.recovered"
+	TaskRejected            EventType = "task.rejected"
+	TaskReleased            EventType = "task.released"
+	TaskScopeChanged        EventType = "task.scope_changed"
+	TaskStale               EventType = "task.stale"
+	TaskStateChanged        EventType = "task.state_changed"
+	TaskUnblocked           EventType = "task.unblocked"
+)
+
+// Defines values for ParticipantKind.
+const (
+	Agent  ParticipantKind = "agent"
+	Claude ParticipantKind = "claude"
+	Codex  ParticipantKind = "codex"
+	Human  ParticipantKind = "human"
 )
 
 // Defines values for ScopeMode.
@@ -244,12 +256,45 @@ type HoldRequest struct {
 	Reason      string    `json:"reason"`
 }
 
+// ParticipantData defines model for ParticipantData.
+type ParticipantData struct {
+	Participant ParticipantRecord `json:"participant"`
+}
+
 // ParticipantId defines model for ParticipantId.
 type ParticipantId = string
+
+// ParticipantKind agent: a registered shell, for agents without a known session ID.
+type ParticipantKind string
+
+// ParticipantRecord defines model for ParticipantRecord.
+type ParticipantRecord struct {
+	// AgentSession `<kind>/<session-id>` for an agent CLI session.
+	AgentSession *string `json:"agentSession,omitempty"`
+
+	// Bound Registered and not unregistered since.
+	Bound     bool          `json:"bound"`
+	CreatedAt time.Time     `json:"createdAt"`
+	Id        ParticipantId `json:"id"`
+
+	// Kind agent: a registered shell, for agents without a known session ID.
+	Kind      ParticipantKind `json:"kind"`
+	UnboundAt *time.Time      `json:"unboundAt,omitempty"`
+}
 
 // Project defines model for Project.
 type Project struct {
 	Name string `json:"name"`
+}
+
+// Registration claude and codex need session; human needs name; agent takes neither.
+type Registration struct {
+	// Kind agent: a registered shell, for agents without a known session ID.
+	Kind ParticipantKind `json:"kind"`
+	Name *string         `json:"name,omitempty"`
+
+	// Session The agent CLI's own session ID.
+	Session *string `json:"session,omitempty"`
 }
 
 // ScopeChange defines model for ScopeChange.
@@ -404,6 +449,9 @@ type BadRequest = Error
 // NotFound defines model for NotFound.
 type NotFound = Error
 
+// NotRegistered defines model for NotRegistered.
+type NotRegistered = Error
+
 // ScopeConflict defines model for ScopeConflict.
 type ScopeConflict = ConflictError
 
@@ -449,6 +497,12 @@ type CheckHoldParams struct {
 type GetOwnerParams struct {
 	// Path Path relative to the repository root, or absolute inside it.
 	Path PathQuery `form:"path" json:"path"`
+}
+
+// ResolveParticipantParams defines parameters for ResolveParticipant.
+type ResolveParticipantParams struct {
+	// AgentSession `<kind>/<session-id>`, e.g. claude/246d…
+	AgentSession string `form:"agentSession" json:"agentSession"`
 }
 
 // ListTasksParams defines parameters for ListTasks.
@@ -557,6 +611,9 @@ type RecordEditJSONRequestBody RecordEditJSONBody
 
 // PlaceHoldJSONRequestBody defines body for PlaceHold for application/json ContentType.
 type PlaceHoldJSONRequestBody = HoldRequest
+
+// RegisterParticipantJSONRequestBody defines body for RegisterParticipant for application/json ContentType.
+type RegisterParticipantJSONRequestBody = Registration
 
 // ClaimTaskJSONRequestBody defines body for ClaimTask for application/json ContentType.
 type ClaimTaskJSONRequestBody = ClaimRequest
@@ -897,6 +954,32 @@ func (t *Event_Data) MergeHoldLiftedData(v HoldLiftedData) error {
 	return err
 }
 
+// AsParticipantData returns the union data inside the Event_Data as a ParticipantData
+func (t Event_Data) AsParticipantData() (ParticipantData, error) {
+	var body ParticipantData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromParticipantData overwrites any union data inside the Event_Data as the provided ParticipantData
+func (t *Event_Data) FromParticipantData(v ParticipantData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeParticipantData performs a merge with any union data inside the Event_Data, using the provided ParticipantData
+func (t *Event_Data) MergeParticipantData(v ParticipantData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t Event_Data) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -1012,6 +1095,20 @@ type ClientInterface interface {
 
 	// GetOwner request
 	GetOwner(ctx context.Context, params *GetOwnerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListParticipants request
+	ListParticipants(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterParticipantWithBody request with any body
+	RegisterParticipantWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	RegisterParticipant(ctx context.Context, body RegisterParticipantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResolveParticipant request
+	ResolveParticipant(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UnbindParticipant request
+	UnbindParticipant(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListProjects request
 	ListProjects(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1211,6 +1308,66 @@ func (c *Client) LiftHold(ctx context.Context, holdId string, reqEditors ...Requ
 
 func (c *Client) GetOwner(ctx context.Context, params *GetOwnerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetOwnerRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListParticipants(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListParticipantsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RegisterParticipantWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterParticipantRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RegisterParticipant(ctx context.Context, body RegisterParticipantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterParticipantRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ResolveParticipant(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResolveParticipantRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UnbindParticipant(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUnbindParticipantRequest(c.Server, participantId)
 	if err != nil {
 		return nil, err
 	}
@@ -1897,6 +2054,152 @@ func NewGetOwnerRequest(server string, params *GetOwnerParams) (*http.Request, e
 	}
 
 	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListParticipantsRequest generates requests for ListParticipants
+func NewListParticipantsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/participants")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRegisterParticipantRequest calls the generic RegisterParticipant builder with application/json body
+func NewRegisterParticipantRequest(server string, body RegisterParticipantJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRegisterParticipantRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewRegisterParticipantRequestWithBody generates requests for RegisterParticipant with any type of body
+func NewRegisterParticipantRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/participants")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewResolveParticipantRequest generates requests for ResolveParticipant
+func NewResolveParticipantRequest(server string, params *ResolveParticipantParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/participants/resolve")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "agentSession", runtime.ParamLocationQuery, params.AgentSession); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUnbindParticipantRequest generates requests for UnbindParticipant
+func NewUnbindParticipantRequest(server string, participantId ParticipantId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "participantId", runtime.ParamLocationPath, participantId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/participants/%s/binding", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("DELETE", queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2769,6 +3072,20 @@ type ClientWithResponsesInterface interface {
 	// GetOwnerWithResponse request
 	GetOwnerWithResponse(ctx context.Context, params *GetOwnerParams, reqEditors ...RequestEditorFn) (*GetOwnerResponse, error)
 
+	// ListParticipantsWithResponse request
+	ListParticipantsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListParticipantsResponse, error)
+
+	// RegisterParticipantWithBodyWithResponse request with any body
+	RegisterParticipantWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterParticipantResponse, error)
+
+	RegisterParticipantWithResponse(ctx context.Context, body RegisterParticipantJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterParticipantResponse, error)
+
+	// ResolveParticipantWithResponse request
+	ResolveParticipantWithResponse(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*ResolveParticipantResponse, error)
+
+	// UnbindParticipantWithResponse request
+	UnbindParticipantWithResponse(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*UnbindParticipantResponse, error)
+
 	// ListProjectsWithResponse request
 	ListProjectsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListProjectsResponse, error)
 
@@ -2885,6 +3202,7 @@ type RecordEditResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 }
 
 // Status returns HTTPResponse.Status
@@ -2951,6 +3269,7 @@ type PlaceHoldResponse struct {
 	HTTPResponse *http.Response
 	JSON201      *Hold
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 }
 
 // Status returns HTTPResponse.Status
@@ -3040,6 +3359,98 @@ func (r GetOwnerResponse) StatusCode() int {
 	return 0
 }
 
+type ListParticipantsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]ParticipantRecord
+}
+
+// Status returns HTTPResponse.Status
+func (r ListParticipantsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListParticipantsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RegisterParticipantResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ParticipantRecord
+	JSON201      *ParticipantRecord
+	JSON400      *BadRequest
+}
+
+// Status returns HTTPResponse.Status
+func (r RegisterParticipantResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RegisterParticipantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ResolveParticipantResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ParticipantRecord
+	JSON404      *NotFound
+}
+
+// Status returns HTTPResponse.Status
+func (r ResolveParticipantResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResolveParticipantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type UnbindParticipantResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON404      *NotFound
+	JSON409      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r UnbindParticipantResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UnbindParticipantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ListProjectsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -3067,6 +3478,7 @@ type ListTasksResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *[]Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 }
 
 // Status returns HTTPResponse.Status
@@ -3090,6 +3502,7 @@ type ClaimTaskResponse struct {
 	HTTPResponse *http.Response
 	JSON201      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON409      *ScopeConflict
 }
 
@@ -3137,6 +3550,7 @@ type ApproveTaskResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -3162,6 +3576,7 @@ type UnblockResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -3187,6 +3602,7 @@ type BlockResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -3215,6 +3631,7 @@ type DescribeTaskResponse struct {
 		Task  Task        `json:"task"`
 	}
 	JSON400 *BadRequest
+	JSON403 *NotRegistered
 	JSON404 *NotFound
 }
 
@@ -3262,6 +3679,7 @@ type RecoverTaskResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 }
 
@@ -3286,6 +3704,7 @@ type RejectTaskResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -3311,6 +3730,7 @@ type ReleaseTaskResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -3336,6 +3756,7 @@ type ChangeScopeResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 	JSON409      *ScopeConflict
 }
@@ -3361,6 +3782,7 @@ type ChangeStateResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
+	JSON403      *NotRegistered
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -3507,6 +3929,50 @@ func (c *ClientWithResponses) GetOwnerWithResponse(ctx context.Context, params *
 		return nil, err
 	}
 	return ParseGetOwnerResponse(rsp)
+}
+
+// ListParticipantsWithResponse request returning *ListParticipantsResponse
+func (c *ClientWithResponses) ListParticipantsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListParticipantsResponse, error) {
+	rsp, err := c.ListParticipants(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListParticipantsResponse(rsp)
+}
+
+// RegisterParticipantWithBodyWithResponse request with arbitrary body returning *RegisterParticipantResponse
+func (c *ClientWithResponses) RegisterParticipantWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterParticipantResponse, error) {
+	rsp, err := c.RegisterParticipantWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterParticipantResponse(rsp)
+}
+
+func (c *ClientWithResponses) RegisterParticipantWithResponse(ctx context.Context, body RegisterParticipantJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterParticipantResponse, error) {
+	rsp, err := c.RegisterParticipant(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterParticipantResponse(rsp)
+}
+
+// ResolveParticipantWithResponse request returning *ResolveParticipantResponse
+func (c *ClientWithResponses) ResolveParticipantWithResponse(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*ResolveParticipantResponse, error) {
+	rsp, err := c.ResolveParticipant(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResolveParticipantResponse(rsp)
+}
+
+// UnbindParticipantWithResponse request returning *UnbindParticipantResponse
+func (c *ClientWithResponses) UnbindParticipantWithResponse(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*UnbindParticipantResponse, error) {
+	rsp, err := c.UnbindParticipant(ctx, participantId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUnbindParticipantResponse(rsp)
 }
 
 // ListProjectsWithResponse request returning *ListProjectsResponse
@@ -3805,6 +4271,13 @@ func ParseRecordEditResponse(rsp *http.Response) (*RecordEditResponse, error) {
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	}
 
 	return response, nil
@@ -3879,6 +4352,13 @@ func ParsePlaceHoldResponse(rsp *http.Response) (*PlaceHoldResponse, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	}
 
@@ -3980,6 +4460,138 @@ func ParseGetOwnerResponse(rsp *http.Response) (*GetOwnerResponse, error) {
 	return response, nil
 }
 
+// ParseListParticipantsResponse parses an HTTP response from a ListParticipantsWithResponse call
+func ParseListParticipantsResponse(rsp *http.Response) (*ListParticipantsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListParticipantsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []ParticipantRecord
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRegisterParticipantResponse parses an HTTP response from a RegisterParticipantWithResponse call
+func ParseRegisterParticipantResponse(rsp *http.Response) (*RegisterParticipantResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RegisterParticipantResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ParticipantRecord
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ParticipantRecord
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResolveParticipantResponse parses an HTTP response from a ResolveParticipantWithResponse call
+func ParseResolveParticipantResponse(rsp *http.Response) (*ResolveParticipantResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResolveParticipantResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ParticipantRecord
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUnbindParticipantResponse parses an HTTP response from a UnbindParticipantWithResponse call
+func ParseUnbindParticipantResponse(rsp *http.Response) (*UnbindParticipantResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UnbindParticipantResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListProjectsResponse parses an HTTP response from a ListProjectsWithResponse call
 func ParseListProjectsResponse(rsp *http.Response) (*ListProjectsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -4034,6 +4646,13 @@ func ParseListTasksResponse(rsp *http.Response) (*ListTasksResponse, error) {
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	}
 
 	return response, nil
@@ -4066,6 +4685,13 @@ func ParseClaimTaskResponse(rsp *http.Response) (*ClaimTaskResponse, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest ScopeConflict
@@ -4140,6 +4766,13 @@ func ParseApproveTaskResponse(rsp *http.Response) (*ApproveTaskResponse, error) 
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -4187,6 +4820,13 @@ func ParseUnblockResponse(rsp *http.Response) (*UnblockResponse, error) {
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -4233,6 +4873,13 @@ func ParseBlockResponse(rsp *http.Response) (*BlockResponse, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
@@ -4283,6 +4930,13 @@ func ParseDescribeTaskResponse(rsp *http.Response) (*DescribeTaskResponse, error
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
@@ -4357,6 +5011,13 @@ func ParseRecoverTaskResponse(rsp *http.Response) (*RecoverTaskResponse, error) 
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -4396,6 +5057,13 @@ func ParseRejectTaskResponse(rsp *http.Response) (*RejectTaskResponse, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
@@ -4444,6 +5112,13 @@ func ParseReleaseTaskResponse(rsp *http.Response) (*ReleaseTaskResponse, error) 
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -4491,6 +5166,13 @@ func ParseChangeScopeResponse(rsp *http.Response) (*ChangeScopeResponse, error) 
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -4537,6 +5219,13 @@ func ParseChangeStateResponse(rsp *http.Response) (*ChangeStateResponse, error) 
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest NotRegistered
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
@@ -4619,6 +5308,18 @@ type ServerInterface interface {
 	// The task whose write scope contains a path, if any.
 	// (GET /owners)
 	GetOwner(w http.ResponseWriter, r *http.Request, params GetOwnerParams)
+	// Every participant ever registered or seen, oldest first.
+	// (GET /participants)
+	ListParticipants(w http.ResponseWriter, r *http.Request)
+	// Register an agent session, a shell or a human (`cfas register`, §3.6).
+	// (POST /participants)
+	RegisterParticipant(w http.ResponseWriter, r *http.Request)
+	// The participant bound to an agent session.
+	// (GET /participants/resolve)
+	ResolveParticipant(w http.ResponseWriter, r *http.Request, params ResolveParticipantParams)
+	// End a participant's binding (`cfas unregister`).
+	// (DELETE /participants/{participantId}/binding)
+	UnbindParticipant(w http.ResponseWriter, r *http.Request, participantId ParticipantId)
 	// List the projects this service coordinates.
 	// (GET /projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -4929,6 +5630,93 @@ func (siw *ServerInterfaceWrapper) GetOwner(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetOwner(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListParticipants operation middleware
+func (siw *ServerInterfaceWrapper) ListParticipants(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListParticipants(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterParticipant operation middleware
+func (siw *ServerInterfaceWrapper) RegisterParticipant(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterParticipant(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveParticipant operation middleware
+func (siw *ServerInterfaceWrapper) ResolveParticipant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResolveParticipantParams
+
+	// ------------- Required query parameter "agentSession" -------------
+
+	if paramValue := r.URL.Query().Get("agentSession"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agentSession"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "agentSession", r.URL.Query(), &params.AgentSession)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agentSession", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveParticipant(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnbindParticipant operation middleware
+func (siw *ServerInterfaceWrapper) UnbindParticipant(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "participantId" -------------
+	var participantId ParticipantId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "participantId", r.PathValue("participantId"), &participantId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "participantId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnbindParticipant(w, r, participantId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5733,6 +6521,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/holds/check", wrapper.CheckHold)
 	m.HandleFunc("DELETE "+options.BaseURL+"/holds/{holdId}", wrapper.LiftHold)
 	m.HandleFunc("GET "+options.BaseURL+"/owners", wrapper.GetOwner)
+	m.HandleFunc("GET "+options.BaseURL+"/participants", wrapper.ListParticipants)
+	m.HandleFunc("POST "+options.BaseURL+"/participants", wrapper.RegisterParticipant)
+	m.HandleFunc("GET "+options.BaseURL+"/participants/resolve", wrapper.ResolveParticipant)
+	m.HandleFunc("DELETE "+options.BaseURL+"/participants/{participantId}/binding", wrapper.UnbindParticipant)
 	m.HandleFunc("GET "+options.BaseURL+"/projects", wrapper.ListProjects)
 	m.HandleFunc("GET "+options.BaseURL+"/tasks", wrapper.ListTasks)
 	m.HandleFunc("POST "+options.BaseURL+"/tasks", wrapper.ClaimTask)
@@ -5755,6 +6547,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 type BadRequestJSONResponse Error
 
 type NotFoundJSONResponse Error
+
+type NotRegisteredJSONResponse Error
 
 type ScopeConflictJSONResponse ConflictError
 
@@ -5840,6 +6634,15 @@ func (response RecordEdit400JSONResponse) VisitRecordEditResponse(w http.Respons
 	return json.NewEncoder(w).Encode(response)
 }
 
+type RecordEdit403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response RecordEdit403JSONResponse) VisitRecordEditResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type StreamEventsRequestObject struct {
 	Params StreamEventsParams
 }
@@ -5906,6 +6709,15 @@ type PlaceHold400JSONResponse struct{ BadRequestJSONResponse }
 func (response PlaceHold400JSONResponse) VisitPlaceHoldResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type PlaceHold403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response PlaceHold403JSONResponse) VisitPlaceHoldResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -5990,6 +6802,117 @@ func (response GetOwner400JSONResponse) VisitGetOwnerResponse(w http.ResponseWri
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListParticipantsRequestObject struct {
+}
+
+type ListParticipantsResponseObject interface {
+	VisitListParticipantsResponse(w http.ResponseWriter) error
+}
+
+type ListParticipants200JSONResponse []ParticipantRecord
+
+func (response ListParticipants200JSONResponse) VisitListParticipantsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RegisterParticipantRequestObject struct {
+	Body *RegisterParticipantJSONRequestBody
+}
+
+type RegisterParticipantResponseObject interface {
+	VisitRegisterParticipantResponse(w http.ResponseWriter) error
+}
+
+type RegisterParticipant200JSONResponse ParticipantRecord
+
+func (response RegisterParticipant200JSONResponse) VisitRegisterParticipantResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RegisterParticipant201JSONResponse ParticipantRecord
+
+func (response RegisterParticipant201JSONResponse) VisitRegisterParticipantResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RegisterParticipant400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RegisterParticipant400JSONResponse) VisitRegisterParticipantResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ResolveParticipantRequestObject struct {
+	Params ResolveParticipantParams
+}
+
+type ResolveParticipantResponseObject interface {
+	VisitResolveParticipantResponse(w http.ResponseWriter) error
+}
+
+type ResolveParticipant200JSONResponse ParticipantRecord
+
+func (response ResolveParticipant200JSONResponse) VisitResolveParticipantResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ResolveParticipant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ResolveParticipant404JSONResponse) VisitResolveParticipantResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UnbindParticipantRequestObject struct {
+	ParticipantId ParticipantId `json:"participantId"`
+}
+
+type UnbindParticipantResponseObject interface {
+	VisitUnbindParticipantResponse(w http.ResponseWriter) error
+}
+
+type UnbindParticipant204Response struct {
+}
+
+func (response UnbindParticipant204Response) VisitUnbindParticipantResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UnbindParticipant404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UnbindParticipant404JSONResponse) VisitUnbindParticipantResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type UnbindParticipant409JSONResponse Error
+
+func (response UnbindParticipant409JSONResponse) VisitUnbindParticipantResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ListProjectsRequestObject struct {
 }
 
@@ -6032,6 +6955,15 @@ func (response ListTasks400JSONResponse) VisitListTasksResponse(w http.ResponseW
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ListTasks403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response ListTasks403JSONResponse) VisitListTasksResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ClaimTaskRequestObject struct {
 	Params ClaimTaskParams
 	Body   *ClaimTaskJSONRequestBody
@@ -6055,6 +6987,15 @@ type ClaimTask400JSONResponse struct{ BadRequestJSONResponse }
 func (response ClaimTask400JSONResponse) VisitClaimTaskResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ClaimTask403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response ClaimTask403JSONResponse) VisitClaimTaskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -6121,6 +7062,15 @@ func (response ApproveTask400JSONResponse) VisitApproveTaskResponse(w http.Respo
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ApproveTask403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response ApproveTask403JSONResponse) VisitApproveTaskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ApproveTask404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response ApproveTask404JSONResponse) VisitApproveTaskResponse(w http.ResponseWriter) error {
@@ -6163,6 +7113,15 @@ type Unblock400JSONResponse struct{ BadRequestJSONResponse }
 func (response Unblock400JSONResponse) VisitUnblockResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type Unblock403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response Unblock403JSONResponse) VisitUnblockResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -6213,6 +7172,15 @@ func (response Block400JSONResponse) VisitBlockResponse(w http.ResponseWriter) e
 	return json.NewEncoder(w).Encode(response)
 }
 
+type Block403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response Block403JSONResponse) VisitBlockResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type Block404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response Block404JSONResponse) VisitBlockResponse(w http.ResponseWriter) error {
@@ -6258,6 +7226,15 @@ type DescribeTask400JSONResponse struct{ BadRequestJSONResponse }
 func (response DescribeTask400JSONResponse) VisitDescribeTaskResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type DescribeTask403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response DescribeTask403JSONResponse) VisitDescribeTaskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -6325,6 +7302,15 @@ func (response RecoverTask400JSONResponse) VisitRecoverTaskResponse(w http.Respo
 	return json.NewEncoder(w).Encode(response)
 }
 
+type RecoverTask403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response RecoverTask403JSONResponse) VisitRecoverTaskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type RecoverTask404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response RecoverTask404JSONResponse) VisitRecoverTaskResponse(w http.ResponseWriter) error {
@@ -6358,6 +7344,15 @@ type RejectTask400JSONResponse struct{ BadRequestJSONResponse }
 func (response RejectTask400JSONResponse) VisitRejectTaskResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type RejectTask403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response RejectTask403JSONResponse) VisitRejectTaskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -6408,6 +7403,15 @@ func (response ReleaseTask400JSONResponse) VisitReleaseTaskResponse(w http.Respo
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ReleaseTask403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response ReleaseTask403JSONResponse) VisitReleaseTaskResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ReleaseTask404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response ReleaseTask404JSONResponse) VisitReleaseTaskResponse(w http.ResponseWriter) error {
@@ -6454,6 +7458,15 @@ func (response ChangeScope400JSONResponse) VisitChangeScopeResponse(w http.Respo
 	return json.NewEncoder(w).Encode(response)
 }
 
+type ChangeScope403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response ChangeScope403JSONResponse) VisitChangeScopeResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
 type ChangeScope404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response ChangeScope404JSONResponse) VisitChangeScopeResponse(w http.ResponseWriter) error {
@@ -6496,6 +7509,15 @@ type ChangeState400JSONResponse struct{ BadRequestJSONResponse }
 func (response ChangeState400JSONResponse) VisitChangeStateResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type ChangeState403JSONResponse struct{ NotRegisteredJSONResponse }
+
+func (response ChangeState403JSONResponse) VisitChangeStateResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 
 	return json.NewEncoder(w).Encode(response)
 }
@@ -6581,6 +7603,18 @@ type StrictServerInterface interface {
 	// The task whose write scope contains a path, if any.
 	// (GET /owners)
 	GetOwner(ctx context.Context, request GetOwnerRequestObject) (GetOwnerResponseObject, error)
+	// Every participant ever registered or seen, oldest first.
+	// (GET /participants)
+	ListParticipants(ctx context.Context, request ListParticipantsRequestObject) (ListParticipantsResponseObject, error)
+	// Register an agent session, a shell or a human (`cfas register`, §3.6).
+	// (POST /participants)
+	RegisterParticipant(ctx context.Context, request RegisterParticipantRequestObject) (RegisterParticipantResponseObject, error)
+	// The participant bound to an agent session.
+	// (GET /participants/resolve)
+	ResolveParticipant(ctx context.Context, request ResolveParticipantRequestObject) (ResolveParticipantResponseObject, error)
+	// End a participant's binding (`cfas unregister`).
+	// (DELETE /participants/{participantId}/binding)
+	UnbindParticipant(ctx context.Context, request UnbindParticipantRequestObject) (UnbindParticipantResponseObject, error)
 	// List the projects this service coordinates.
 	// (GET /projects)
 	ListProjects(ctx context.Context, request ListProjectsRequestObject) (ListProjectsResponseObject, error)
@@ -6901,6 +7935,113 @@ func (sh *strictHandler) GetOwner(w http.ResponseWriter, r *http.Request, params
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetOwnerResponseObject); ok {
 		if err := validResponse.VisitGetOwnerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListParticipants operation middleware
+func (sh *strictHandler) ListParticipants(w http.ResponseWriter, r *http.Request) {
+	var request ListParticipantsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListParticipants(ctx, request.(ListParticipantsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListParticipants")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListParticipantsResponseObject); ok {
+		if err := validResponse.VisitListParticipantsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterParticipant operation middleware
+func (sh *strictHandler) RegisterParticipant(w http.ResponseWriter, r *http.Request) {
+	var request RegisterParticipantRequestObject
+
+	var body RegisterParticipantJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterParticipant(ctx, request.(RegisterParticipantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterParticipant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterParticipantResponseObject); ok {
+		if err := validResponse.VisitRegisterParticipantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResolveParticipant operation middleware
+func (sh *strictHandler) ResolveParticipant(w http.ResponseWriter, r *http.Request, params ResolveParticipantParams) {
+	var request ResolveParticipantRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResolveParticipant(ctx, request.(ResolveParticipantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResolveParticipant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResolveParticipantResponseObject); ok {
+		if err := validResponse.VisitResolveParticipantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UnbindParticipant operation middleware
+func (sh *strictHandler) UnbindParticipant(w http.ResponseWriter, r *http.Request, participantId ParticipantId) {
+	var request UnbindParticipantRequestObject
+
+	request.ParticipantId = participantId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UnbindParticipant(ctx, request.(UnbindParticipantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnbindParticipant")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnbindParticipantResponseObject); ok {
+		if err := validResponse.VisitUnbindParticipantResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

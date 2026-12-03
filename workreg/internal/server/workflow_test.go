@@ -406,17 +406,17 @@ func TestRecover(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
-	to := api.RecoverTaskJSONRequestBody{To: ptr("codex:1")}
+	to := api.RecoverTaskJSONRequestBody{To: ptr("codex:4")}
 	if r, _ := e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XCfasParticipant: as("claude:2")}, to); r.StatusCode() != 400 {
 		t.Errorf("agent recovering: %d", r.StatusCode())
 	}
 	r, err := e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XCfasParticipant: as("human:eve")}, to)
-	if err != nil || r.JSON200 == nil || r.JSON200.Owner != "codex:1" {
-		t.Fatalf("recover to codex:1: %v %s", err, r.Body)
+	if err != nil || r.JSON200 == nil || r.JSON200.Owner != "codex:4" {
+		t.Fatalf("recover to codex:4: %v %s", err, r.Body)
 	}
 	h, _ := e.client.TaskHistoryWithResponse(ctx, "T1")
 	last := (*h.JSON200)[len(*h.JSON200)-1]
-	if d, err := last.Data.AsTaskRecoveredData(); err != nil || last.Type != "task.recovered" || d.From != "claude:1" || d.To != "codex:1" {
+	if d, err := last.Data.AsTaskRecoveredData(); err != nil || last.Type != "task.recovered" || d.From != "claude:1" || d.To != "codex:4" {
 		t.Errorf("recover event: %s %+v %v", last.Type, d, err)
 	}
 	writeFile(t, e.repo, "Assets/UI/Menu.cs", "half done")

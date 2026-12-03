@@ -24,6 +24,79 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Project" }
 
+  /participants:
+    get:
+      operationId: listParticipants
+      summary: Every participant ever registered or seen, oldest first.
+      responses:
+        "200":
+          description: Participants.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ParticipantRecord" }
+    post:
+      operationId: registerParticipant
+      summary: Register an agent session, a shell or a human (`cfas register`, §3.6).
+      description: >
+        Registering an agent session that is already bound returns its
+        participant again with 200; a new registration answers 201.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Registration" }
+      responses:
+        "200":
+          description: The session or human was already registered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParticipantRecord" }
+        "201":
+          description: Registered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParticipantRecord" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /participants/resolve:
+    get:
+      operationId: resolveParticipant
+      summary: The participant bound to an agent session.
+      parameters:
+        - name: agentSession
+          in: query
+          required: true
+          description: "`<kind>/<session-id>`, e.g. claude/246d…"
+          schema: { type: string }
+      responses:
+        "200":
+          description: The bound participant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParticipantRecord" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /participants/{participantId}/binding:
+    delete:
+      operationId: unbindParticipant
+      summary: End a participant's binding (`cfas unregister`).
+      parameters:
+        - name: participantId
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/ParticipantId" }
+      responses:
+        "204":
+          description: Unbound, or was not bound.
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The participant owns an active task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /tasks:
     get:
       operationId: listTasks
@@ -39,6 +112,7 @@ paths:
           schema: { type: boolean }
         - $ref: "#/components/parameters/ParticipantOptional"
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: Tasks.
           content:
@@ -58,6 +132,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ClaimRequest" }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "201":
           description: The new task.
           content:
@@ -117,6 +192,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/ScopeChange" }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The task with its new scope.
           content:
@@ -140,6 +216,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/StateChange" }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The task in its new state.
           content:
@@ -163,6 +240,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CommitInfo" }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The task with its commit info and the scope audit.
           content:
@@ -210,6 +288,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/BlockRequest" }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The blocked task.
           content:
@@ -231,6 +310,7 @@ paths:
               properties:
                 answer: { type: string }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The unblocked task.
           content:
@@ -292,6 +372,7 @@ paths:
               properties:
                 path: { type: string }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "204":
           description: Recorded.
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -319,6 +400,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/HoldRequest" }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "201":
           description: The hold.
           content:
@@ -366,6 +448,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Participant"
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The done task, with its commit hash.
           content:
@@ -393,6 +476,7 @@ paths:
               properties:
                 feedback: { type: string, minLength: 1 }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The failed task.
           content:
@@ -418,6 +502,7 @@ paths:
               properties:
                 keepFiles: { type: boolean, default: false }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The released task.
           content:
@@ -450,6 +535,7 @@ paths:
                   description: Release instead of handing over.
                 keepFiles: { type: boolean, default: false }
       responses:
+        "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
           description: The recovered task.
           content:
@@ -538,6 +624,13 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/ConflictError" }
+    NotRegistered:
+      description: >
+        The participant is an agent ID that is not registered and bound
+        (`not_registered`; CLI exit code 2).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     StateError:
       description: The task's state does not allow this (invalid_transition or commit_info_required).
       content:
@@ -547,7 +640,38 @@ components:
   schemas:
     ParticipantId:
       type: string
-      pattern: "^(human|claude|codex|service):[A-Za-z0-9._-]+$"
+      pattern: "^(human|claude|codex|agent|service):[A-Za-z0-9._-]+$"
+
+    ParticipantKind:
+      type: string
+      enum: [human, claude, codex, agent]
+      description: "agent: a registered shell, for agents without a known session ID."
+
+    Registration:
+      type: object
+      required: [kind]
+      description: claude and codex need session; human needs name; agent takes neither.
+      properties:
+        kind: { $ref: "#/components/schemas/ParticipantKind" }
+        session: { type: string, minLength: 1, description: "The agent CLI's own session ID." }
+        name: { type: string, pattern: "^[A-Za-z0-9._-]+$" }
+
+    ParticipantRecord:
+      type: object
+      required: [id, kind, bound, createdAt]
+      properties:
+        id: { $ref: "#/components/schemas/ParticipantId" }
+        kind: { $ref: "#/components/schemas/ParticipantKind" }
+        agentSession: { type: string, description: "`<kind>/<session-id>` for an agent CLI session." }
+        bound: { type: boolean, description: "Registered and not unregistered since." }
+        createdAt: { type: string, format: date-time }
+        unboundAt: { type: string, format: date-time }
+
+    ParticipantData:
+      type: object
+      required: [participant]
+      properties:
+        participant: { $ref: "#/components/schemas/ParticipantRecord" }
 
     Project:
       type: object
@@ -771,7 +895,7 @@ components:
           properties:
             code:
               type: string
-              enum: [not_found, bad_request, invalid_transition, conflict, held, commit_info_required]
+              enum: [not_found, bad_request, invalid_transition, conflict, held, commit_info_required, not_registered]
             message: { type: string }
 
     ConflictError:
@@ -806,6 +930,8 @@ components:
             - task.recovered
             - hold.placed
             - hold.lifted
+            - participant.registered
+            - participant.unregistered
         project: { type: string }
         task: { type: string }
         attention: { type: boolean }
@@ -824,6 +950,7 @@ components:
             - $ref: "#/components/schemas/TaskRecoveredData"
             - $ref: "#/components/schemas/HoldPlacedData"
             - $ref: "#/components/schemas/HoldLiftedData"
+            - $ref: "#/components/schemas/ParticipantData"
 
     TaskClaimedData:
       type: object
