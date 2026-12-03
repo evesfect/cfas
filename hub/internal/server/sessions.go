@@ -189,9 +189,6 @@ func (h *Hub) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	if body.GithubProject != nil {
-		h.githubChanged()
-	}
 	writeJSON(w, http.StatusOK, settings)
 }
 
@@ -294,6 +291,8 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, store.ErrInvalid):
 		writeError(w, http.StatusBadRequest, err)
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, err)
 	default:
 		writeError(w, http.StatusInternalServerError, err)
 	}

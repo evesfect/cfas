@@ -125,6 +125,58 @@ type EventMessage struct {
 // EventMessageType defines model for EventMessage.Type.
 type EventMessageType string
 
+// GitHubProject defines model for GitHubProject.
+type GitHubProject struct {
+	Id     int64 `json:"id"`
+	Number int   `json:"number"`
+
+	// Org Whether the owner is an organization.
+	Org bool `json:"org"`
+
+	// Owner The user or organization login.
+	Owner string `json:"owner"`
+
+	// StatusField The single-select field that holds the Project's columns; absent until chosen.
+	StatusField *int64 `json:"statusField,omitempty"`
+
+	// StatusMap Task state (workreg's TaskState) to the option ID of the column an issue moves to when its task enters that state. A state not listed leaves the column as it is.
+	StatusMap StatusMap `json:"statusMap"`
+	Title     string    `json:"title"`
+	Url       string    `json:"url"`
+}
+
+// GitHubProjectAdd defines model for GitHubProjectAdd.
+type GitHubProjectAdd struct {
+	Number int `json:"number"`
+
+	// Org Whether the owner is an organization.
+	Org bool `json:"org"`
+
+	// Owner The user or organization login.
+	Owner string `json:"owner"`
+}
+
+// GitHubProjectRef defines model for GitHubProjectRef.
+type GitHubProjectRef struct {
+	Number int `json:"number"`
+
+	// Org Whether the owner is an organization.
+	Org bool `json:"org"`
+
+	// Owner The user or organization login.
+	Owner string `json:"owner"`
+	Title string `json:"title"`
+	Url   string `json:"url"`
+}
+
+// GitHubProjectUpdate Choosing another statusField clears the mapping unless a statusMap is given with it.
+type GitHubProjectUpdate struct {
+	StatusField *int64 `json:"statusField,omitempty"`
+
+	// StatusMap Task state (workreg's TaskState) to the option ID of the column an issue moves to when its task enters that state. A state not listed leaves the column as it is.
+	StatusMap *StatusMap `json:"statusMap,omitempty"`
+}
+
 // Health defines model for Health.
 type Health struct {
 	Services []ServiceHealth `json:"services"`
@@ -152,34 +204,37 @@ type InputMessageType string
 
 // Issue defines model for Issue.
 type Issue struct {
-	Body   string   `json:"body"`
+	Body string `json:"body"`
+
+	// Column Its column in the listed Project; absent without a Project, a column field, or a value.
+	Column *string  `json:"column,omitempty"`
 	Labels []string `json:"labels"`
 	Number int      `json:"number"`
-
-	// Status Its Status in the Project; absent when the issue is not in the Project or has no Status.
-	Status *string `json:"status,omitempty"`
-	Title  string  `json:"title"`
-	Url    string  `json:"url"`
+	Title  string   `json:"title"`
+	Url    string   `json:"url"`
 }
 
 // IssueCreate defines model for IssueCreate.
 type IssueCreate struct {
 	Body *string `json:"body,omitempty"`
 
-	// Status One of the Project's Status options.
-	Status *string `json:"status,omitempty"`
-	Title  string  `json:"title"`
+	// Column One of the Project's columns.
+	Column *string `json:"column,omitempty"`
+
+	// Project An added Project to add the issue to.
+	Project *int64 `json:"project,omitempty"`
+	Title   string `json:"title"`
 }
 
 // IssueList defines model for IssueList.
 type IssueList struct {
+	// Columns The listed Project's columns (its column field's options), in its order; empty without a Project or a column field.
+	Columns []string `json:"columns"`
+
 	// Issues The open issues, newest first.
 	Issues []Issue `json:"issues"`
 
-	// Statuses The Project's Status options, in the Project's order.
-	Statuses []string `json:"statuses"`
-
-	// SyncError Why the latest Status sync from workreg failed; absent while syncing works.
+	// SyncError Why the latest sync from workreg failed; absent while syncing works.
 	SyncError *string `json:"syncError,omitempty"`
 }
 
@@ -187,12 +242,15 @@ type IssueList struct {
 type IssueUpdate struct {
 	Body *string `json:"body,omitempty"`
 
-	// Status One of the Project's Status options.
-	Status *string `json:"status,omitempty"`
-	Title  *string `json:"title,omitempty"`
+	// Column One of the Project's columns.
+	Column *string `json:"column,omitempty"`
+
+	// Project The added Project whose column is changed.
+	Project *int64  `json:"project,omitempty"`
+	Title   *string `json:"title,omitempty"`
 }
 
-// IssuesMessage The issues or their Status changed; clients fetch /issues again.
+// IssuesMessage The issues, their columns or the added Projects changed; clients fetch them again.
 type IssuesMessage struct {
 	Type IssuesMessageType `json:"type"`
 }
@@ -230,6 +288,19 @@ type OutputMessage struct {
 
 // OutputMessageType defines model for OutputMessage.Type.
 type OutputMessageType string
+
+// ProjectField defines model for ProjectField.
+type ProjectField struct {
+	Id      int64           `json:"id"`
+	Name    string          `json:"name"`
+	Options []ProjectOption `json:"options"`
+}
+
+// ProjectOption One of a single-select field's options, a column when the field holds the Project's columns.
+type ProjectOption struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
 
 // ResizeMessage Sets the session's terminal size; the latest resize wins.
 type ResizeMessage struct {
@@ -303,9 +374,6 @@ type SessionsMessageType string
 
 // Settings `shell` is what a shell session runs unless it is started with another.
 type Settings struct {
-	// GithubProject The URL of the GitHub Project whose Status the hub keeps in step with workreg, e.g. `https://github.com/users/eve/projects/3`; empty until set.
-	GithubProject string `json:"githubProject"`
-
 	// Owner The owner's `human:` participant ID; empty until set.
 	Owner string `json:"owner"`
 
@@ -318,8 +386,6 @@ type Settings struct {
 
 // SettingsUpdate defines model for SettingsUpdate.
 type SettingsUpdate struct {
-	// GithubProject A user or organization Project URL, or empty to clear it.
-	GithubProject   *string `json:"githubProject,omitempty"`
 	Owner           *string `json:"owner,omitempty"`
 	ScrollbackBytes *int    `json:"scrollbackBytes,omitempty"`
 
@@ -335,6 +401,9 @@ type ShellCommand struct {
 	// Name For example "Git Bash".
 	Name string `json:"name"`
 }
+
+// StatusMap Task state (workreg's TaskState) to the option ID of the column an issue moves to when its task enters that state. A state not listed leaves the column as it is.
+type StatusMap map[string]string
 
 // SubscribeMessage Start receiving a session's output from offset since, or from the oldest output still kept if since is older.
 type SubscribeMessage struct {
@@ -361,6 +430,9 @@ type UnsubscribeMessageType string
 // IssueNumber defines model for IssueNumber.
 type IssueNumber = int
 
+// ProjectId defines model for ProjectId.
+type ProjectId = int64
+
 // TaskId defines model for TaskId.
 type TaskId = string
 
@@ -372,6 +444,12 @@ type NoOwner = Error
 
 // WorkregUnreachable defines model for WorkregUnreachable.
 type WorkregUnreachable = Error
+
+// ListIssuesParams defines parameters for ListIssues.
+type ListIssuesParams struct {
+	// Project An added Project; only its issues are listed, with their column.
+	Project *int64 `form:"project,omitempty" json:"project,omitempty"`
+}
 
 // WorkregAuditParams defines parameters for WorkregAudit.
 type WorkregAuditParams struct {
@@ -416,6 +494,12 @@ type WorkregRejectTaskJSONBody struct {
 type WorkregReleaseTaskJSONBody struct {
 	KeepFiles *bool `json:"keepFiles,omitempty"`
 }
+
+// AddGitHubProjectJSONRequestBody defines body for AddGitHubProject for application/json ContentType.
+type AddGitHubProjectJSONRequestBody = GitHubProjectAdd
+
+// UpdateGitHubProjectJSONRequestBody defines body for UpdateGitHubProject for application/json ContentType.
+type UpdateGitHubProjectJSONRequestBody = GitHubProjectUpdate
 
 // CreateIssueJSONRequestBody defines body for CreateIssue for application/json ContentType.
 type CreateIssueJSONRequestBody = IssueCreate
@@ -786,16 +870,34 @@ func (t *Message) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// The GitHub Projects added to the hub, with their column mappings.
+	// (GET /github/projects)
+	ListGitHubProjects(w http.ResponseWriter, r *http.Request)
+	// Add a GitHub Project to the hub, with no column mapping yet.
+	// (POST /github/projects)
+	AddGitHubProject(w http.ResponseWriter, r *http.Request)
+	// The GitHub Projects the hub's token can see, the user's and their organizations'.
+	// (GET /github/projects/available)
+	ListAvailableGitHubProjects(w http.ResponseWriter, r *http.Request)
+	// Remove a Project from the hub; nothing changes on GitHub.
+	// (DELETE /github/projects/{id})
+	RemoveGitHubProject(w http.ResponseWriter, r *http.Request, id ProjectId)
+	// Choose an added Project's column field and map task states to its columns.
+	// (PATCH /github/projects/{id})
+	UpdateGitHubProject(w http.ResponseWriter, r *http.Request, id ProjectId)
+	// An added Project's single-select fields, any of which can hold its columns.
+	// (GET /github/projects/{id}/fields)
+	ListGitHubProjectFields(w http.ResponseWriter, r *http.Request, id ProjectId)
 	// Whether each service is reachable.
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
-	// The game repository's open issues with their Project Status.
+	// The game repository's open issues, or those in one added Project with their column.
 	// (GET /issues)
-	ListIssues(w http.ResponseWriter, r *http.Request)
-	// Create an issue and add it to the Project.
+	ListIssues(w http.ResponseWriter, r *http.Request, params ListIssuesParams)
+	// Create an issue, and add it to a Project if one is given.
 	// (POST /issues)
 	CreateIssue(w http.ResponseWriter, r *http.Request)
-	// Change an issue's title, body or Project Status.
+	// Change an issue's title, body or column in a Project.
 	// (PATCH /issues/{number})
 	UpdateIssue(w http.ResponseWriter, r *http.Request, number IssueNumber)
 	// Start an agent on an issue, in a new session or an idle one.
@@ -878,6 +980,123 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
+// ListGitHubProjects operation middleware
+func (siw *ServerInterfaceWrapper) ListGitHubProjects(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGitHubProjects(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddGitHubProject operation middleware
+func (siw *ServerInterfaceWrapper) AddGitHubProject(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddGitHubProject(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAvailableGitHubProjects operation middleware
+func (siw *ServerInterfaceWrapper) ListAvailableGitHubProjects(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAvailableGitHubProjects(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveGitHubProject operation middleware
+func (siw *ServerInterfaceWrapper) RemoveGitHubProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveGitHubProject(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateGitHubProject operation middleware
+func (siw *ServerInterfaceWrapper) UpdateGitHubProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateGitHubProject(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListGitHubProjectFields operation middleware
+func (siw *ServerInterfaceWrapper) ListGitHubProjectFields(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGitHubProjectFields(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
 
@@ -895,8 +1114,21 @@ func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Requ
 // ListIssues operation middleware
 func (siw *ServerInterfaceWrapper) ListIssues(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListIssuesParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListIssues(w, r)
+		siw.Handler.ListIssues(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1543,6 +1775,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc("GET "+options.BaseURL+"/github/projects", wrapper.ListGitHubProjects)
+	m.HandleFunc("POST "+options.BaseURL+"/github/projects", wrapper.AddGitHubProject)
+	m.HandleFunc("GET "+options.BaseURL+"/github/projects/available", wrapper.ListAvailableGitHubProjects)
+	m.HandleFunc("DELETE "+options.BaseURL+"/github/projects/{id}", wrapper.RemoveGitHubProject)
+	m.HandleFunc("PATCH "+options.BaseURL+"/github/projects/{id}", wrapper.UpdateGitHubProject)
+	m.HandleFunc("GET "+options.BaseURL+"/github/projects/{id}/fields", wrapper.ListGitHubProjectFields)
 	m.HandleFunc("GET "+options.BaseURL+"/health", wrapper.GetHealth)
 	m.HandleFunc("GET "+options.BaseURL+"/issues", wrapper.ListIssues)
 	m.HandleFunc("POST "+options.BaseURL+"/issues", wrapper.CreateIssue)

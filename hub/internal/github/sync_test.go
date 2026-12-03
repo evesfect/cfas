@@ -19,8 +19,6 @@ import (
 	"github.com/evesfect/unity-orchestration/hub/internal/workregtest"
 )
 
-var statuses = []string{"Backlog", "Ready", "Implementing", "Awaiting test", "Testing", "Awaiting human review", "Done"}
-
 // set gives a fake workreg task id on issue, owned by claude:3, in state; a done task has its commit.
 func set(wr *workregtest.Workreg, id string, issue int, state workreg.TaskState) {
 	task := workreg.Task{Id: id, Issue: issue, Owner: "claude:3", State: state, Project: "game"}
@@ -96,56 +94,156 @@ func (r *syncRun) until(t *testing.T) {
 func connectTo(t *testing.T, g *githubtest.GitHub) func(context.Context) (*github.Client, error) {
 	repo := gameRepo(t)
 	config := github.Config{API: g.URL, Token: func() (string, error) { return "test-token", nil }}
-	return func(ctx context.Context) (*github.Client, error) {
-		return config.Connect(ctx, repo, "https://github.com/users/eve/projects/1")
+	return func(ctx context.Context) (*github.Client, error) { return config.Connect(ctx, repo) }
+}
+
+const status = int64(7)
+
+// board is a Project whose Status field holds the team's own columns.
+var board = githubtest.Project{Owner: "eve", Number: 1, Title: "Game", Fields: []githubtest.Field{
+	{ID: status, Name: "Status", Options: []string{"Backlog", "Ready", "In Progress", "Done"}},
+}}
+
+var workflow = api.StatusMap{
+	"implementing": githubtest.OptionID("In Progress"),
+	"done":         githubtest.OptionID("Done"),
+	"released":     githubtest.OptionID("Ready"),
+}
+
+// fixture is a fake GitHub with board, holding issue #12 in Backlog, and a store with board added and mapped by workflow.
+func fixture(t *testing.T) (*githubtest.GitHub, *store.Store) {
+	t.Helper()
+	g := githubtest.New(t, "eve", "game")
+	g.AddProject(board)
+	g.Add(12, githubtest.Issue{})
+	g.Put(board, 12, map[int64]string{status: "Backlog"})
+	st := openStore(t, filepath.Join(t.TempDir(), "hub.db"))
+	addProject(t, st, board, workflow)
+	return g, st
+}
+
+func addProject(t *testing.T, st *store.Store, p githubtest.Project, m api.StatusMap) {
+	t.Helper()
+	added, err := st.AddProject(context.Background(), api.GitHubProjectRef{Owner: p.Owner, Org: p.Org, Number: p.Number, Title: p.Title, Url: "https://example.com"})
+	if err == nil {
+		_, err = st.UpdateProject(context.Background(), added.Id, api.GitHubProjectUpdate{StatusField: ptr(status), StatusMap: &m})
 	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func column(g *githubtest.GitHub, p githubtest.Project, issue int) string {
+	v, _ := g.Value(p, issue, status)
+	return v
 }
 
 func TestSyncFollowsTaskState(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		rule         string
-		before       githubtest.Issue
+		labels       []string
 		state        workreg.TaskState
-		wantStatus   string
+		wantColumn   string
 		wantLabels   []string
 		wantComments []string
 	}{
-		{"a claimed task's issue is Implementing", githubtest.Issue{InProject: true, Status: "Ready"}, workreg.TaskStateImplementing, "Implementing", nil, nil},
-		{"an issue outside the Project is added", githubtest.Issue{}, workreg.TaskStateImplementing, "Implementing", nil, nil},
-		{"a blocked task's issue is labelled blocked", githubtest.Issue{InProject: true}, workreg.TaskStateBlocked, "Implementing", []string{"blocked"}, nil},
-		{"an unblocked task's issue loses the label", githubtest.Issue{InProject: true, Labels: []string{"blocked"}}, workreg.TaskStateImplementing, "Implementing", nil, nil},
-		{"a task awaiting test", githubtest.Issue{InProject: true}, workreg.TaskStateAwaitingTest, "Awaiting test", nil, nil},
-		{"a task in its turn", githubtest.Issue{InProject: true}, workreg.TaskStateTesting, "Testing", nil, nil},
-		{"a failed task goes back to Implementing", githubtest.Issue{InProject: true, Status: "Testing"}, workreg.TaskStateFailed, "Implementing", nil, nil},
-		{"a task awaiting approval", githubtest.Issue{InProject: true}, workreg.TaskStateAwaitingApproval, "Awaiting human review", nil, nil},
-		{"a released task's issue is Ready again", githubtest.Issue{InProject: true, Status: "Implementing"}, workreg.TaskStateReleased, "Ready", nil, nil},
-		{"a done task's issue is Done with a completion comment", githubtest.Issue{InProject: true}, workreg.TaskStateDone, "Done", nil,
+		{"a claimed task moves its issue to the mapped column", nil, workreg.TaskStateImplementing, "In Progress", nil, nil},
+		{"a blocked task labels its issue", nil, workreg.TaskStateBlocked, "Backlog", []string{"blocked"}, nil},
+		{"an unblocked task's issue loses the label", []string{"blocked"}, workreg.TaskStateImplementing, "In Progress", nil, nil},
+		{"a state not mapped leaves the column", nil, workreg.TaskStateTesting, "Backlog", nil, nil},
+		{"a released task's issue goes to its mapped column", nil, workreg.TaskStateReleased, "Ready", nil, nil},
+		{"a done task's issue is moved with a completion comment", nil, workreg.TaskStateDone, "Done", nil,
 			[]string{"<!-- hub:done T1 -->\nDone by claude:3 (task T1) in commit abc1234: Add dash ability."}},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			t.Parallel()
-			g := githubtest.New(t, "eve", "game", statuses...)
-			g.Add(12, tc.before)
+			g, st := fixture(t)
+			g.Add(12, githubtest.Issue{Labels: tc.labels})
 			wr := workregtest.New(t)
 			set(wr, "T1", 12, tc.state)
-			startSync(t, wr, openStore(t, filepath.Join(t.TempDir(), "hub.db")), connectTo(t, g)).until(t)
+			startSync(t, wr, st, connectTo(t, g)).until(t)
 			got, _ := g.Issue(12)
-			if got.Status != tc.wantStatus || !slices.Equal(got.Labels, tc.wantLabels) || !slices.Equal(got.Comments, tc.wantComments) {
-				t.Errorf("got Status %q labels %v comments %q; want %q %v %q", got.Status, got.Labels, got.Comments, tc.wantStatus, tc.wantLabels, tc.wantComments)
+			if column(g, board, 12) != tc.wantColumn || !slices.Equal(got.Labels, tc.wantLabels) || !slices.Equal(got.Comments, tc.wantComments) {
+				t.Errorf("got column %q labels %v comments %q; want %q %v %q", column(g, board, 12), got.Labels, got.Comments, tc.wantColumn, tc.wantLabels, tc.wantComments)
 			}
 		})
 	}
 }
 
-func TestSyncReplayCommentsOnce(t *testing.T) {
+func TestSyncWithoutProjects(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
-	g.Add(12, githubtest.Issue{InProject: true})
+	g := githubtest.New(t, "eve", "game")
+	g.Add(12, githubtest.Issue{})
 	wr := workregtest.New(t)
 	set(wr, "T1", 12, workreg.TaskStateDone)
-	path := filepath.Join(t.TempDir(), "hub.db")
-	st := openStore(t, path)
+	startSync(t, wr, openStore(t, filepath.Join(t.TempDir(), "hub.db")), connectTo(t, g)).until(t)
+	if got, _ := g.Issue(12); len(got.Comments) != 1 {
+		t.Errorf("a done task is commented on with no Project added: %q", got.Comments)
+	}
+	if slices.ContainsFunc(g.Requests(), func(r string) bool { return strings.Contains(r, "projectsV2") }) {
+		t.Errorf("no Project is read: %v", g.Requests())
+	}
+}
+
+func TestSyncMovesTheIssueInEveryProject(t *testing.T) {
+	t.Parallel()
+	g, st := fixture(t)
+	studio := board
+	studio.Owner, studio.Org, studio.Title = "acme", true, "Studio"
+	other := board
+	other.Number, other.Title = 2, "Other"
+	for _, p := range []githubtest.Project{studio, other} {
+		g.AddProject(p)
+		addProject(t, st, p, workflow)
+	}
+	g.Put(studio, 12, nil)
+	wr := workregtest.New(t)
+	set(wr, "T1", 12, workreg.TaskStateImplementing)
+	startSync(t, wr, st, connectTo(t, g)).until(t)
+	for _, tc := range []struct {
+		rule    string
+		project githubtest.Project
+		want    string
+	}{
+		{"a user's Project holding the issue", board, "In Progress"},
+		{"an organization's Project holding the issue", studio, "In Progress"},
+	} {
+		if got := column(g, tc.project, 12); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.rule, got, tc.want)
+		}
+	}
+	if _, in := g.Value(other, 12, status); in {
+		t.Error("an issue is never added to a Project")
+	}
+}
+
+func TestSyncReportsABrokenMapping(t *testing.T) {
+	t.Parallel()
+	g, st := fixture(t)
+	wr := workregtest.New(t)
+	set(wr, "T1", 12, workreg.TaskStateDone)
+	g.AddProject(githubtest.Project{Owner: "eve", Number: 1, Title: "Game", Fields: []githubtest.Field{
+		{ID: status, Name: "Status", Options: []string{"Backlog", "Ready", "In Progress"}}, // Done was deleted
+	}})
+	run := startSync(t, wr, st, connectTo(t, g))
+	if err := run.next(t); err == nil || !strings.Contains(err.Error(), `"Game"`) {
+		t.Fatalf("got %v, want an error naming the Project", err)
+	}
+	p, _ := st.Projects(context.Background())
+	st.UpdateProject(context.Background(), p[0].Id, api.GitHubProjectUpdate{StatusMap: &api.StatusMap{"done": githubtest.OptionID("Ready")}})
+	run.syncer.Retry()
+	run.until(t)
+	if got := column(g, board, 12); got != "Ready" {
+		t.Errorf("once the mapping is fixed the waiting events are applied: %q", got)
+	}
+}
+
+func TestSyncReplayCommentsOnce(t *testing.T) {
+	t.Parallel()
+	g, st := fixture(t)
+	wr := workregtest.New(t)
+	set(wr, "T1", 12, workreg.TaskStateDone)
 	first := startSync(t, wr, st, connectTo(t, g))
 	first.until(t)
 	first.stop()
@@ -159,58 +257,61 @@ func TestSyncReplayCommentsOnce(t *testing.T) {
 
 func TestSyncFollowsLiveEvents(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
-	g.Add(12, githubtest.Issue{InProject: true})
+	g, st := fixture(t)
 	wr := workregtest.New(t)
-	run := startSync(t, wr, openStore(t, filepath.Join(t.TempDir(), "hub.db")), connectTo(t, g))
+	run := startSync(t, wr, st, connectTo(t, g))
 	for _, step := range []struct {
 		state workreg.TaskState
 		want  string
 	}{
-		{workreg.TaskStateImplementing, "Implementing"},
-		{workreg.TaskStateAwaitingTest, "Awaiting test"},
-		{workreg.TaskStateTesting, "Testing"},
+		{workreg.TaskStateImplementing, "In Progress"},
+		{workreg.TaskStateReleased, "Ready"},
+		{workreg.TaskStateDone, "Done"},
 	} {
 		set(wr, "T1", 12, step.state)
 		run.until(t)
-		if got, _ := g.Issue(12); got.Status != step.want {
-			t.Errorf("after %s: got %q, want %q", step.state, got.Status, step.want)
+		if got := column(g, board, 12); got != step.want {
+			t.Errorf("after %s: got %q, want %q", step.state, got, step.want)
 		}
 	}
 }
 
 func TestSyncResumesAfterRestart(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
-	g.Add(12, githubtest.Issue{InProject: true})
-	g.Add(14, githubtest.Issue{InProject: true})
+	g := githubtest.New(t, "eve", "game")
+	g.AddProject(board)
+	for _, n := range []int{12, 14} {
+		g.Add(n, githubtest.Issue{})
+		g.Put(board, n, map[int64]string{status: "Backlog"})
+	}
+	path := filepath.Join(t.TempDir(), "hub.db")
+	st := openStore(t, path)
+	addProject(t, st, board, workflow)
 	wr := workregtest.New(t)
 	set(wr, "T1", 12, workreg.TaskStateImplementing)
-	path := filepath.Join(t.TempDir(), "hub.db")
-	first := startSync(t, wr, openStore(t, path), connectTo(t, g))
+	first := startSync(t, wr, st, connectTo(t, g))
 	first.until(t)
 	first.stop()
+	st.Close()
 
-	// While the hub is down: issue #12's Status is changed by hand and task T2 is claimed.
-	g.Add(12, githubtest.Issue{InProject: true, Status: "Backlog"})
-	set(wr, "T2", 14, workreg.TaskStateAwaitingTest)
+	// While the hub is down: issue #12 is moved back by hand and task T2 is claimed.
+	g.Put(board, 12, map[int64]string{status: "Backlog"})
+	set(wr, "T2", 14, workreg.TaskStateImplementing)
 
 	startSync(t, wr, openStore(t, path), connectTo(t, g)).until(t)
-	if got, _ := g.Issue(14); got.Status != "Awaiting test" {
-		t.Errorf("an event missed while the hub was down is applied: #14 is %q", got.Status)
+	if got := column(g, board, 14); got != "In Progress" {
+		t.Errorf("an event missed while the hub was down is applied: #14 is %q", got)
 	}
-	if got, _ := g.Issue(12); got.Status != "Backlog" {
-		t.Errorf("events applied before the restart are not applied again: #12 is %q", got.Status)
+	if got := column(g, board, 12); got != "Backlog" {
+		t.Errorf("events applied before the restart are not applied again: #12 is %q", got)
 	}
 }
 
 func TestSyncRetriesFailures(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
-	g.Add(12, githubtest.Issue{InProject: true})
+	g, st := fixture(t)
 	wr := workregtest.New(t)
-	set(wr, "T1", 12, workreg.TaskStateTesting)
-	st := openStore(t, filepath.Join(t.TempDir(), "hub.db"))
+	set(wr, "T1", 12, workreg.TaskStateImplementing)
 	g.Fail(1)
 	run := startSync(t, wr, st, connectTo(t, g))
 	if err := run.next(t); err == nil {
@@ -224,29 +325,28 @@ func TestSyncRetriesFailures(t *testing.T) {
 	if seq, _ := st.Cursor(context.Background(), "workreg"); seq != 1 {
 		t.Errorf("the cursor passes the event once it is applied: %d", seq)
 	}
-	if got, _ := g.Issue(12); got.Status != "Testing" {
-		t.Errorf("the retry applies the event: %q", got.Status)
+	if got := column(g, board, 12); got != "In Progress" {
+		t.Errorf("the retry applies the event: %q", got)
 	}
 }
 
 func TestSyncWaitsForGitHubSetUp(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
-	g.Add(12, githubtest.Issue{InProject: true})
+	g, st := fixture(t)
 	wr := workregtest.New(t)
-	set(wr, "T1", 12, workreg.TaskStateTesting)
+	set(wr, "T1", 12, workreg.TaskStateImplementing)
 	var mu sync.Mutex
 	ready := false
 	real := connectTo(t, g)
-	run := startSync(t, wr, openStore(t, filepath.Join(t.TempDir(), "hub.db")), func(ctx context.Context) (*github.Client, error) {
+	run := startSync(t, wr, st, func(ctx context.Context) (*github.Client, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if !ready {
-			return nil, errors.New("no GitHub Project is set")
+			return nil, errors.New("no GitHub token")
 		}
 		return real(ctx)
 	})
-	if err := run.next(t); err == nil || !strings.Contains(err.Error(), "no GitHub Project") {
+	if err := run.next(t); err == nil || !strings.Contains(err.Error(), "no GitHub token") {
 		t.Fatalf("got %v, want why GitHub is not set up", err)
 	}
 	mu.Lock()
@@ -254,8 +354,8 @@ func TestSyncWaitsForGitHubSetUp(t *testing.T) {
 	mu.Unlock()
 	run.syncer.Retry()
 	run.until(t)
-	if got, _ := g.Issue(12); got.Status != "Testing" {
-		t.Errorf("once set up, the waiting events are applied: %q", got.Status)
+	if got := column(g, board, 12); got != "In Progress" {
+		t.Errorf("once set up, the waiting events are applied: %q", got)
 	}
 }
 

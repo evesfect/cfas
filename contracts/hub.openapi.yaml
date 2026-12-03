@@ -145,17 +145,27 @@ paths:
   /issues:
     get:
       operationId: listIssues
-      summary: The game repository's open issues with their Project Status.
+      summary: The game repository's open issues, or those in one added Project with their column.
+      parameters:
+        - name: project
+          in: query
+          description: An added Project; only its issues are listed, with their column.
+          schema: { type: integer, format: int64 }
       responses:
         "200":
-          description: The issues and the Project's Status options.
+          description: The issues, and the Project's columns if one is given.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/IssueList" }
+        "404":
+          description: No such Project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "502": { $ref: "#/components/responses/GitHubUnavailable" }
     post:
       operationId: createIssue
-      summary: Create an issue and add it to the Project.
+      summary: Create an issue, and add it to a Project if one is given.
       requestBody:
         required: true
         content:
@@ -168,7 +178,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Issue" }
         "400":
-          description: The title is empty or the Status is not one of the Project's.
+          description: The title is empty, the Project is not added, or the column is given without a Project or is not one of its columns.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -179,7 +189,7 @@ paths:
       - $ref: "#/components/parameters/IssueNumber"
     patch:
       operationId: updateIssue
-      summary: Change an issue's title, body or Project Status.
+      summary: Change an issue's title, body or column in a Project.
       requestBody:
         required: true
         content:
@@ -192,7 +202,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Issue" }
         "400":
-          description: The title is empty or the Status is not one of the Project's.
+          description: The title is empty, the Project is not added, or the column is given without a Project or is not one of its columns.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -250,6 +260,118 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+
+  /github/projects:
+    get:
+      operationId: listGitHubProjects
+      summary: The GitHub Projects added to the hub, with their column mappings.
+      responses:
+        "200":
+          description: The Projects, in the order they were added.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/GitHubProject" }
+    post:
+      operationId: addGitHubProject
+      summary: Add a GitHub Project to the hub, with no column mapping yet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GitHubProjectAdd" }
+      responses:
+        "201":
+          description: The added Project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GitHubProject" }
+        "400":
+          description: The owner or number is missing.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The Project is already added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502": { $ref: "#/components/responses/GitHubUnavailable" }
+
+  /github/projects/available:
+    get:
+      operationId: listAvailableGitHubProjects
+      summary: The GitHub Projects the hub's token can see, the user's and their organizations'.
+      responses:
+        "200":
+          description: The Projects.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/GitHubProjectRef" }
+        "502": { $ref: "#/components/responses/GitHubUnavailable" }
+
+  /github/projects/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    patch:
+      operationId: updateGitHubProject
+      summary: Choose an added Project's column field and map task states to its columns.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GitHubProjectUpdate" }
+      responses:
+        "200":
+          description: The Project after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GitHubProject" }
+        "400":
+          description: The mapping names something other than a task state, or a column without a field.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such Project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      operationId: removeGitHubProject
+      summary: Remove a Project from the hub; nothing changes on GitHub.
+      responses:
+        "204":
+          description: Removed.
+        "404":
+          description: No such Project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /github/projects/{id}/fields:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listGitHubProjectFields
+      summary: An added Project's single-select fields, any of which can hold its columns.
+      responses:
+        "200":
+          description: The fields with their options, in the Project's order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ProjectField" }
+        "404":
+          description: No such Project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502": { $ref: "#/components/responses/GitHubUnavailable" }
 
   /shells:
     get:
@@ -594,6 +716,11 @@ components:
       in: path
       required: true
       schema: { type: integer, minimum: 1 }
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
 
   responses:
     NoOwner:
@@ -609,8 +736,8 @@ components:
     GitHubUnavailable:
       description: >
         GitHub could not be reached or is not set up: no token (`gh auth
-        login`, with the `project` scope), no GitHub `origin` remote in the
-        game repository, or no GitHub Project in the settings.
+        login`, with the `project` scope) or no GitHub `origin` remote in
+        the game repository.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -687,7 +814,7 @@ components:
     Settings:
       type: object
       description: "`shell` is what a shell session runs unless it is started with another."
-      required: [owner, scrollbackBytes, shell, githubProject]
+      required: [owner, scrollbackBytes, shell]
       properties:
         owner:
           type: string
@@ -696,12 +823,6 @@ components:
           type: integer
           description: How much of each session's newest output the hub keeps to replay; applies to sessions started after a change.
         shell: { $ref: "#/components/schemas/Command" }
-        githubProject:
-          type: string
-          description: >
-            The URL of the GitHub Project whose Status the hub keeps in step
-            with workreg, e.g. `https://github.com/users/eve/projects/3`;
-            empty until set.
 
     SettingsUpdate:
       type: object
@@ -709,9 +830,6 @@ components:
         owner: { type: string }
         scrollbackBytes: { type: integer, minimum: 1 }
         shell: { $ref: "#/components/schemas/Command" }
-        githubProject:
-          type: string
-          description: A user or organization Project URL, or empty to clear it.
 
     Command:
       type: array
@@ -737,17 +855,17 @@ components:
         labels:
           type: array
           items: { type: string }
-        status:
+        column:
           type: string
-          description: Its Status in the Project; absent when the issue is not in the Project or has no Status.
+          description: Its column in the listed Project; absent without a Project, a column field, or a value.
 
     IssueList:
       type: object
-      required: [statuses, issues]
+      required: [columns, issues]
       properties:
-        statuses:
+        columns:
           type: array
-          description: The Project's Status options, in the Project's order.
+          description: The listed Project's columns (its column field's options), in its order; empty without a Project or a column field.
           items: { type: string }
         issues:
           type: array
@@ -755,7 +873,7 @@ components:
           items: { $ref: "#/components/schemas/Issue" }
         syncError:
           type: string
-          description: Why the latest Status sync from workreg failed; absent while syncing works.
+          description: Why the latest sync from workreg failed; absent while syncing works.
 
     IssueCreate:
       type: object
@@ -763,14 +881,79 @@ components:
       properties:
         title: { type: string, minLength: 1 }
         body: { type: string }
-        status: { type: string, description: "One of the Project's Status options." }
+        project: { type: integer, format: int64, description: "An added Project to add the issue to." }
+        column: { type: string, description: "One of the Project's columns." }
 
     IssueUpdate:
       type: object
       properties:
         title: { type: string, minLength: 1 }
         body: { type: string }
-        status: { type: string, description: "One of the Project's Status options." }
+        project: { type: integer, format: int64, description: "The added Project whose column is changed." }
+        column: { type: string, description: "One of the Project's columns." }
+
+    GitHubProjectAdd:
+      type: object
+      required: [owner, org, number]
+      properties:
+        owner: { type: string, description: "The user or organization login." }
+        org: { type: boolean, description: "Whether the owner is an organization." }
+        number: { type: integer, minimum: 1 }
+
+    GitHubProjectRef:
+      allOf:
+        - $ref: "#/components/schemas/GitHubProjectAdd"
+        - type: object
+          required: [title, url]
+          properties:
+            title: { type: string }
+            url: { type: string }
+
+    StatusMap:
+      type: object
+      description: >
+        Task state (workreg's TaskState) to the option ID of the column an
+        issue moves to when its task enters that state. A state not listed
+        leaves the column as it is.
+      additionalProperties: { type: string, minLength: 1 }
+
+    GitHubProject:
+      allOf:
+        - $ref: "#/components/schemas/GitHubProjectRef"
+        - type: object
+          required: [id, statusMap]
+          properties:
+            id: { type: integer, format: int64 }
+            statusField:
+              type: integer
+              format: int64
+              description: The single-select field that holds the Project's columns; absent until chosen.
+            statusMap: { $ref: "#/components/schemas/StatusMap" }
+
+    GitHubProjectUpdate:
+      type: object
+      description: Choosing another statusField clears the mapping unless a statusMap is given with it.
+      properties:
+        statusField: { type: integer, format: int64 }
+        statusMap: { $ref: "#/components/schemas/StatusMap" }
+
+    ProjectField:
+      type: object
+      required: [id, name, options]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        options:
+          type: array
+          items: { $ref: "#/components/schemas/ProjectOption" }
+
+    ProjectOption:
+      type: object
+      description: One of a single-select field's options, a column when the field holds the Project's columns.
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
 
     Assignment:
       type: object
@@ -782,7 +965,7 @@ components:
     IssuesMessage:
       type: object
       required: [type]
-      description: The issues or their Status changed; clients fetch /issues again.
+      description: The issues, their columns or the added Projects changed; clients fetch them again.
       properties:
         type: { type: string, enum: [issues] }
 

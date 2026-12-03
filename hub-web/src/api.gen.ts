@@ -109,10 +109,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The game repository's open issues with their Project Status. */
+        /** The game repository's open issues, or those in one added Project with their column. */
         get: operations["listIssues"];
         put?: never;
-        /** Create an issue and add it to the Project. */
+        /** Create an issue, and add it to a Project if one is given. */
         post: operations["createIssue"];
         delete?: never;
         options?: never;
@@ -135,7 +135,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change an issue's title, body or Project Status. */
+        /** Change an issue's title, body or column in a Project. */
         patch: operations["updateIssue"];
         trace?: never;
     };
@@ -155,6 +155,80 @@ export interface paths {
          * @description The agent gets one prompt, "Work on issue #N following CLAUDE.md/AGENTS.md.": a new session as its CLI's first prompt, an idle session typed into its terminal. This is the only text the hub sends to an agent (PLAN.md §6.4).
          */
         post: operations["assignIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/github/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The GitHub Projects added to the hub, with their column mappings. */
+        get: operations["listGitHubProjects"];
+        put?: never;
+        /** Add a GitHub Project to the hub, with no column mapping yet. */
+        post: operations["addGitHubProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/github/projects/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The GitHub Projects the hub's token can see, the user's and their organizations'. */
+        get: operations["listAvailableGitHubProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/github/projects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a Project from the hub; nothing changes on GitHub. */
+        delete: operations["removeGitHubProject"];
+        options?: never;
+        head?: never;
+        /** Choose an added Project's column field and map task states to its columns. */
+        patch: operations["updateGitHubProject"];
+        trace?: never;
+    };
+    "/github/projects/{id}/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** An added Project's single-select fields, any of which can hold its columns. */
+        get: operations["listGitHubProjectFields"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -482,15 +556,11 @@ export interface components {
             /** @description How much of each session's newest output the hub keeps to replay; applies to sessions started after a change. */
             scrollbackBytes: number;
             shell: components["schemas"]["Command"];
-            /** @description The URL of the GitHub Project whose Status the hub keeps in step with workreg, e.g. `https://github.com/users/eve/projects/3`; empty until set. */
-            githubProject: string;
         };
         SettingsUpdate: {
             owner?: string;
             scrollbackBytes?: number;
             shell?: components["schemas"]["Command"];
-            /** @description A user or organization Project URL, or empty to clear it. */
-            githubProject?: string;
         };
         /** @description A program and its arguments. */
         Command: string[];
@@ -505,28 +575,80 @@ export interface components {
             body: string;
             url: string;
             labels: string[];
-            /** @description Its Status in the Project; absent when the issue is not in the Project or has no Status. */
-            status?: string;
+            /** @description Its column in the listed Project; absent without a Project, a column field, or a value. */
+            column?: string;
         };
         IssueList: {
-            /** @description The Project's Status options, in the Project's order. */
-            statuses: string[];
+            /** @description The listed Project's columns (its column field's options), in its order; empty without a Project or a column field. */
+            columns: string[];
             /** @description The open issues, newest first. */
             issues: components["schemas"]["Issue"][];
-            /** @description Why the latest Status sync from workreg failed; absent while syncing works. */
+            /** @description Why the latest sync from workreg failed; absent while syncing works. */
             syncError?: string;
         };
         IssueCreate: {
             title: string;
             body?: string;
-            /** @description One of the Project's Status options. */
-            status?: string;
+            /**
+             * Format: int64
+             * @description An added Project to add the issue to.
+             */
+            project?: number;
+            /** @description One of the Project's columns. */
+            column?: string;
         };
         IssueUpdate: {
             title?: string;
             body?: string;
-            /** @description One of the Project's Status options. */
-            status?: string;
+            /**
+             * Format: int64
+             * @description The added Project whose column is changed.
+             */
+            project?: number;
+            /** @description One of the Project's columns. */
+            column?: string;
+        };
+        GitHubProjectAdd: {
+            /** @description The user or organization login. */
+            owner: string;
+            /** @description Whether the owner is an organization. */
+            org: boolean;
+            number: number;
+        };
+        GitHubProjectRef: components["schemas"]["GitHubProjectAdd"] & {
+            title: string;
+            url: string;
+        };
+        /** @description Task state (workreg's TaskState) to the option ID of the column an issue moves to when its task enters that state. A state not listed leaves the column as it is. */
+        StatusMap: {
+            [key: string]: string;
+        };
+        GitHubProject: components["schemas"]["GitHubProjectRef"] & {
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description The single-select field that holds the Project's columns; absent until chosen.
+             */
+            statusField?: number;
+            statusMap: components["schemas"]["StatusMap"];
+        };
+        /** @description Choosing another statusField clears the mapping unless a statusMap is given with it. */
+        GitHubProjectUpdate: {
+            /** Format: int64 */
+            statusField?: number;
+            statusMap?: components["schemas"]["StatusMap"];
+        };
+        ProjectField: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            options: components["schemas"]["ProjectOption"][];
+        };
+        /** @description One of a single-select field's options, a column when the field holds the Project's columns. */
+        ProjectOption: {
+            id: string;
+            name: string;
         };
         /** @description Exactly one of agent (start a new session) or session (an idle one). */
         Assignment: {
@@ -534,7 +656,7 @@ export interface components {
             /** Format: int64 */
             session?: number;
         };
-        /** @description The issues or their Status changed; clients fetch /issues again. */
+        /** @description The issues, their columns or the added Projects changed; clients fetch them again. */
         IssuesMessage: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -840,7 +962,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description GitHub could not be reached or is not set up: no token (`gh auth login`, with the `project` scope), no GitHub `origin` remote in the game repository, or no GitHub Project in the settings. */
+        /** @description GitHub could not be reached or is not set up: no token (`gh auth login`, with the `project` scope) or no GitHub `origin` remote in the game repository. */
         GitHubUnavailable: {
             headers: {
                 [name: string]: unknown;
@@ -890,6 +1012,7 @@ export interface components {
         /** @description A workreg task ID, e.g. T12. */
         TaskId: string;
         IssueNumber: number;
+        ProjectId: number;
     };
     requestBodies: never;
     headers: never;
@@ -1094,20 +1217,32 @@ export interface operations {
     };
     listIssues: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An added Project; only its issues are listed, with their column. */
+                project?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The issues and the Project's Status options. */
+            /** @description The issues, and the Project's columns if one is given. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["IssueList"];
+                };
+            };
+            /** @description No such Project. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             502: components["responses"]["GitHubUnavailable"];
@@ -1135,7 +1270,7 @@ export interface operations {
                     "application/json": components["schemas"]["Issue"];
                 };
             };
-            /** @description The title is empty or the Status is not one of the Project's. */
+            /** @description The title is empty, the Project is not added, or the column is given without a Project or is not one of its columns. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1171,7 +1306,7 @@ export interface operations {
                     "application/json": components["schemas"]["Issue"];
                 };
             };
-            /** @description The title is empty or the Status is not one of the Project's. */
+            /** @description The title is empty, the Project is not added, or the column is given without a Project or is not one of its columns. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1261,6 +1396,195 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listGitHubProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Projects, in the order they were added. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubProject"][];
+                };
+            };
+        };
+    };
+    addGitHubProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubProjectAdd"];
+            };
+        };
+        responses: {
+            /** @description The added Project. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubProject"];
+                };
+            };
+            /** @description The owner or number is missing. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The Project is already added. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["GitHubUnavailable"];
+        };
+    };
+    listAvailableGitHubProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Projects. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubProjectRef"][];
+                };
+            };
+            502: components["responses"]["GitHubUnavailable"];
+        };
+    };
+    removeGitHubProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such Project. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateGitHubProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitHubProjectUpdate"];
+            };
+        };
+        responses: {
+            /** @description The Project after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubProject"];
+                };
+            };
+            /** @description The mapping names something other than a task state, or a column without a field. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such Project. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listGitHubProjectFields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fields with their options, in the Project's order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectField"][];
+                };
+            };
+            /** @description No such Project. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["GitHubUnavailable"];
         };
     };
     listShells: {

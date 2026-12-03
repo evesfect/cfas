@@ -8,6 +8,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      "/github": hub,
       "/health": hub,
       "/issues": hub,
       "/sessions": hub,

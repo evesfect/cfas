@@ -11,24 +11,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evesfect/unity-orchestration/hub/internal/api"
 	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
 )
 
 // cursorName is the service whose events the sync follows.
 const cursorName = "workreg"
 
-// Cursors persists how far the sync has applied workreg's events.
-type Cursors interface {
+// Store persists how far the sync has applied workreg's events, and holds the added Projects.
+type Store interface {
 	Cursor(ctx context.Context, service string) (int64, error)
 	SetCursor(ctx context.Context, service string, seq int64) error
+	Projects(ctx context.Context) ([]api.GitHubProject, error)
 }
 
-// Syncer keeps each issue's Project Status in step with its workreg task, and
-// comments on an issue once its task is done. It follows workreg's events from
-// its saved cursor, so after a restart it catches up on what it missed.
+// Syncer keeps each issue in step with its workreg task: it labels the issue
+// while the task is blocked, moves it to the column the task's state is mapped
+// to in every added Project that holds it, and comments once the task is done.
+// It follows workreg's events from its saved cursor, so after a restart it
+// catches up on what it missed.
 type Syncer struct {
 	workreg string
-	cursors Cursors
+	store   Store
 	connect func(context.Context) (*Client, error)
 	synced  func(error)
 	kick    chan struct{}
@@ -40,15 +44,15 @@ type Syncer struct {
 // NewSyncer returns a sync of workreg's events at workregURL. connect returns a
 // GitHub client, or why GitHub is not set up; synced, if not nil, is called after
 // every attempt to apply events, with its error.
-func NewSyncer(workregURL string, cursors Cursors, connect func(context.Context) (*Client, error), synced func(error)) *Syncer {
+func NewSyncer(workregURL string, store Store, connect func(context.Context) (*Client, error), synced func(error)) *Syncer {
 	if synced == nil {
 		synced = func(error) {}
 	}
-	return &Syncer{workreg: workregURL, cursors: cursors, connect: connect, synced: synced, kick: make(chan struct{}, 1), RetryDelay: 30 * time.Second}
+	return &Syncer{workreg: workregURL, store: store, connect: connect, synced: synced, kick: make(chan struct{}, 1), RetryDelay: 30 * time.Second}
 }
 
 // Retry makes a sync that is waiting after a failure try again now, for example
-// once GitHub has been set up.
+// once GitHub has been set up or a Project's mapping fixed.
 func (s *Syncer) Retry() {
 	select {
 	case s.kick <- struct{}{}:
@@ -63,7 +67,7 @@ type event struct {
 
 // Run syncs until ctx ends.
 func (s *Syncer) Run(ctx context.Context) error {
-	saved, err := s.cursors.Cursor(ctx, cursorName)
+	saved, err := s.store.Cursor(ctx, cursorName)
 	if err != nil {
 		return err
 	}
@@ -91,7 +95,7 @@ func (s *Syncer) Run(ctx context.Context) error {
 		}
 		err := s.apply(ctx, pending)
 		if err == nil {
-			err = s.cursors.SetCursor(ctx, cursorName, last)
+			err = s.store.SetCursor(ctx, cursorName, last)
 		}
 		if ctx.Err() != nil {
 			return nil
@@ -119,12 +123,16 @@ func add(pending map[string]int64, ev event) int64 {
 }
 
 // apply syncs each task's issue to the task's current state, oldest event first,
-// so of two tasks on one issue the one changed last decides its Status.
+// so of two tasks on one issue the one changed last decides its column.
 func (s *Syncer) apply(ctx context.Context, pending map[string]int64) error {
 	if len(pending) == 0 {
 		return nil
 	}
 	gh, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	projects, err := s.store.Projects(ctx)
 	if err != nil {
 		return err
 	}
@@ -146,9 +154,13 @@ func (s *Syncer) apply(ctx context.Context, pending map[string]int64) error {
 			return fmt.Errorf("read task %s from workreg: %s", id, resp.Status())
 		}
 		task := *resp.JSON200
-		status, blocked := Status(task.State)
-		if err := gh.Sync(ctx, task.Issue, status, blocked); err != nil {
+		if err := gh.SetBlocked(ctx, task.Issue, task.State == workreg.TaskStateBlocked); err != nil {
 			return fmt.Errorf("sync issue #%d with task %s: %w", task.Issue, id, err)
+		}
+		for _, p := range projects {
+			if err := gh.SetColumn(ctx, p, task.Issue, task.State); err != nil {
+				return fmt.Errorf("sync issue #%d with task %s: %w", task.Issue, id, err)
+			}
 		}
 		if task.State == workreg.TaskStateDone {
 			if err := gh.CommentOnce(ctx, task.Issue, "<!-- hub:done "+id+" -->", completion(task)); err != nil {

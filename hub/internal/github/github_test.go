@@ -14,10 +14,26 @@ import (
 	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
 )
 
-var (
-	ctx      = context.Background()
-	statuses = []string{"Backlog", "Ready", "Implementing", "Awaiting test", "Testing", "Awaiting human review", "Done"}
-)
+var ctx = context.Background()
+
+const status, priority = int64(7), int64(8)
+
+// game is a Project whose Status field holds the team's own columns, beside a Priority field.
+var game = githubtest.Project{Owner: "eve", Number: 1, Title: "Game", Fields: []githubtest.Field{
+	{ID: status, Name: "Status", Options: []string{"Backlog", "Ready", "In Progress", "Done"}},
+	{ID: priority, Name: "Priority", Options: []string{"P0", "P1"}},
+}}
+
+var workflow = api.StatusMap{
+	"implementing": githubtest.OptionID("In Progress"),
+	"done":         githubtest.OptionID("Done"),
+	"released":     githubtest.OptionID("Ready"),
+}
+
+// added is p as added to the hub, with field holding its columns and m as its mapping.
+func added(p githubtest.Project, field int64, m api.StatusMap) api.GitHubProject {
+	return api.GitHubProject{Id: 1, Owner: p.Owner, Org: p.Org, Number: p.Number, Title: p.Title, StatusField: &field, StatusMap: m}
+}
 
 // gameRepo is a git repository whose origin is the GitHub repository eve/game.
 func gameRepo(t *testing.T) string {
@@ -37,55 +53,11 @@ func fakeConfig(g *githubtest.GitHub) Config {
 
 func connect(t *testing.T, g *githubtest.GitHub) *Client {
 	t.Helper()
-	c, err := fakeConfig(g).Connect(ctx, gameRepo(t), "https://github.com/users/eve/projects/1")
+	c, err := fakeConfig(g).Connect(ctx, gameRepo(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c
-}
-
-func TestStatus(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		state       workreg.TaskState
-		wantStatus  string
-		wantBlocked bool
-	}{
-		{workreg.TaskStateImplementing, "Implementing", false},
-		{workreg.TaskStateBlocked, "Implementing", true},
-		{workreg.TaskStateAwaitingTest, "Awaiting test", false},
-		{workreg.TaskStateTesting, "Testing", false},
-		{workreg.TaskStateFailed, "Implementing", false},
-		{workreg.TaskStateAwaitingApproval, "Awaiting human review", false},
-		{workreg.TaskStateDone, "Done", false},
-		{workreg.TaskStateReleased, "Ready", false},
-	} {
-		if status, blocked := Status(tc.state); status != tc.wantStatus || blocked != tc.wantBlocked {
-			t.Errorf("%s: got %q blocked=%v, want %q blocked=%v", tc.state, status, blocked, tc.wantStatus, tc.wantBlocked)
-		}
-	}
-}
-
-func TestParseProject(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		url  string
-		want Project
-		ok   bool
-	}{
-		{"https://github.com/users/eve/projects/3", Project{Owner: "eve", Number: 3}, true},
-		{"https://github.com/orgs/acme/projects/7", Project{Owner: "acme", Org: true, Number: 7}, true},
-		{"https://github.com/orgs/acme/projects/7/views/2?layout=board", Project{Owner: "acme", Org: true, Number: 7}, true},
-		{"https://github.com/eve/game", Project{}, false},
-		{"https://github.com/users/eve/projects/x", Project{}, false},
-		{"https://example.com/users/eve/projects/3", Project{}, false},
-		{"", Project{}, false},
-	} {
-		got, err := ParseProject(tc.url)
-		if (err == nil) != tc.ok || got != tc.want {
-			t.Errorf("%q: got %+v, %v; want %+v ok=%v", tc.url, got, err, tc.want, tc.ok)
-		}
-	}
 }
 
 func TestParseRemote(t *testing.T) {
@@ -109,176 +81,268 @@ func TestParseRemote(t *testing.T) {
 	}
 }
 
-func TestConnectNeedsProjectRemoteAndToken(t *testing.T) {
+func TestConnectNeedsRemoteAndToken(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
+	g := githubtest.New(t, "eve", "game")
 	noToken := Config{API: g.URL, Token: func() (string, error) { return "", errors.New("no token") }}
 	noRemote := t.TempDir()
 	exec.Command("git", "-C", noRemote, "init", "-q").Run()
 	for _, tc := range []struct {
-		rule    string
-		config  Config
-		repo    string
-		project string
+		rule   string
+		config Config
+		repo   string
 	}{
-		{"no Project is set", fakeConfig(g), gameRepo(t), ""},
-		{"the Project is not a Project URL", fakeConfig(g), gameRepo(t), "https://github.com/eve/game"},
-		{"the game repository has no origin", fakeConfig(g), noRemote, "https://github.com/users/eve/projects/1"},
-		{"there is no token", noToken, gameRepo(t), "https://github.com/users/eve/projects/1"},
+		{"the game repository has no origin", fakeConfig(g), noRemote},
+		{"there is no token", noToken, gameRepo(t)},
 	} {
-		if _, err := tc.config.Connect(ctx, tc.repo, tc.project); err == nil {
+		if _, err := tc.config.Connect(ctx, tc.repo); err == nil {
 			t.Errorf("%s: connected", tc.rule)
 		}
 	}
 }
 
+func TestAvailableProjects(t *testing.T) {
+	t.Parallel()
+	g := githubtest.New(t, "eve", "game")
+	g.AddProject(game)
+	g.AddProject(githubtest.Project{Owner: "acme", Org: true, Number: 4, Title: "Studio"})
+	got, err := connect(t, g).AvailableProjects(ctx)
+	want := []api.GitHubProjectRef{
+		{Owner: "eve", Number: 1, Title: "Game", Url: "https://github.com/users/eve/projects/1"},
+		{Owner: "acme", Org: true, Number: 4, Title: "Studio", Url: "https://github.com/orgs/acme/projects/4"},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the user's and their organizations' Projects: got %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestProject(t *testing.T) {
+	t.Parallel()
+	g := githubtest.New(t, "eve", "game")
+	g.AddProject(githubtest.Project{Owner: "acme", Org: true, Number: 4, Title: "Studio"})
+	c := connect(t, g)
+	got, err := c.Project(ctx, api.GitHubProjectAdd{Owner: "acme", Org: true, Number: 4})
+	if want := (api.GitHubProjectRef{Owner: "acme", Org: true, Number: 4, Title: "Studio", Url: "https://github.com/orgs/acme/projects/4"}); err != nil || got != want {
+		t.Errorf("got %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := c.Project(ctx, api.GitHubProjectAdd{Owner: "acme", Number: 4}); err == nil {
+		t.Error("a user Project of an organization's name is another Project")
+	}
+}
+
+func TestFields(t *testing.T) {
+	t.Parallel()
+	g := githubtest.New(t, "eve", "game")
+	g.AddProject(game)
+	got, err := connect(t, g).Fields(ctx, api.GitHubProject{Owner: "eve", Number: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, f := range got {
+		names = append(names, f.Name)
+	}
+	if !slices.Equal(names, []string{"Status", "Priority"}) {
+		t.Errorf("only single-select fields are listed, in order: %v", names)
+	}
+	if want := (api.ProjectOption{Id: githubtest.OptionID("In Progress"), Name: "In Progress"}); got[0].Id != status || got[0].Options[2] != want {
+		t.Errorf("a field has its ID and options: %+v", got[0])
+	}
+}
+
 func TestIssues(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
+	g := githubtest.New(t, "eve", "game")
+	g.AddProject(game)
 	g.PageSize(1) // the Project's items take several pages
-	g.Add(1, githubtest.Issue{Title: "Dash", Body: "b", Labels: []string{"sys:player"}, InProject: true, Status: "Ready"})
+	g.Add(1, githubtest.Issue{Title: "Dash", Body: "b", Labels: []string{"sys:player"}})
 	g.Add(2, githubtest.Issue{Title: "Not in the Project"})
-	g.Add(3, githubtest.Issue{Title: "A pull request", PullRequest: true, InProject: true, Status: "Done"})
-	g.Add(4, githubtest.Issue{Title: "In the Project without a Status", InProject: true})
-	g.Add(5, githubtest.Issue{Title: "Combat", InProject: true, Status: "Implementing"})
-
-	got, err := connect(t, g).Issues(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got.Statuses, statuses) {
-		t.Errorf("statuses: got %v, want the Project's options in order", got.Statuses)
-	}
-	for _, tc := range []struct {
-		rule   string
-		number int
-		want   *string // nil: no Status; absent issues are checked below
-	}{
-		{"an issue shows its Project Status", 1, ptr("Ready")},
-		{"an issue on a later page of items shows its Status", 5, ptr("Implementing")},
-		{"an issue outside the Project has no Status", 2, nil},
-		{"an item without a Status has none", 4, nil},
-	} {
-		i := slices.IndexFunc(got.Issues, func(is api.Issue) bool { return is.Number == tc.number })
-		if i < 0 {
-			t.Errorf("%s: issue #%d missing", tc.rule, tc.number)
-			continue
+	g.Add(3, githubtest.Issue{Title: "A pull request", PullRequest: true})
+	g.Add(4, githubtest.Issue{Title: "In the Project without a column"})
+	g.Add(5, githubtest.Issue{Title: "Combat"})
+	g.Put(game, 1, map[int64]string{status: "Ready", priority: "P0"})
+	g.Put(game, 3, map[int64]string{status: "Done"})
+	g.Put(game, 4, map[int64]string{priority: "P1"})
+	g.Put(game, 5, map[int64]string{status: "In Progress"})
+	type listed map[int]string // issue → column; "" for none
+	columns := func(l api.IssueList) listed {
+		out := listed{}
+		for _, is := range l.Issues {
+			out[is.Number] = deref(is.Column)
 		}
-		if !reflect.DeepEqual(got.Issues[i].Status, tc.want) {
-			t.Errorf("%s: got %v, want %v", tc.rule, deref(got.Issues[i].Status), deref(tc.want))
-		}
+		return out
 	}
-	if slices.ContainsFunc(got.Issues, func(is api.Issue) bool { return is.Number == 3 }) {
-		t.Error("pull requests are not issues")
-	}
-	want := api.Issue{Number: 1, Title: "Dash", Body: "b", Url: "https://github.com/eve/game/issues/1", Labels: []string{"sys:player"}, Status: ptr("Ready")}
-	if got.Issues[len(got.Issues)-1].Number != 1 || !reflect.DeepEqual(got.Issues[len(got.Issues)-1], want) {
-		t.Errorf("issues come newest first with their fields: last is %+v, want %+v", got.Issues[len(got.Issues)-1], want)
-	}
-}
-
-func TestSync(t *testing.T) {
-	t.Parallel()
+	byPriority := added(game, priority, nil)
+	noField := added(game, 0, nil)
+	noField.StatusField = nil
 	for _, tc := range []struct {
 		rule        string
-		before      githubtest.Issue
-		status      string
-		blocked     bool
-		wantStatus  string
-		wantLabels  []string
-		wantFailure bool
+		project     *api.GitHubProject
+		wantColumns []string
+		want        listed
 	}{
-		{"an issue in the Project gets the Status", githubtest.Issue{InProject: true, Status: "Ready"}, "Implementing", false, "Implementing", nil, false},
-		{"an issue outside the Project is added to it", githubtest.Issue{}, "Implementing", false, "Implementing", nil, false},
-		{"a blocked task labels its issue", githubtest.Issue{InProject: true}, "Implementing", true, "Implementing", []string{"blocked"}, false},
-		{"an unblocked task removes the label", githubtest.Issue{InProject: true, Labels: []string{"sys:ui", "blocked"}}, "Implementing", false, "Implementing", []string{"sys:ui"}, false},
-		{"a label already gone is fine", githubtest.Issue{InProject: true, Labels: []string{"sys:ui"}}, "Done", false, "Done", []string{"sys:ui"}, false},
-		{"a Status the Project lacks fails", githubtest.Issue{InProject: true, Status: "Ready"}, "Shipped", false, "Ready", nil, true},
+		{"without a Project every open issue is listed, without a column", nil, []string{}, listed{1: "", 2: "", 4: "", 5: ""}},
+		{"a Project lists its issues in their columns", ptr(added(game, status, nil)), game.Fields[0].Options, listed{1: "Ready", 4: "", 5: "In Progress"}},
+		{"the column field is the one chosen", &byPriority, game.Fields[1].Options, listed{1: "P0", 4: "P1", 5: ""}},
+		{"a Project without a column field lists its issues without columns", &noField, []string{}, listed{1: "", 4: "", 5: ""}},
 	} {
-		g := githubtest.New(t, "eve", "game", statuses...)
-		g.Add(12, tc.before)
-		err := connect(t, g).Sync(ctx, 12, tc.status, tc.blocked)
-		if (err != nil) != tc.wantFailure {
+		got, err := connect(t, g).Issues(ctx, tc.project)
+		if err != nil || !slices.Equal(got.Columns, tc.wantColumns) || !reflect.DeepEqual(columns(got), tc.want) {
+			t.Errorf("%s: got columns %v issues %v, %v; want %v %v", tc.rule, got.Columns, columns(got), err, tc.wantColumns, tc.want)
+		}
+	}
+	got, _ := connect(t, g).Issues(ctx, nil)
+	want := api.Issue{Number: 1, Title: "Dash", Body: "b", Url: "https://github.com/eve/game/issues/1", Labels: []string{"sys:player"}}
+	if last := got.Issues[len(got.Issues)-1]; !reflect.DeepEqual(last, want) {
+		t.Errorf("issues come newest first with their fields: last is %+v, want %+v", last, want)
+	}
+	if _, err := connect(t, g).Issues(ctx, ptr(added(game, 99, nil))); err == nil || !strings.Contains(err.Error(), `"Game"`) {
+		t.Errorf("a deleted column field is an error naming the Project: %v", err)
+	}
+}
+
+func TestSetColumn(t *testing.T) {
+	t.Parallel()
+	studio := game
+	studio.Owner, studio.Org = "acme", true
+	gone := api.StatusMap{"done": "opt-Shipped"}
+	for _, tc := range []struct {
+		rule     string
+		game     githubtest.Project
+		project  api.GitHubProject
+		inBoard  bool
+		state    workreg.TaskState
+		want     string
+		inAfter  bool
+		wantFail bool
+	}{
+		{"a mapped state moves the issue to its column", game, added(game, status, workflow), true, workreg.TaskStateImplementing, "In Progress", true, false},
+		{"an organization's Project works the same", studio, added(studio, status, workflow), true, workreg.TaskStateDone, "Done", true, false},
+		{"a state not mapped leaves the column", game, added(game, status, workflow), true, workreg.TaskStateTesting, "Backlog", true, false},
+		{"an issue outside the Project is not added", game, added(game, status, workflow), false, workreg.TaskStateImplementing, "", false, false},
+		{"a Project without a column field is left alone", game, api.GitHubProject{Owner: "eve", Number: 1, StatusMap: api.StatusMap{}}, true, workreg.TaskStateDone, "Backlog", true, false},
+		{"a mapped column that was deleted fails", game, added(game, status, gone), true, workreg.TaskStateDone, "Backlog", true, true},
+		{"a column field that was deleted fails", game, added(game, 99, workflow), true, workreg.TaskStateDone, "Backlog", true, true},
+	} {
+		g := githubtest.New(t, "eve", "game")
+		g.AddProject(tc.game)
+		g.Add(12, githubtest.Issue{})
+		if tc.inBoard {
+			g.Put(tc.game, 12, map[int64]string{status: "Backlog"})
+		}
+		err := connect(t, g).SetColumn(ctx, tc.project, 12, tc.state)
+		if (err != nil) != tc.wantFail || tc.wantFail && !strings.Contains(err.Error(), `"Game"`) {
 			t.Errorf("%s: err = %v", tc.rule, err)
 		}
-		got, _ := g.Issue(12)
-		if got.Status != tc.wantStatus || !slices.Equal(got.Labels, tc.wantLabels) {
-			t.Errorf("%s: got Status %q labels %v, want %q %v", tc.rule, got.Status, got.Labels, tc.wantStatus, tc.wantLabels)
+		if got, in := g.Value(tc.game, 12, status); got != tc.want || in != tc.inAfter {
+			t.Errorf("%s: got %q in Project %v; want %q %v", tc.rule, got, in, tc.want, tc.inAfter)
 		}
 	}
 }
 
-func TestSyncOrganizationProject(t *testing.T) {
+func TestSetBlocked(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
-	g.Add(12, githubtest.Issue{InProject: true, Status: "Ready"})
-	c, err := fakeConfig(g).Connect(ctx, gameRepo(t), "https://github.com/orgs/eve/projects/1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Sync(ctx, 12, "Testing", false); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := g.Issue(12); got.Status != "Testing" {
-		t.Errorf("got Status %q, want Testing", got.Status)
-	}
-	if !slices.ContainsFunc(g.Requests(), func(r string) bool { return strings.HasPrefix(r, "PATCH /orgs/eve/projectsV2/1/items/") }) {
-		t.Errorf("an organization Project is updated through /orgs: %v", g.Requests())
+	for _, tc := range []struct {
+		rule    string
+		before  []string
+		blocked bool
+		want    []string
+	}{
+		{"a blocked task labels its issue", nil, true, []string{"blocked"}},
+		{"an unblocked task removes the label", []string{"sys:ui", "blocked"}, false, []string{"sys:ui"}},
+		{"a label already gone is fine", []string{"sys:ui"}, false, []string{"sys:ui"}},
+	} {
+		g := githubtest.New(t, "eve", "game")
+		g.Add(12, githubtest.Issue{Labels: tc.before})
+		if err := connect(t, g).SetBlocked(ctx, 12, tc.blocked); err != nil {
+			t.Errorf("%s: %v", tc.rule, err)
+		}
+		if got, _ := g.Issue(12); !slices.Equal(got.Labels, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.rule, got.Labels, tc.want)
+		}
 	}
 }
 
-func TestCreateAndUpdateIssue(t *testing.T) {
+func TestCreateIssue(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
-	g.Add(1, githubtest.Issue{Title: "Old", Body: "old body", InProject: true, Status: "Backlog"})
-	c := connect(t, g)
-
-	created, err := c.CreateIssue(ctx, "Dash", "Objective", "Ready")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := g.Issue(created.Number); created.Number != 2 || got.Title != "Dash" || got.Body != "Objective" || !got.InProject || got.Status != "Ready" || deref(created.Status) != "Ready" {
-		t.Errorf("a created issue is added to the Project with its Status: got %+v, returned %+v", got, created)
-	}
-	if created, err := c.CreateIssue(ctx, "No status", "", ""); err != nil || created.Status != nil {
-		t.Errorf("an issue created without a Status: %+v, %v", created, err)
-	} else if got, _ := g.Issue(created.Number); !got.InProject {
-		t.Error("an issue created without a Status is still added to the Project")
-	}
-	if _, err := c.CreateIssue(ctx, "Bad", "", "Shipped"); !errors.Is(err, ErrUnknownStatus) {
-		t.Errorf("creating with an unknown Status: err = %v", err)
-	}
-	if got, _ := g.Issue(4); got.Title != "" {
-		t.Error("an issue with an unknown Status is not created")
-	}
-
+	mapped := added(game, status, workflow)
 	for _, tc := range []struct {
-		rule   string
-		update api.IssueUpdate
-		want   githubtest.Issue
+		rule       string
+		project    *api.GitHubProject
+		column     string
+		wantIn     bool
+		wantColumn string
+		wantErr    error
 	}{
-		{"the title changes alone", api.IssueUpdate{Title: ptr("New")}, githubtest.Issue{Title: "New", Body: "old body", InProject: true, Status: "Backlog"}},
-		{"the body changes alone", api.IssueUpdate{Body: ptr("new body")}, githubtest.Issue{Title: "New", Body: "new body", InProject: true, Status: "Backlog"}},
-		{"the Status changes alone", api.IssueUpdate{Status: ptr("Ready")}, githubtest.Issue{Title: "New", Body: "new body", InProject: true, Status: "Ready"}},
+		{"an issue without a Project is in none", nil, "", false, "", nil},
+		{"an issue with a Project is added there", &mapped, "", true, "", nil},
+		{"an issue with a column is added in that column", &mapped, "Ready", true, "Ready", nil},
+		{"a column must be one of the Project's", &mapped, "Shipped", false, "", ErrUnknownColumn},
+		{"a column needs a Project", nil, "Ready", false, "", ErrUnknownColumn},
 	} {
-		if _, err := c.UpdateIssue(ctx, 1, tc.update); err != nil {
+		g := githubtest.New(t, "eve", "game")
+		g.AddProject(game)
+		created, err := connect(t, g).CreateIssue(ctx, "Dash", "Objective", tc.project, tc.column)
+		if !errors.Is(err, tc.wantErr) {
+			t.Errorf("%s: err = %v, want %v", tc.rule, err, tc.wantErr)
+			continue
+		}
+		got, ok := g.Issue(1)
+		if tc.wantErr != nil {
+			if ok {
+				t.Errorf("%s: the issue was created", tc.rule)
+			}
+			continue
+		}
+		column, in := g.Value(game, 1, status)
+		if got.Title != "Dash" || got.Body != "Objective" || in != tc.wantIn || column != tc.wantColumn || deref(created.Column) != tc.wantColumn {
+			t.Errorf("%s: got %+v in Project %v column %q, returned %+v", tc.rule, got, in, column, created)
+		}
+	}
+}
+
+func TestUpdateIssue(t *testing.T) {
+	t.Parallel()
+	g := githubtest.New(t, "eve", "game")
+	g.AddProject(game)
+	g.Add(1, githubtest.Issue{Title: "Old", Body: "old body"})
+	g.Add(2, githubtest.Issue{Title: "Outside"})
+	g.Put(game, 1, map[int64]string{status: "Backlog"})
+	mapped := added(game, status, workflow)
+	c := connect(t, g)
+	for _, tc := range []struct {
+		rule       string
+		number     int
+		update     api.IssueUpdate
+		project    *api.GitHubProject
+		wantTitle  string
+		wantBody   string
+		wantColumn string
+	}{
+		{"the title changes alone", 1, api.IssueUpdate{Title: ptr("New")}, nil, "New", "old body", "Backlog"},
+		{"the body changes alone", 1, api.IssueUpdate{Body: ptr("new body")}, nil, "New", "new body", "Backlog"},
+		{"the column changes alone", 1, api.IssueUpdate{Column: ptr("Ready")}, &mapped, "New", "new body", "Ready"},
+		{"an issue given a column joins the Project", 2, api.IssueUpdate{Column: ptr("Done")}, &mapped, "Outside", "", "Done"},
+	} {
+		if _, err := c.UpdateIssue(ctx, tc.number, tc.update, tc.project); err != nil {
 			t.Fatalf("%s: %v", tc.rule, err)
 		}
-		if got, _ := g.Issue(1); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: got %+v, want %+v", tc.rule, got, tc.want)
+		got, _ := g.Issue(tc.number)
+		if column, _ := g.Value(game, tc.number, status); got.Title != tc.wantTitle || got.Body != tc.wantBody || column != tc.wantColumn {
+			t.Errorf("%s: got %+v column %q", tc.rule, got, column)
 		}
 	}
-	if _, err := c.UpdateIssue(ctx, 1, api.IssueUpdate{Title: ptr("Ignored"), Status: ptr("Shipped")}); !errors.Is(err, ErrUnknownStatus) {
-		t.Errorf("updating with an unknown Status: err = %v", err)
+	if _, err := c.UpdateIssue(ctx, 1, api.IssueUpdate{Title: ptr("Ignored"), Column: ptr("Shipped")}, &mapped); !errors.Is(err, ErrUnknownColumn) {
+		t.Errorf("updating with an unknown column: err = %v", err)
 	}
 	if got, _ := g.Issue(1); got.Title != "New" {
-		t.Error("an update with an unknown Status changes nothing")
+		t.Error("an update with an unknown column changes nothing")
 	}
 }
 
 func TestCommentOnce(t *testing.T) {
 	t.Parallel()
-	g := githubtest.New(t, "eve", "game", statuses...)
+	g := githubtest.New(t, "eve", "game")
 	g.Add(12, githubtest.Issue{Comments: []string{"a human comment"}})
 	c := connect(t, g)
 	for range 2 {
@@ -297,10 +361,3 @@ func TestCommentOnce(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
-
-func deref(p *string) string {
-	if p == nil {
-		return "<none>"
-	}
-	return *p
-}

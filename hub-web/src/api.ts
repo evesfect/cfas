@@ -11,6 +11,12 @@ export type IssueList = Schemas["IssueList"];
 export type IssueCreate = Schemas["IssueCreate"];
 export type IssueUpdate = Schemas["IssueUpdate"];
 export type Assignment = Schemas["Assignment"];
+export type GitHubProject = Schemas["GitHubProject"];
+export type GitHubProjectRef = Schemas["GitHubProjectRef"];
+export type GitHubProjectUpdate = Schemas["GitHubProjectUpdate"];
+export type ProjectField = Schemas["ProjectField"];
+export type StatusMap = Schemas["StatusMap"];
+export type TaskState = Schemas["TaskState"];
 
 /** A failed hub API call, with the error body the hub or a service sent. */
 export class ApiError extends Error {
@@ -45,8 +51,14 @@ export const killSession = (id: number) => request<void>("DELETE", `/sessions/${
 export const listShells = () => request<ShellCommand[]>("GET", "/shells");
 export const getSettings = () => request<Settings>("GET", "/settings");
 export const updateSettings = (u: SettingsUpdate) => request<Settings>("PATCH", "/settings", u);
-export const listIssues = () => request<IssueList>("GET", "/issues");
+export const listIssues = (project?: number) => request<IssueList>("GET", project === undefined ? "/issues" : `/issues?project=${project}`);
 export const createIssue = (i: IssueCreate) => request<Issue>("POST", "/issues", i);
 export const updateIssue = (n: number, u: IssueUpdate) => request<Issue>("PATCH", `/issues/${n}`, u);
 export const assignIssue = (n: number, a: Assignment) => request<Session>("POST", `/issues/${n}/assign`, a);
 export const listIdleSessions = () => request<Session[]>("GET", "/sessions/idle");
+export const listProjects = () => request<GitHubProject[]>("GET", "/github/projects");
+export const listAvailableProjects = () => request<GitHubProjectRef[]>("GET", "/github/projects/available");
+export const addProject = (p: Schemas["GitHubProjectAdd"]) => request<GitHubProject>("POST", "/github/projects", p);
+export const updateProject = (id: number, u: GitHubProjectUpdate) => request<GitHubProject>("PATCH", `/github/projects/${id}`, u);
+export const removeProject = (id: number) => request<void>("DELETE", `/github/projects/${id}`);
+export const listProjectFields = (id: number) => request<ProjectField[]>("GET", `/github/projects/${id}/fields`);

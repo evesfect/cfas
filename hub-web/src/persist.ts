@@ -1,7 +1,8 @@
 import { emptyLayout, type Layout } from "./layout";
 
-// Workspaces and layouts are presentation state, saved in the browser only (HUB-UI-PLAN.md §8).
+// Workspaces, layouts and the Issues page's Project are presentation state, saved in the browser only (HUB-UI-PLAN.md §8).
 const key = "hub.layout.v1";
+const issuesProjectKey = "hub.issuesProject.v1";
 
 const isNumberArray = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every((n) => typeof n === "number");
 
@@ -47,5 +48,24 @@ export function saveLayout(storage: Pick<Storage, "setItem">, layout: Layout) {
     storage.setItem(key, JSON.stringify(layout));
   } catch {
     // A browser that refuses storage just doesn't keep the layout.
+  }
+}
+
+/** Returns the Project the Issues page last showed, or undefined for none. */
+export function loadIssuesProject(storage: Pick<Storage, "getItem">): number | undefined {
+  try {
+    const saved: unknown = JSON.parse(storage.getItem(issuesProjectKey) ?? "null");
+    if (typeof saved === "number") return saved;
+  } catch {
+    // Unreadable or unavailable storage shows no Project.
+  }
+  return undefined;
+}
+
+export function saveIssuesProject(storage: Pick<Storage, "setItem">, project: number | undefined) {
+  try {
+    storage.setItem(issuesProjectKey, JSON.stringify(project ?? null));
+  } catch {
+    // A browser that refuses storage just doesn't keep the choice.
   }
 }

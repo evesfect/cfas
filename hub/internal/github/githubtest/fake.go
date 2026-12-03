@@ -1,5 +1,6 @@
-// Package githubtest fakes the GitHub REST endpoints the hub uses: one
-// repository's issues, labels and comments, and one Project's Status field and items.
+// Package githubtest fakes the GitHub REST endpoints the hub uses: the signed-in
+// user and their organizations, one repository's issues, labels and comments,
+// and any number of user and organization Projects with their fields and items.
 package githubtest
 
 import (
@@ -14,38 +15,55 @@ import (
 	"testing"
 )
 
-// StatusFieldID is the Project's Status field.
-const StatusFieldID = 7
-
 // Issue is an issue in the fake repository.
 type Issue struct {
 	Title, Body string
 	Labels      []string
 	Comments    []string
 	PullRequest bool
-	// InProject is whether the issue is a Project item; Status is its Status there, if any.
-	InProject bool
-	Status    string
 }
 
-// GitHub is a fake GitHub serving one repository and one Project.
+// Project is a fake GitHub Project. Every Project also has a non-select Title field, ID 1.
+type Project struct {
+	Owner  string
+	Org    bool
+	Number int
+	Title  string
+	Fields []Field
+}
+
+// Field is a single-select field of a Project. Its options' IDs are OptionID of their names.
+type Field struct {
+	ID      int64
+	Name    string
+	Options []string
+}
+
+// OptionID is the ID of the option named name.
+func OptionID(name string) string { return "opt-" + strings.ReplaceAll(name, " ", "-") }
+
+type project struct {
+	Project
+	items map[int]map[int64]string // issue → field ID → option name
+}
+
+// GitHub is a fake GitHub serving one repository, owned by the signed-in user, and its Projects.
 type GitHub struct {
 	URL string
 
 	mu       sync.Mutex
 	owner    string
 	repo     string
-	statuses []string
 	issues   map[int]*Issue
+	projects []*project
 	pageSize int
 	fail     int
 	requests []string
 }
 
-// New serves a fake GitHub with the repository owner/repo and a Project, owned
-// by owner, whose Status options are statuses.
-func New(t *testing.T, owner, repo string, statuses ...string) *GitHub {
-	g := &GitHub{owner: owner, repo: repo, statuses: statuses, issues: map[int]*Issue{}, pageSize: 100}
+// New serves a fake GitHub with the repository owner/repo; owner is the signed-in user.
+func New(t *testing.T, owner, repo string) *GitHub {
+	g := &GitHub{owner: owner, repo: repo, issues: map[int]*Issue{}, pageSize: 100}
 	mux := http.NewServeMux()
 	issues := "/repos/" + owner + "/" + repo + "/issues"
 	mux.HandleFunc("GET "+issues, g.listIssues)
@@ -55,12 +73,16 @@ func New(t *testing.T, owner, repo string, statuses ...string) *GitHub {
 	mux.HandleFunc("POST "+issues+"/{n}/comments", g.createComment)
 	mux.HandleFunc("POST "+issues+"/{n}/labels", g.addLabels)
 	mux.HandleFunc("DELETE "+issues+"/{n}/labels/{name}", g.removeLabel)
+	mux.HandleFunc("GET /user", func(w http.ResponseWriter, r *http.Request) { write(w, http.StatusOK, map[string]any{"login": owner}) })
+	mux.HandleFunc("GET /user/orgs", g.listOrgs)
 	for _, kind := range []string{"users", "orgs"} {
-		project := "/" + kind + "/" + owner + "/projectsV2/1"
-		mux.HandleFunc("GET "+project+"/fields", g.listFields)
-		mux.HandleFunc("GET "+project+"/items", g.listItems)
-		mux.HandleFunc("POST "+project+"/items", g.addItem)
-		mux.HandleFunc("PATCH "+project+"/items/{id}", g.updateItem)
+		base := "/" + kind + "/{owner}/projectsV2"
+		mux.HandleFunc("GET "+base, g.listProjects)
+		mux.HandleFunc("GET "+base+"/{n}", g.withProject(g.getProject))
+		mux.HandleFunc("GET "+base+"/{n}/fields", g.withProject(g.listFields))
+		mux.HandleFunc("GET "+base+"/{n}/items", g.withProject(g.listItems))
+		mux.HandleFunc("POST "+base+"/{n}/items", g.withProject(g.addItem))
+		mux.HandleFunc("PATCH "+base+"/{n}/items/{id}", g.withProject(g.updateItem))
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
@@ -81,7 +103,7 @@ func New(t *testing.T, owner, repo string, statuses ...string) *GitHub {
 	return g
 }
 
-// Add puts an issue in the repository.
+// Add puts an issue in the repository, or replaces it.
 func (g *GitHub) Add(number int, is Issue) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -99,6 +121,35 @@ func (g *GitHub) Issue(number int) (Issue, bool) {
 	c := *is
 	c.Labels, c.Comments = slices.Clone(is.Labels), slices.Clone(is.Comments)
 	return c, true
+}
+
+// AddProject creates a Project, or replaces one with the same owner and number, keeping its items.
+func (g *GitHub) AddProject(p Project) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old := g.find(p.Owner, p.Org, p.Number); old != nil {
+		old.Project = p
+		return
+	}
+	g.projects = append(g.projects, &project{Project: p, items: map[int]map[int64]string{}})
+}
+
+// Put makes an issue an item of a Project, with the given option name per field ID.
+func (g *GitHub) Put(p Project, issue int, values map[int64]string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if values == nil {
+		values = map[int64]string{}
+	}
+	g.find(p.Owner, p.Org, p.Number).items[issue] = values
+}
+
+// Value is an issue's option name in a Project's field, and whether the issue is an item of the Project.
+func (g *GitHub) Value(p Project, issue int, field int64) (string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	values, ok := g.find(p.Owner, p.Org, p.Number).items[issue]
+	return values[field], ok
 }
 
 // Fail makes the next n requests fail.
@@ -120,6 +171,15 @@ func (g *GitHub) Requests() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return slices.Clone(g.requests)
+}
+
+func (g *GitHub) find(owner string, org bool, number int) *project {
+	for _, p := range g.projects {
+		if p.Owner == owner && p.Org == org && p.Number == number {
+			return p
+		}
+	}
+	return nil
 }
 
 func (g *GitHub) issueJSON(n int, is *Issue) map[string]any {
@@ -231,45 +291,92 @@ func (g *GitHub) removeLabel(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func optionID(status string) string { return "opt-" + strings.ReplaceAll(status, " ", "-") }
-
-func (g *GitHub) listFields(w http.ResponseWriter, r *http.Request) {
+func (g *GitHub) listOrgs(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	options := []map[string]any{}
-	for _, s := range g.statuses {
-		options = append(options, map[string]any{"id": optionID(s), "name": map[string]any{"raw": s, "html": s}})
-	}
-	write(w, http.StatusOK, []map[string]any{
-		{"id": 1, "name": "Title", "data_type": "title"},
-		{"id": StatusFieldID, "name": "Status", "data_type": "single_select", "options": options},
-	})
-}
-
-func (g *GitHub) itemJSON(n int, is *Issue) map[string]any {
-	fields := []map[string]any{}
-	if is.Status != "" {
-		fields = append(fields, map[string]any{"id": StatusFieldID, "name": "Status", "data_type": "single_select",
-			"value": map[string]any{"id": optionID(is.Status), "name": map[string]any{"raw": is.Status}}})
-	}
-	return map[string]any{"id": 1000 + n, "content_type": "Issue", "content": g.issueJSON(n, is), "fields": fields}
-}
-
-func (g *GitHub) listItems(w http.ResponseWriter, r *http.Request) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	numbers := []int{}
-	for n, is := range g.issues {
-		if is.InProject {
-			numbers = append(numbers, n)
+	out := []map[string]any{}
+	seen := map[string]bool{}
+	for _, p := range g.projects {
+		if p.Org && !seen[p.Owner] {
+			seen[p.Owner] = true
+			out = append(out, map[string]any{"login": p.Owner})
 		}
 	}
+	write(w, http.StatusOK, out)
+}
+
+func projectJSON(p *project) map[string]any {
+	return map[string]any{"id": 500 + p.Number, "number": p.Number, "title": p.Title, "owner": map[string]any{"login": p.Owner}}
+}
+
+func (g *GitHub) listProjects(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	org := strings.HasPrefix(r.URL.Path, "/orgs/")
+	out := []map[string]any{}
+	for _, p := range g.projects {
+		if p.Owner == r.PathValue("owner") && p.Org == org {
+			out = append(out, projectJSON(p))
+		}
+	}
+	write(w, http.StatusOK, out)
+}
+
+// withProject serves a request on the Project its path names, holding g.mu.
+func (g *GitHub) withProject(f func(http.ResponseWriter, *http.Request, *project)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.PathValue("n"))
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		p := g.find(r.PathValue("owner"), strings.HasPrefix(r.URL.Path, "/orgs/"), n)
+		if p == nil {
+			write(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+			return
+		}
+		f(w, r, p)
+	}
+}
+
+func (g *GitHub) getProject(w http.ResponseWriter, _ *http.Request, p *project) {
+	write(w, http.StatusOK, projectJSON(p))
+}
+
+func (g *GitHub) listFields(w http.ResponseWriter, _ *http.Request, p *project) {
+	out := []map[string]any{{"id": 1, "name": "Title", "data_type": "title"}}
+	for _, f := range p.Fields {
+		options := []map[string]any{}
+		for _, o := range f.Options {
+			options = append(options, map[string]any{"id": OptionID(o), "name": map[string]any{"raw": o, "html": o}})
+		}
+		out = append(out, map[string]any{"id": f.ID, "name": f.Name, "data_type": "single_select", "options": options})
+	}
+	write(w, http.StatusOK, out)
+}
+
+// itemJSON lists the values of the fields asked for, as GitHub does.
+func (g *GitHub) itemJSON(p *project, n int, asked []string) map[string]any {
+	fields := []map[string]any{}
+	for _, f := range p.Fields {
+		if v := p.items[n][f.ID]; v != "" && slices.Contains(asked, strconv.FormatInt(f.ID, 10)) {
+			fields = append(fields, map[string]any{"id": f.ID, "name": f.Name, "data_type": "single_select",
+				"value": map[string]any{"id": OptionID(v), "name": map[string]any{"raw": v}}})
+		}
+	}
+	return map[string]any{"id": p.Number*1000 + n, "content_type": "Issue", "content": g.issueJSON(n, g.issues[n]), "fields": fields}
+}
+
+func (g *GitHub) listItems(w http.ResponseWriter, r *http.Request, p *project) {
+	numbers := []int{}
+	for n := range p.items {
+		numbers = append(numbers, n)
+	}
 	slices.Sort(numbers)
+	asked := strings.Split(r.URL.Query().Get("fields"), ",")
 	after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 	out, last := []map[string]any{}, 0
 	for _, n := range numbers {
 		if n > after && len(out) < g.pageSize {
-			out, last = append(out, g.itemJSON(n, g.issues[n])), n
+			out, last = append(out, g.itemJSON(p, n, asked)), n
 		}
 	}
 	if len(out) > 0 && last < numbers[len(numbers)-1] {
@@ -278,24 +385,23 @@ func (g *GitHub) listItems(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, out)
 }
 
-func (g *GitHub) addItem(w http.ResponseWriter, r *http.Request) {
+func (g *GitHub) addItem(w http.ResponseWriter, r *http.Request, p *project) {
 	var req struct {
 		Type, Owner, Repo string
 		Number            int
 	}
 	json.NewDecoder(r.Body).Decode(&req)
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	is, ok := g.issues[req.Number]
-	if req.Type != "Issue" || req.Owner != g.owner || req.Repo != g.repo || !ok {
+	if _, ok := g.issues[req.Number]; req.Type != "Issue" || req.Owner != g.owner || req.Repo != g.repo || !ok {
 		write(w, http.StatusUnprocessableEntity, map[string]any{"message": "bad item"})
 		return
 	}
-	is.InProject = true
-	write(w, http.StatusCreated, g.itemJSON(req.Number, is))
+	if p.items[req.Number] == nil {
+		p.items[req.Number] = map[int64]string{}
+	}
+	write(w, http.StatusCreated, g.itemJSON(p, req.Number, nil))
 }
 
-func (g *GitHub) updateItem(w http.ResponseWriter, r *http.Request) {
+func (g *GitHub) updateItem(w http.ResponseWriter, r *http.Request, p *project) {
 	var req struct {
 		Fields []struct {
 			ID    int64  `json:"id"`
@@ -304,20 +410,24 @@ func (g *GitHub) updateItem(w http.ResponseWriter, r *http.Request) {
 	}
 	json.NewDecoder(r.Body).Decode(&req)
 	id, _ := strconv.Atoi(r.PathValue("id"))
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	is, ok := g.issues[id-1000]
-	if !ok || !is.InProject || len(req.Fields) != 1 || req.Fields[0].ID != StatusFieldID {
+	n := id - p.Number*1000
+	values, ok := p.items[n]
+	if !ok || len(req.Fields) != 1 {
 		write(w, http.StatusUnprocessableEntity, map[string]any{"message": "bad update"})
 		return
 	}
-	i := slices.IndexFunc(g.statuses, func(s string) bool { return optionID(s) == req.Fields[0].Value })
+	i := slices.IndexFunc(p.Fields, func(f Field) bool { return f.ID == req.Fields[0].ID })
 	if i < 0 {
+		write(w, http.StatusUnprocessableEntity, map[string]any{"message": "unknown field"})
+		return
+	}
+	o := slices.IndexFunc(p.Fields[i].Options, func(o string) bool { return OptionID(o) == req.Fields[0].Value })
+	if o < 0 {
 		write(w, http.StatusUnprocessableEntity, map[string]any{"message": "unknown option"})
 		return
 	}
-	is.Status = g.statuses[i]
-	write(w, http.StatusOK, g.itemJSON(id-1000, is))
+	values[req.Fields[0].ID] = p.Fields[i].Options[o]
+	write(w, http.StatusOK, g.itemJSON(p, n, nil))
 }
 
 func (g *GitHub) withIssue(w http.ResponseWriter, r *http.Request, f func(int, *Issue)) {

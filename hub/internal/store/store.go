@@ -1,5 +1,5 @@
-// Package store persists the hub's sessions, settings, issue assignments and
-// GitHub sync position in SQLite.
+// Package store persists the hub's sessions, settings, issue assignments,
+// added GitHub Projects and GitHub sync position in SQLite.
 package store
 
 import (
@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/github"
+	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
 )
 
 var (
@@ -27,13 +27,17 @@ var (
 	schemaV1 string
 	//go:embed schema_v2.sql
 	schemaV2 string
+	//go:embed schema_v3.sql
+	schemaV3 string
 	// migrations[i] upgrades a database from user_version i to i+1.
-	migrations = []string{schemaV1, schemaV2}
+	migrations = []string{schemaV1, schemaV2, schemaV3}
 )
 
 var (
-	// ErrNotFound is returned for an unknown session.
+	// ErrNotFound is returned for an unknown session or Project.
 	ErrNotFound = errors.New("not found")
+	// ErrConflict is returned for adding a Project already added.
+	ErrConflict = errors.New("conflict")
 	// ErrInvalid is returned for a request the hub's rules do not allow.
 	ErrInvalid = errors.New("invalid")
 )
@@ -263,8 +267,6 @@ func (s *Store) Settings(ctx context.Context) (api.Settings, error) {
 				return api.Settings{}, err
 			}
 			settings.Shell = shell
-		case "githubProject":
-			settings.GithubProject = value
 		}
 	}
 	return settings, rows.Err()
@@ -292,12 +294,6 @@ func (s *Store) UpdateSettings(ctx context.Context, u api.SettingsUpdate) (api.S
 		}
 		shell, _ := json.Marshal(*u.Shell)
 		changes["shell"] = string(shell)
-	}
-	if u.GithubProject != nil {
-		if _, err := github.ParseProject(*u.GithubProject); *u.GithubProject != "" && err != nil {
-			return api.Settings{}, fmt.Errorf("%w: %v", ErrInvalid, err)
-		}
-		changes["githubProject"] = *u.GithubProject
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -338,6 +334,116 @@ func (s *Store) Cursor(ctx context.Context, service string) (int64, error) {
 func (s *Store) SetCursor(ctx context.Context, service string, seq int64) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sync_cursor (service, seq) VALUES (?, ?) ON CONFLICT (service) DO UPDATE SET seq = excluded.seq`, service, seq)
 	return err
+}
+
+// AddProject records a GitHub Project, with no column field or mapping yet.
+func (s *Store) AddProject(ctx context.Context, ref api.GitHubProjectRef) (api.GitHubProject, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO github_projects (owner, org, number, title, url) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		ref.Owner, ref.Org, ref.Number, ref.Title, ref.Url)
+	if err != nil {
+		return api.GitHubProject{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return api.GitHubProject{}, fmt.Errorf("%w: %s's Project %d is already added", ErrConflict, ref.Owner, ref.Number)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return api.GitHubProject{}, err
+	}
+	return s.Project(ctx, id)
+}
+
+const projectColumns = `id, owner, org, number, title, url, status_field, status_map`
+
+// Projects returns the added Projects, in the order they were added.
+func (s *Store) Projects(ctx context.Context) ([]api.GitHubProject, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectColumns+` FROM github_projects ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []api.GitHubProject{}
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
+}
+
+// Project returns one added Project.
+func (s *Store) Project(ctx context.Context, id int64) (api.GitHubProject, error) {
+	p, err := scanProject(s.db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM github_projects WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.GitHubProject{}, ErrNotFound
+	}
+	return p, err
+}
+
+// taskStates are the keys a Project's mapping may have.
+var taskStates = []workreg.TaskState{
+	workreg.TaskStateImplementing, workreg.TaskStateBlocked, workreg.TaskStateFailed, workreg.TaskStateAwaitingTest,
+	workreg.TaskStateTesting, workreg.TaskStateAwaitingApproval, workreg.TaskStateDone, workreg.TaskStateReleased,
+}
+
+// UpdateProject changes a Project's column field and mapping. Another field
+// clears the mapping unless one is given with it: option IDs belong to a field.
+func (s *Store) UpdateProject(ctx context.Context, id int64, u api.GitHubProjectUpdate) (api.GitHubProject, error) {
+	p, err := s.Project(ctx, id)
+	if err != nil {
+		return api.GitHubProject{}, err
+	}
+	if u.StatusField != nil && (p.StatusField == nil || *p.StatusField != *u.StatusField) {
+		p.StatusField, p.StatusMap = u.StatusField, api.StatusMap{}
+	}
+	if u.StatusMap != nil {
+		if p.StatusField == nil && len(*u.StatusMap) > 0 {
+			return api.GitHubProject{}, fmt.Errorf("%w: choose the field that holds the columns before mapping them", ErrInvalid)
+		}
+		for state, option := range *u.StatusMap {
+			if !slices.Contains(taskStates, workreg.TaskState(state)) {
+				return api.GitHubProject{}, fmt.Errorf("%w: %q is not a task state", ErrInvalid, state)
+			}
+			if option == "" {
+				return api.GitHubProject{}, fmt.Errorf("%w: the column for %s is empty", ErrInvalid, state)
+			}
+		}
+		p.StatusMap = *u.StatusMap
+	}
+	m, _ := json.Marshal(p.StatusMap)
+	if _, err := s.db.ExecContext(ctx, `UPDATE github_projects SET status_field = ?, status_map = ? WHERE id = ?`, nullable(p.StatusField), string(m), id); err != nil {
+		return api.GitHubProject{}, err
+	}
+	return p, nil
+}
+
+// RemoveProject forgets an added Project.
+func (s *Store) RemoveProject(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM github_projects WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func scanProject(row scanner) (api.GitHubProject, error) {
+	var (
+		p     api.GitHubProject
+		field sql.NullInt64
+		m     string
+	)
+	if err := row.Scan(&p.Id, &p.Owner, &p.Org, &p.Number, &p.Title, &p.Url, &field, &m); err != nil {
+		return api.GitHubProject{}, err
+	}
+	if field.Valid {
+		p.StatusField = &field.Int64
+	}
+	return p, json.Unmarshal([]byte(m), &p.StatusMap)
 }
 
 // ValidCommand reports whether c names a program and has no empty arguments.
