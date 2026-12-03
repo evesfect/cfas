@@ -131,7 +131,7 @@ agent-kit's install script writes these files into a game repository (S13):
  ┌──┴──────────────┴─────────────┴┐                                   │
  │ registered agents + humans     │── edit files ──► shared game working tree (git)
  └────────────────────────────────┘
- cfas up: starts and supervises workreg, validator and hub
+ cfas up: starts and supervises workreg, validator and hub in the background until cfas down
 ```
 
 **Engine access path (Unity):** `validator` runs `unity command <name> --project-path <game> --format json`, which reaches the Pipeline Editor server (ports 7800–7849). Only `validator` drives the engine, except an agent during its own turn (§5.6).
@@ -152,26 +152,27 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 
 ### 3.6 Shared conventions
 
-- **Network:** every service binds to `127.0.0.1`. Ports are hub 7400, workreg 7410 and validator 7420, which avoids Pipeline's 7800–7949.
+- **Network:** every service binds to `127.0.0.1`. Ports are hub 7400, the `cfas` supervisor 7401, workreg 7410 and validator 7420, which avoids Pipeline's 7800–7949.
 - **REST:** JSON. Errors use the form `{"error":{"code":"...","message":"..."}}`.
 - **Events:** each service exposes `GET /events?since=<seq>` as Server-Sent Events, with the envelope `{seq, ts, type, project, task?, data}`. `seq` is persisted, so consumers resume after a restart without losing events.
 - **Human-attention events** (e.g. a round is waiting for "Run now", a question was asked, a task is awaiting approval) are marked `attention: true`. The hub shows them. A service can also run an optional `notifyCommand` from `cfas.yaml` for them, for example to show a desktop notification.
 - **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error and `2` conflict/denied/held. The CLI is a thin REST client, and `serve` runs the service. The CLI finds its service with `--url` or the env `WORKREG_URL` / `VALIDATOR_URL`, defaulting to the local port.
 - **Identity and registration:**
-  - Participant IDs are `human:<name>`, `claude:<n>`, `codex:<n>`; `n` is allocated by `workreg` and never reused. Services call other services as `service:<name>`.
+  - Participant IDs are `human:<name>`, `claude:<n>`, `codex:<n>` and `agent:<n>` (a registered shell); `n` is allocated by `workreg` and never reused. Services call other services as `service:<name>`.
   - **Agents:** `cfas register`, run by the agent itself (the `cfas` skill tells it to), binds the agent's own session ID to a participant in `workreg` and prints the participant ID. The session ID is what the agent CLI gives every command it runs: Claude Code `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`. Registering again from the same session returns the same ID, so it is safe at the start of every task.
-  - **Shells and other agents:** `eval "$(cfas register --shell)"` (or `--human <name>`) registers and exports `CFAS_ID` into that shell, so the shell and everything started from it take part, including an agent CLI that has no known session ID.
+  - **Shells and other agents:** `eval "$(cfas register --shell)"` registers an `agent:<n>` and exports `CFAS_ID` into that shell, so the shell and everything started from it take part, including an agent CLI that has no known session ID. `--human <name>` does the same for `human:<name>`.
+  - **Humans** need no registration: `workreg` accepts any `human:` ID, so the hub's owner and `--as human:<name>` work at once. Registering a human only lists them as a participant. Only agent IDs (`claude:`, `codex:`, `agent:`) must be registered and bound.
   - **Resolving identity:** the CLIs take `--as`, then `CFAS_ID`, then the agent session ID, which `workreg` resolves to its participant. With none of these, or an unregistered session, a command that needs a participant fails with "not registered: run cfas register". `validator` resolves through `workreg` the same way.
-  - **Hooks** resolve the session ID from their payload (`session_id`) the same way. For an unregistered session they allow everything and record nothing.
+  - **Hooks** pass the session ID from their payload (`session_id`) as `--session <kind>/<id>`, which the CLIs resolve the same way. For an unregistered session they allow everything and record nothing.
   - `cfas unregister` ends a binding; it is refused while the participant owns an active task.
-- **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database. Each service keeps its database in the per-user application data folder (`%LOCALAPPDATA%\cfas\` on Windows), overridable with `--data`; the game repo holds only configuration. A service finds the game repo with `serve --repo <path>`.
-- **Launching:** `cfas up --repo <path>` starts `workreg`, `validator` and `hub` (found next to `cfas.exe`) in the foreground with prefixed logs, restarts one that exits unexpectedly with a growing delay (1 s up to 30 s), and stops all three on Ctrl+C. Each service still runs alone with `serve`. `cfas status` shows the three services' health.
+- **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database. Each service keeps its database in the project's folder in the per-user application data folder (`%LOCALAPPDATA%\cfas\<project>\` on Windows, named after `project` in `cfas.yaml`), overridable with `--data`, so game repos never share tasks, participants or settings; the game repo holds only configuration. A service finds the game repo with `serve --repo <path>`.
+- **Launching:** `cfas up`, run anywhere in the game repo, finds it as the nearest folder upwards holding `cfas.yaml` (`--repo <folder>` searches from another folder), and starts a supervisor in the background, detached from the terminal, so closing the terminal stops nothing. The supervisor starts `workreg`, `validator` and `hub` (found next to `cfas.exe`; one that is missing is reported and left out), writes each one's output to `logs/<service>.log` in the project's data folder, and restarts one that exits with a growing delay (1 s up to 30 s). The services end with the supervisor however it ends, even in a crash (on Windows a kill-on-close job object), so none is left holding a port. `cfas up` returns once the services answer. Only `cfas down` stops them: it asks the supervisor, through its port, to stop the services (interrupted, or killed where a detached process cannot be interrupted, as on Windows; SQLite keeps every committed write) and then to exit. One CFAS runs per machine, since the ports are fixed: `cfas up` while it runs is a no-op for the same game repo and refused for another. `cfas status` shows the game repo it serves and the three services' health. Each service still runs alone with `serve`.
 - **Contracts:** OpenAPI files in `contracts/`. The Go services generate their server types and interfaces, and the client their CLI uses, from them with `oapi-codegen` (generated code is committed; CI fails if it differs from the contract). The hub and `cfas` generate their `workreg` and `validator` clients the same way, and `hub-web` generates its TypeScript types from `contracts/hub.openapi.yaml`.
 - **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3` for `cfas.yaml`; `github.com/bmatcuk/doublestar/v4` for scope globs; git through the `git` command. Domain rules (state machines, conflicts, the barrier, turns, error attribution, activity mapping) are plain functions without I/O.
 - **`cfas.yaml`** (each service reads only its own sections):
 
 ```yaml
-project: mygame
+project: mygame                # names the services' data folder: letters, digits, . _ -
 workreg:
   systems:                     # name → path globs
     player-movement: ["Assets/Game/Player/Movement/**"]
@@ -576,15 +577,7 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S10 · CFAS rename and hub strip** — done.
 
-**S11 · Registration and launcher**
-- **Depends:** S10
-- **Build:**
-  - `workreg`: participants with agent-session and shell bindings, the registration endpoints (§6.1), identity resolution in its CLI and hooks (§3.6), and refusal of unregistered callers.
-  - `validator` CLI: the same resolution, through `workreg`.
-  - `cfas` module: `register [--shell|--human <name>]`, `unregister`, `whoami`, `up`, `status` (§3.6).
-  - The hub serves the built `hub-web`.
-  - First verify, and record in `docs/findings/agents.md`: Codex's hook `session_id` equals `CODEX_THREAD_ID`, and `codex resume` keeps it (verified for Claude Code in `docs/findings/herdr.md`).
-- **Done when:** an unregistered Claude session's `workreg claim` is refused and its hooks allow everything; after `cfas register` the same session claims as `claude:<n>` and keeps that ID after a resume; a shell after `eval "$(cfas register --shell)"` takes part; `cfas up` starts all three services, restarts one that is killed, and stops all on Ctrl+C.
+**S11 · Registration and launcher** — done.
 
 **S12 · Agents page and runtimes**
 - **Depends:** S11
@@ -605,7 +598,7 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S14 · validator core, engines and priority**
 - **Depends:** S10
-- **Build:** Go service and CLI (§6.2); SQLite; the engine interface with the `unity` and `fake` adapters (§6.3); engine lock, priority setting and the pre-round checks (§5.4); attention events and `notifyCommand`; `ready`/`result` with a stubbed pipeline.
+- **Build:** Go service and CLI (§6.2), with identity resolution through `workreg` (§3.6); SQLite; the engine interface with the `unity` and `fake` adapters (§6.3); engine lock, priority setting and the pre-round checks (§5.4); attention events and `notifyCommand`; `ready`/`result` with a stubbed pipeline.
 - **Done when:** against the fake engine, user priority never runs without `round run`, agent priority runs after the notice, and dialog and unreachable states produce attention events; state survives restarts; the Unity adapter's operations are each checked once against a real Editor by hand, never in automated tests.
 
 **S15 · Rounds, compilation and setup**
@@ -666,7 +659,7 @@ Format: **Depends** · **Build** · **Done when**.
 | How are changes and compile errors attributed in a shared tree? | §5.2, tested in S05 and S15 |
 | Are barrier wait and write-hold time acceptable costs? | Measured in S20 and S22 |
 | Do MPPM clones stay free of unfinished files during a turn? | Checked in S19 |
-| Does a Codex session ID survive a resume, and does its hook see the same ID? | Verified in S11 (Claude Code: yes, `docs/findings/herdr.md`) |
+| Does a Codex session ID survive a resume, and does its hook see the same ID? | Yes for both CLIs (`docs/findings/agents.md`, `docs/findings/herdr.md`) |
 | Does Herdr report Codex's session ID and pass the pane's env to Codex? | Verified in S12 (Claude Code: yes, `docs/findings/herdr.md`) |
 
 ---
