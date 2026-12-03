@@ -1,4 +1,5 @@
-// Command hub is the hub server: it follows the services' event streams and serves
+// Command hub is the hub server: it follows the services' event streams, keeps
+// the game repository's GitHub Project Status in step with workreg, and serves
 // the hub API (contracts/hub.openapi.yaml) that hub clients present.
 //
 // Usage: hub serve --repo <game repository> [--owner human:<name>] [--data folder]
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/unity-orchestration/hub/internal/github"
 	"github.com/evesfect/unity-orchestration/hub/internal/server"
 	"github.com/evesfect/unity-orchestration/hub/internal/shells"
 	"github.com/evesfect/unity-orchestration/hub/internal/store"
@@ -75,9 +77,10 @@ func run(args []string, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	hub := server.New([]server.Service{{Name: api.Workreg, URL: *workreg}, {Name: api.Unityval, URL: *unityval}}, server.Options{
-		Store: st,
-		Repo:  *repo,
-		Env:   []string{"WORKREG_URL=" + *workreg},
+		Store:  st,
+		Repo:   *repo,
+		Env:    []string{"WORKREG_URL=" + *workreg},
+		GitHub: &github.Config{},
 	})
 	go hub.Run(ctx)
 	// Request contexts derive from ctx, so open client connections end on interrupt.

@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * The client WebSocket.
-         * @description Upgrades to a WebSocket. The server sends text messages, each one Message as JSON: the current health and sessions right after connecting and on every change, every service event as it arrives, and the output of the sessions the client subscribed to. The client sends text messages, each one ClientMessage as JSON.
+         * @description Upgrades to a WebSocket. The server sends text messages, each one Message as JSON: the current health and sessions right after connecting and on every change, every service event as it arrives, a notice when the issues change, and the output of the sessions the client subscribed to. The client sends text messages, each one ClientMessage as JSON.
          */
         get: operations["connect"];
         put?: never;
@@ -80,6 +80,85 @@ export interface paths {
         head?: never;
         /** Rename a session. */
         patch: operations["renameSession"];
+        trace?: never;
+    };
+    "/sessions/idle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Running agent sessions an issue can be assigned to.
+         * @description A session is idle when the hub assigned it an issue and its task for that issue (in workreg: same issue, owned by its participant) is done or released. Sessions never assigned an issue are not listed.
+         */
+        get: operations["listIdleSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The game repository's open issues with their Project Status. */
+        get: operations["listIssues"];
+        put?: never;
+        /** Create an issue and add it to the Project. */
+        post: operations["createIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/issues/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: components["parameters"]["IssueNumber"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change an issue's title, body or Project Status. */
+        patch: operations["updateIssue"];
+        trace?: never;
+    };
+    "/issues/{number}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: components["parameters"]["IssueNumber"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start an agent on an issue, in a new session or an idle one.
+         * @description The agent gets one prompt, "Work on issue #N following CLAUDE.md/AGENTS.md.": a new session as its CLI's first prompt, an idle session typed into its terminal. This is the only text the hub sends to an agent (PLAN.md §6.4).
+         */
+        post: operations["assignIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/shells": {
@@ -382,6 +461,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             endedAt?: string;
+            /** @description The issue the hub last assigned the session, if any. */
+            issue?: number;
         };
         /** @description A shell session runs `shell` if given, else the shell setting; an agent session takes no `shell`. */
         NewSession: {
@@ -401,11 +482,15 @@ export interface components {
             /** @description How much of each session's newest output the hub keeps to replay; applies to sessions started after a change. */
             scrollbackBytes: number;
             shell: components["schemas"]["Command"];
+            /** @description The URL of the GitHub Project whose Status the hub keeps in step with workreg, e.g. `https://github.com/users/eve/projects/3`; empty until set. */
+            githubProject: string;
         };
         SettingsUpdate: {
             owner?: string;
             scrollbackBytes?: number;
             shell?: components["schemas"]["Command"];
+            /** @description A user or organization Project URL, or empty to clear it. */
+            githubProject?: string;
         };
         /** @description A program and its arguments. */
         Command: string[];
@@ -413,6 +498,49 @@ export interface components {
             /** @description For example "Git Bash". */
             name: string;
             command: components["schemas"]["Command"];
+        };
+        Issue: {
+            number: number;
+            title: string;
+            body: string;
+            url: string;
+            labels: string[];
+            /** @description Its Status in the Project; absent when the issue is not in the Project or has no Status. */
+            status?: string;
+        };
+        IssueList: {
+            /** @description The Project's Status options, in the Project's order. */
+            statuses: string[];
+            /** @description The open issues, newest first. */
+            issues: components["schemas"]["Issue"][];
+            /** @description Why the latest Status sync from workreg failed; absent while syncing works. */
+            syncError?: string;
+        };
+        IssueCreate: {
+            title: string;
+            body?: string;
+            /** @description One of the Project's Status options. */
+            status?: string;
+        };
+        IssueUpdate: {
+            title?: string;
+            body?: string;
+            /** @description One of the Project's Status options. */
+            status?: string;
+        };
+        /** @description Exactly one of agent (start a new session) or session (an idle one). */
+        Assignment: {
+            agent?: components["schemas"]["AgentName"];
+            /** Format: int64 */
+            session?: number;
+        };
+        /** @description The issues or their Status changed; clients fetch /issues again. */
+        IssuesMessage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "issues";
         };
         /** @enum {string} */
         ServiceName: "workreg" | "unityval";
@@ -474,7 +602,7 @@ export interface components {
              */
             data: string;
         };
-        Message: components["schemas"]["HealthMessage"] | components["schemas"]["EventMessage"] | components["schemas"]["SessionsMessage"] | components["schemas"]["OutputMessage"];
+        Message: components["schemas"]["HealthMessage"] | components["schemas"]["EventMessage"] | components["schemas"]["SessionsMessage"] | components["schemas"]["OutputMessage"] | components["schemas"]["IssuesMessage"];
         /** @description Start receiving a session's output from offset since, or from the oldest output still kept if since is older. */
         SubscribeMessage: {
             /**
@@ -712,6 +840,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description GitHub could not be reached or is not set up: no token (`gh auth login`, with the `project` scope), no GitHub `origin` remote in the game repository, or no GitHub Project in the settings. */
+        GitHubUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The request is malformed or breaks a rule (e.g. a summary that is too long). */
         BadRequest: {
             headers: {
@@ -752,6 +889,7 @@ export interface components {
     parameters: {
         /** @description A workreg task ID, e.g. T12. */
         TaskId: string;
+        IssueNumber: number;
     };
     requestBodies: never;
     headers: never;
@@ -916,6 +1054,206 @@ export interface operations {
             };
             /** @description No such session. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listIdleSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The idle sessions, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"][];
+                };
+            };
+            /** @description workreg could not be reached. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listIssues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The issues and the Project's Status options. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueList"];
+                };
+            };
+            502: components["responses"]["GitHubUnavailable"];
+        };
+    };
+    createIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueCreate"];
+            };
+        };
+        responses: {
+            /** @description The new issue. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issue"];
+                };
+            };
+            /** @description The title is empty or the Status is not one of the Project's. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["GitHubUnavailable"];
+        };
+    };
+    updateIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: components["parameters"]["IssueNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueUpdate"];
+            };
+        };
+        responses: {
+            /** @description The changed issue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issue"];
+                };
+            };
+            /** @description The title is empty or the Status is not one of the Project's. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["GitHubUnavailable"];
+        };
+    };
+    assignIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                number: components["parameters"]["IssueNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Assignment"];
+            };
+        };
+        responses: {
+            /** @description The idle session, now assigned the issue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The new session. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description Neither or both of agent and session are given. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such session. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The session is not idle. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The process could not be started. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description workreg could not be reached. */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -110,7 +110,7 @@ agent-kit's install script writes these files into a game repository (S10):
  hub clients: hub-web in a browser (local, or remote via Tailscale); a native client later
         │ hub API: REST + one WebSocket (contracts/hub.openapi.yaml)
  ┌──────▼────────────────────────────────┐
- │ hub :7400  (management)               │──── GitHub (REST + GraphQL)
+ │ hub :7400  (management)               │──── GitHub (REST)
  │ pseudo-terminals: claude / codex / sh │
  └──┬──────────────┬─────────────────────┘
     │ REST + SSE   │ REST + SSE            (hub → services only; never the reverse)
@@ -135,7 +135,7 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 | Issues, backlog, priorities, Project fields, discussion | GitHub |
 | Participants, tasks, scopes, task state, commit info, approvals, questions, write-holds, history | `workreg` |
 | Editor priority, Editor lock, rounds, turns, compile and setup results, turn reports, evidence files | `unityval` |
-| Terminal sessions, session↔issue↔task links, agent conversation IDs, observed agent activity, metric rollups | `hub` |
+| Terminal sessions, session↔issue↔task links, GitHub sync position, agent conversation IDs, observed agent activity, metric rollups | `hub` |
 | Systems map, budgets, round and turn policy, commit types | `orchestration.yaml` in the game repo |
 | Code and assets | git working tree |
 
@@ -420,7 +420,7 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
 ### 6.4 `hub`
 
 - **The hub server holds all behaviour; clients are presentation only.** Every human action in a client is one hub API call, and a terminal is a byte stream the client renders. A native client (Tauri) can be added later without changing the server.
-- **Server stack:** Go (§3.6), `go-pty` for pseudo-terminals (Windows ConPTY), `go-github` for REST and a GraphQL client for Projects, SQLite, a WebSocket library. On Windows the server restores normal Ctrl+C handling at startup, because terminals inherit an "ignore Ctrl+C" setting from a parent that has one.
+- **Server stack:** Go (§3.6), `go-pty` for pseudo-terminals (Windows ConPTY), `go-github` for issues and Projects (GitHub's REST API covers Projects v2), SQLite, a WebSocket library. On Windows the server restores normal Ctrl+C handling at startup, because terminals inherit an "ignore Ctrl+C" setting from a parent that has one.
 - **Web client stack (`hub-web`):** React + Vite + Blueprint.js, TanStack Query, xterm.js. Its interface follows `HUB-UI-PLAN.md`; windows, workspaces and layouts are client state and never reach the server.
 - **Features:**
   - **Sessions:** agent sessions (Claude Code or Codex, with or without an issue) and shell sessions (a plain terminal running as the signed-in user, `ORCH_ID` = their `human:` ID). The API creates, renames and kills sessions; everything else, such as interrupting an agent, is typed into its terminal.
@@ -429,11 +429,15 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
     - A session has one terminal size, set by the most recent window showing it to be resized or activated. Windows take their size from the layout grid, so other windows showing the same session keep their own size.
     - The server keeps the newest output of each session, up to the scrollback setting, and replays it to a client that subscribes.
     - A shell session runs the shell chosen when it is started, from the shells the hub finds on its machine (on Windows: Windows PowerShell, PowerShell 7, Command Prompt, Git Bash, WSL), or else the default shell setting.
-  - **Settings:** stored in the hub's database and changed from the Settings page: the owner's `human:` ID (also `hub serve --owner`), the scrollback size and the default shell.
+  - **Settings:** stored in the hub's database and changed from the Settings page: the owner's `human:` ID (also `hub serve --owner`), the scrollback size, the default shell and the GitHub Project's URL.
   - **Approval in a window:** Approve and Reject call `workreg` as the signed-in user (`HUB-UI-PLAN.md` §5.5).
   - **Work tab:** the hub's `/workreg/...` operations, one per human `workreg` CLI command. Each makes one call to the `workreg` endpoint at the same path, as the signed-in user where `workreg` needs a participant, and returns its answer unchanged. Agent and hook endpoints (`wait`, `record-edit`, `hold-check`, placing and lifting holds) have no hub operation.
   - **Task assignment:** start a session for an issue (or reuse an idle one), with cwd set to the game repo, env `ORCH_ID` and `ORCH_SESSION`, Codex started with `--sandbox danger-full-access` (inside its sandbox neither `unity` nor `codex queue` works without an approval prompt), and a one-line first prompt: *"Work on issue #N following CLAUDE.md/AGENTS.md."* This is the only time the hub sends text to an agent; after that, only humans type into terminals.
-  - **GitHub:** issues and Projects, plus Status sync from `workreg` events.
+    - A new session gets the prompt as its CLI's first-prompt argument, since one-time prompts take the first keystrokes typed (`docs/findings/agents.md`). An idle session gets it typed into its terminal, Enter sent separately.
+    - A session is idle when it is a running agent session whose task for the issue the hub last assigned it (same issue, owned by its participant) is `done` or `released`. Sessions the hub never assigned an issue are never reused.
+  - **GitHub:** the game repo's `origin` repository and one Project, whose URL is a hub setting. The hub authenticates with the `gh` token (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, with the `project` scope), so its GitHub changes appear as that user. It reads, creates and edits issues and their Status.
+    - **Status sync:** the hub follows `workreg` events from a cursor it saves after each applied batch, reads each changed task, and sets its issue's Status (§4.1), adding the issue to the Project if needed. Writes set the current state, so replaying events is harmless; after a restart it resumes from the cursor. Status edited on GitHub is overwritten at the task's next event; of two tasks on one issue, the one changed last decides.
+    - **Completion comment:** when a task is `done`, the hub comments once on its issue (owner, task, short commit hash, summary), marked so a replay does not repeat it. It does not close the issue; a Project workflow can.
   - **Interface:** windows, sidebar pages and the toolbar as defined in `HUB-UI-PLAN.md`.
   - **Remote access.**
 - **Server modules:** `sessions`, `github`, `services` (typed clients + SSE fan-in), `activity`, `metrics`, `auth`.
@@ -533,7 +537,7 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S09 · GitHub integration and task assignment**
 - **Depends:** S06, S07
-- **Build:** auth (`gh` token or a GitHub App); repositories, Projects and issues (read, create, edit); Status sync from `workreg` events, with catch-up by replay; completion comments; assigning an issue to a new or idle session (§6.4).
+- **Build:** auth through the `gh` token; the repository's issues and the Project's Status (read, create, edit); Status sync from `workreg` events, with catch-up by replay; completion comments; assigning an issue to a new or idle session (§6.4).
 - **Done when:** assigning an issue from the hub starts an agent on it, and Status follows the task's state with no manual edits, including after a hub restart.
 
 **S10 · Agent kit v1, onboarding and coordination trial**

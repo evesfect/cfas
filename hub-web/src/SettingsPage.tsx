@@ -45,7 +45,7 @@ function SectionLabel({ title, note }: { title: string; note: string }) {
 }
 
 /** Blueprint's select with an iconoir caret. */
-function Select({ id, value, options, onChange }: { id: string; value: string; options: { label: string; value: string }[]; onChange: (v: string) => void }) {
+export function Select({ id, value, options, onChange }: { id: string; value: string; options: { label: string; value: string }[]; onChange: (v: string) => void }) {
   return (
     <div className="hub-select">
       <HTMLSelect id={id} fill value={value} options={options} onChange={(e) => onChange(e.currentTarget.value)} />
@@ -77,9 +77,9 @@ function HubSettings() {
       className="settings-section"
       onSubmit={(e) => {
         e.preventDefault();
-        const { owner, scrollbackBytes, shell } = settings;
+        const { owner, scrollbackBytes, shell, githubProject } = settings;
         // An owner not yet set stays unset; the hub accepts only a human:<name> ID.
-        run(() => updateSettings({ ...(owner && { owner }), scrollbackBytes, shell }).then((s) => (setSettings(s), setSaved(true))));
+        run(() => updateSettings({ ...(owner && { owner }), scrollbackBytes, shell, githubProject }).then((s) => (setSettings(s), setSaved(true))));
       }}
     >
       <SectionLabel title="Hub" note="shared by everyone using this hub" />
@@ -116,6 +116,15 @@ function HubSettings() {
             onChange={(e) => change({ shell: [e.target.value] })}
           />
         )}
+      </FormGroup>
+      <FormGroup inline label="GitHub Project" labelFor="github-project" helperText="Its Status follows each task; issues are read from the game repository's origin.">
+        <InputGroup
+          id="github-project"
+          size="small"
+          value={settings.githubProject}
+          placeholder="https://github.com/users/<name>/projects/<n>"
+          onChange={(e) => change({ githubProject: e.target.value })}
+        />
       </FormGroup>
       <div className="settings-actions">
         <Button size="small" type="submit" intent="primary" text="Save" />

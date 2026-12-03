@@ -30,9 +30,9 @@ func TestMain(m *testing.M) {
 		n, _ := strconv.Atoi(code)
 		os.Exit(n)
 	}
-	// lines: reports its identity, then answers each input line with the line and the terminal size.
+	// lines: reports its identity and arguments, then answers each input line with the line and the terminal size.
 	dir, _ := os.Getwd()
-	fmt.Printf("id:%s\r\nsession:%s\r\ndir:%s\r\nworkreg:%s\r\n", os.Getenv("ORCH_ID"), os.Getenv("ORCH_SESSION"), filepath.Base(dir), os.Getenv("WORKREG_URL"))
+	fmt.Printf("id:%s\r\nsession:%s\r\ndir:%s\r\nworkreg:%s\r\nargs:%q\r\n", os.Getenv("ORCH_ID"), os.Getenv("ORCH_SESSION"), filepath.Base(dir), os.Getenv("WORKREG_URL"), os.Args[3:])
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
 		cols, rows, _ := term.GetSize(int(os.Stdout.Fd()))

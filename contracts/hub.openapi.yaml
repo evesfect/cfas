@@ -29,8 +29,9 @@ paths:
       description: >
         Upgrades to a WebSocket. The server sends text messages, each one
         Message as JSON: the current health and sessions right after
-        connecting and on every change, every service event as it arrives,
-        and the output of the sessions the client subscribed to. The client
+        connecting and on every change, every service event as it arrives, a
+        notice when the issues change, and the output of the sessions the
+        client subscribed to. The client
         sends text messages, each one ClientMessage as JSON.
       responses:
         "101":
@@ -115,6 +116,137 @@ paths:
           description: The session has ended, or had already ended.
         "404":
           description: No such session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /sessions/idle:
+    get:
+      operationId: listIdleSessions
+      summary: Running agent sessions an issue can be assigned to.
+      description: >
+        A session is idle when the hub assigned it an issue and its task for
+        that issue (in workreg: same issue, owned by its participant) is done
+        or released. Sessions never assigned an issue are not listed.
+      responses:
+        "200":
+          description: The idle sessions, oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Session" }
+        "502":
+          description: workreg could not be reached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /issues:
+    get:
+      operationId: listIssues
+      summary: The game repository's open issues with their Project Status.
+      responses:
+        "200":
+          description: The issues and the Project's Status options.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueList" }
+        "502": { $ref: "#/components/responses/GitHubUnavailable" }
+    post:
+      operationId: createIssue
+      summary: Create an issue and add it to the Project.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IssueCreate" }
+      responses:
+        "201":
+          description: The new issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "400":
+          description: The title is empty or the Status is not one of the Project's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502": { $ref: "#/components/responses/GitHubUnavailable" }
+
+  /issues/{number}:
+    parameters:
+      - $ref: "#/components/parameters/IssueNumber"
+    patch:
+      operationId: updateIssue
+      summary: Change an issue's title, body or Project Status.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IssueUpdate" }
+      responses:
+        "200":
+          description: The changed issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "400":
+          description: The title is empty or the Status is not one of the Project's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502": { $ref: "#/components/responses/GitHubUnavailable" }
+
+  /issues/{number}/assign:
+    parameters:
+      - $ref: "#/components/parameters/IssueNumber"
+    post:
+      operationId: assignIssue
+      summary: Start an agent on an issue, in a new session or an idle one.
+      description: >
+        The agent gets one prompt, "Work on issue #N following
+        CLAUDE.md/AGENTS.md.": a new session as its CLI's first prompt, an
+        idle session typed into its terminal. This is the only text the hub
+        sends to an agent (PLAN.md §6.4).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Assignment" }
+      responses:
+        "200":
+          description: The idle session, now assigned the issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "201":
+          description: The new session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400":
+          description: Neither or both of agent and session are given.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The session is not idle.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: The process could not be started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: workreg could not be reached.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -457,6 +589,11 @@ components:
       required: true
       description: A workreg task ID, e.g. T12.
       schema: { type: string }
+    IssueNumber:
+      name: number
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
 
   responses:
     NoOwner:
@@ -466,6 +603,14 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     WorkregUnreachable:
       description: The hub could not reach workreg.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    GitHubUnavailable:
+      description: >
+        GitHub could not be reached or is not set up: no token (`gh auth
+        login`, with the `project` scope), no GitHub `origin` remote in the
+        game repository, or no GitHub Project in the settings.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -517,6 +662,9 @@ components:
         exitCode: { type: integer }
         createdAt: { type: string, format: date-time }
         endedAt: { type: string, format: date-time }
+        issue:
+          type: integer
+          description: The issue the hub last assigned the session, if any.
 
     NewSession:
       type: object
@@ -539,7 +687,7 @@ components:
     Settings:
       type: object
       description: "`shell` is what a shell session runs unless it is started with another."
-      required: [owner, scrollbackBytes, shell]
+      required: [owner, scrollbackBytes, shell, githubProject]
       properties:
         owner:
           type: string
@@ -548,6 +696,12 @@ components:
           type: integer
           description: How much of each session's newest output the hub keeps to replay; applies to sessions started after a change.
         shell: { $ref: "#/components/schemas/Command" }
+        githubProject:
+          type: string
+          description: >
+            The URL of the GitHub Project whose Status the hub keeps in step
+            with workreg, e.g. `https://github.com/users/eve/projects/3`;
+            empty until set.
 
     SettingsUpdate:
       type: object
@@ -555,6 +709,9 @@ components:
         owner: { type: string }
         scrollbackBytes: { type: integer, minimum: 1 }
         shell: { $ref: "#/components/schemas/Command" }
+        githubProject:
+          type: string
+          description: A user or organization Project URL, or empty to clear it.
 
     Command:
       type: array
@@ -568,6 +725,66 @@ components:
       properties:
         name: { type: string, description: "For example \"Git Bash\"." }
         command: { $ref: "#/components/schemas/Command" }
+
+    Issue:
+      type: object
+      required: [number, title, body, url, labels]
+      properties:
+        number: { type: integer }
+        title: { type: string }
+        body: { type: string }
+        url: { type: string }
+        labels:
+          type: array
+          items: { type: string }
+        status:
+          type: string
+          description: Its Status in the Project; absent when the issue is not in the Project or has no Status.
+
+    IssueList:
+      type: object
+      required: [statuses, issues]
+      properties:
+        statuses:
+          type: array
+          description: The Project's Status options, in the Project's order.
+          items: { type: string }
+        issues:
+          type: array
+          description: The open issues, newest first.
+          items: { $ref: "#/components/schemas/Issue" }
+        syncError:
+          type: string
+          description: Why the latest Status sync from workreg failed; absent while syncing works.
+
+    IssueCreate:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1 }
+        body: { type: string }
+        status: { type: string, description: "One of the Project's Status options." }
+
+    IssueUpdate:
+      type: object
+      properties:
+        title: { type: string, minLength: 1 }
+        body: { type: string }
+        status: { type: string, description: "One of the Project's Status options." }
+
+    Assignment:
+      type: object
+      description: Exactly one of agent (start a new session) or session (an idle one).
+      properties:
+        agent: { $ref: "#/components/schemas/AgentName" }
+        session: { type: integer, format: int64 }
+
+    IssuesMessage:
+      type: object
+      required: [type]
+      description: The issues or their Status changed; clients fetch /issues again.
+      properties:
+        type: { type: string, enum: [issues] }
 
     ServiceName:
       type: string
@@ -644,6 +861,7 @@ components:
         - $ref: "#/components/schemas/EventMessage"
         - $ref: "#/components/schemas/SessionsMessage"
         - $ref: "#/components/schemas/OutputMessage"
+        - $ref: "#/components/schemas/IssuesMessage"
       discriminator:
         propertyName: type
         mapping:
@@ -651,6 +869,7 @@ components:
           event: "#/components/schemas/EventMessage"
           sessions: "#/components/schemas/SessionsMessage"
           output: "#/components/schemas/OutputMessage"
+          issues: "#/components/schemas/IssuesMessage"
 
     SubscribeMessage:
       type: object

@@ -6,6 +6,7 @@
 - git on `PATH` (the tests create real temporary repositories)
 - GNU Make (`make --version`)
 - Node.js 26 with `npm` (hub-web, and linting the contracts)
+- GitHub CLI `gh`, signed in, to run the hub with GitHub (not needed for the tests)
 
 Before the first test run, install the hub-web packages:
 
@@ -91,6 +92,8 @@ It listens on `127.0.0.1:7400` (`--addr`) and follows workreg at `http://127.0.0
 
 The Work tab's actions go to workreg as the owner, so they need the owner set.
 
+The Issues page and the Status sync need the game repository's `origin` remote on GitHub, a token (`gh auth login`, then `gh auth refresh -s project`; or `GH_TOKEN`), and the Project's URL set on the Settings page. The Project needs a Status field with the options in PLAN.md §7.
+
 Sessions run in the game repository given by `--repo`. Agent sessions run `claude`, or `codex --sandbox danger-full-access`, found on `PATH`. A shell session runs as the owner, which `--owner` sets and the Settings page changes. The hub keeps `hub.db` in `--data`, by default `%LOCALAPPDATA%\unity-orchestration` on Windows and `$XDG_DATA_HOME/unity-orchestration` (or `~/.local/share/unity-orchestration`) elsewhere. Sessions end when the hub stops; on its next start, the ones that were still running show as crashed.
 
 The web client, in another terminal:
@@ -100,4 +103,4 @@ cd hub-web
 npm run dev
 ```
 
-Open the address it prints. The dev server forwards `/health`, `/sessions`, `/shells`, `/settings`, `/workreg` and `/ws` to the hub at `127.0.0.1:7400`.
+Open the address it prints. The dev server forwards `/health`, `/issues`, `/sessions`, `/shells`, `/settings`, `/workreg` and `/ws` to the hub at `127.0.0.1:7400`.

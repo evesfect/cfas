@@ -1,23 +1,25 @@
 import { Classes, HTMLTable, Tab, Tabs } from "@blueprintjs/core";
-import { List, MacOptionKey, Settings } from "iconoir-react/regular";
+import { Github, List, MacOptionKey, Settings } from "iconoir-react/regular";
 import { useState, type ReactNode } from "react";
+import { IssuesPage, type IssuesPageProps } from "./IssuesPage";
 import { keymap, mouseBindings } from "./keymap";
 import { SessionsPage, type SessionsPageProps } from "./SessionsPage";
 import { SettingsPage, type SettingsPageProps } from "./SettingsPage";
 
-type Page = "sessions" | "settings" | "keybinds";
+type Page = "sessions" | "issues" | "settings" | "keybinds";
 
 const pageTab = (id: Page, label: string, icon: ReactNode, panel: React.JSX.Element) => (
   <Tab id={id} aria-label={label} title={<span title={label}>{icon}</span>} panel={panel} />
 );
 
 /** The sidebar: a strip of page icons beside the selected page (HUB-UI-PLAN.md §6). */
-export function Sidebar(props: SessionsPageProps & SettingsPageProps) {
+export function Sidebar(props: SessionsPageProps & IssuesPageProps & SettingsPageProps) {
   const [page, setPage] = useState<Page>("sessions");
   return (
     <aside className="sidebar">
       <Tabs id="sidebar-pages" vertical renderActiveTabPanelOnly selectedTabId={page} onChange={(id) => setPage(id as Page)}>
         {pageTab("sessions", "Sessions", <List />, <SessionsPage {...props} />)}
+        {pageTab("issues", "Issues", <Github />, <IssuesPage {...props} />)}
         {pageTab("settings", "Settings", <Settings />, <SettingsPage {...props} />)}
         {pageTab("keybinds", "Keybinds", <MacOptionKey />, <KeybindsPage />)}
       </Tabs>

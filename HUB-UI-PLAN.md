@@ -102,9 +102,9 @@
 | Page | Contents |
 |---|---|
 | Sessions | All agent and shell sessions with their state. Drag one onto the window panel to open a window. New agent (Claude or Codex, no issue needed) and New shell. Terminate a session here. |
-| Issues | GitHub issues, filterable by Project status (Backlog, Ready, In progress, Done…). Assigning an issue to an agent starts a session and opens its window. |
+| Issues | The game repo's open issues, filterable by the Project's Status options (PLAN §7), with the latest Status sync error. Assigning an issue to a new Claude or Codex session, or an idle one (PLAN §6.4), starts the agent and opens its window. New issue and Edit (title, body, Status), and Open on GitHub. |
 | General notifications | Attention events not about one session: a round waiting for "Run now", an Editor dialog, auto-refresh turned on, a stale task. Session-specific attention shows in that session's window. |
-| Settings | The hub's settings, shared by everyone using the hub: owner, scrollback, default shell. Then this browser's appearance (§11). |
+| Settings | The hub's settings, shared by everyone using the hub: owner, scrollback, default shell, GitHub Project. Then this browser's appearance (§11). |
 | Keybinds | Every keyboard shortcut. |
 
 ## 7. Keyboard and mouse
