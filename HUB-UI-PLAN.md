@@ -7,7 +7,7 @@
 - Icons: iconoir's outline set (`iconoir-react/regular`) only; lint rejects Blueprint icon names and iconoir's solid set.
 - Theme: dark by default. Every colour is a named variable in one theme file; presets can be added later (§11).
 - Presentation only: the web client shows the hub's state and sends user actions through the hub API (PLAN §6.4). A button press is exactly one API call a human could make.
-- "State" always means the orchestrator's state from the API (§9), except on the Issues page, which shows GitHub Project status.
+- "State" always means the orchestrator's state from the API (§9), except on the Issues page, which shows a GitHub Project's columns.
 
 ## 2. Screen structure
 ```
@@ -102,9 +102,9 @@
 | Page | Contents |
 |---|---|
 | Sessions | All agent and shell sessions with their state. Drag one onto the window panel to open a window. New agent (Claude or Codex, no issue needed) and New shell. Terminate a session here. |
-| Issues | The game repo's open issues, filterable by the Project's Status options (PLAN §7), with the latest Status sync error. Assigning an issue to a new Claude or Codex session, or an idle one (PLAN §6.4), starts the agent and opens its window. New issue and Edit (title, body, Status), and Open on GitHub. |
+| Issues | The game repo's open issues, or one added GitHub Project's, chosen in the page's Project selector and filterable by that Project's columns, with the latest sync error. The selector's menu adds a Project from those GitHub lists, edits its settings (the field holding its columns, the column for each task state; PLAN §6.4) and removes it. Assigning an issue to a new Claude or Codex session, or an idle one (PLAN §6.4), starts the agent and opens its window. New issue and Edit (title, body, column in the shown Project), and Open on GitHub. |
 | General notifications | Attention events not about one session: a round waiting for "Run now", an Editor dialog, auto-refresh turned on, a stale task. Session-specific attention shows in that session's window. |
-| Settings | The hub's settings, shared by everyone using the hub: owner, scrollback, default shell, GitHub Project. Then this browser's appearance (§11). |
+| Settings | The hub's settings, shared by everyone using the hub: owner, scrollback, default shell. Then this browser's appearance (§11). |
 | Keybinds | Every keyboard shortcut. |
 
 ## 7. Keyboard and mouse

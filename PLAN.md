@@ -135,7 +135,7 @@ Each fact has exactly one owner (see §3.2). Everyone else reads it through the 
 | Issues, backlog, priorities, Project fields, discussion | GitHub |
 | Participants, tasks, scopes, task state, commit info, approvals, questions, write-holds, history | `workreg` |
 | Editor priority, Editor lock, rounds, turns, compile and setup results, turn reports, evidence files | `unityval` |
-| Terminal sessions, session↔issue↔task links, GitHub sync position, agent conversation IDs, observed agent activity, metric rollups | `hub` |
+| Terminal sessions, session↔issue↔task links, added GitHub Projects and their column mappings, GitHub sync position, agent conversation IDs, observed agent activity, metric rollups | `hub` |
 | Systems map, budgets, round and turn policy, commit types | `orchestration.yaml` in the game repo |
 | Code and assets | git working tree |
 
@@ -187,16 +187,18 @@ unityval:
 
 ### 4.1 Task (owned by `workreg`)
 
-| State | Meaning | GitHub Status (synced by hub) |
-|---|---|---|
-| `implementing` | Claimed, being implemented | Implementing |
-| `blocked` | Waiting for a person or another task (includes agent questions) | Implementing + label `blocked` |
-| `awaiting-test` | Implementation complete; waiting for a round and its turn | Awaiting test |
-| `testing` | Its agent is testing in its turn | Testing |
-| `failed` | Compile, setup, the agent's own test or the human requires fixes | Implementing |
-| `awaiting-approval` | The agent's test passed; waiting for a human | Awaiting human review |
-| `done` | Approved, committed, scope released | Done |
-| `released` | Scope released without completion (abandoned or recovered) | Ready |
+| State | Meaning |
+|---|---|
+| `implementing` | Claimed, being implemented |
+| `blocked` | Waiting for a person or another task (includes agent questions) |
+| `awaiting-test` | Implementation complete; waiting for a round and its turn |
+| `testing` | Its agent is testing in its turn |
+| `failed` | Compile, setup, the agent's own test or the human requires fixes |
+| `awaiting-approval` | The agent's test passed; waiting for a human |
+| `done` | Approved, committed, scope released |
+| `released` | Scope released without completion (abandoned or recovered) |
+
+On GitHub, the hub labels a `blocked` task's issue `blocked`, and moves the issue to the column each added Project maps the task's state to (§6.4).
 
 Task IDs are `T` followed by a number (`T1`, `T2`, …).
 
@@ -429,14 +431,15 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
     - A session has one terminal size, set by the most recent window showing it to be resized or activated. Windows take their size from the layout grid, so other windows showing the same session keep their own size.
     - The server keeps the newest output of each session, up to the scrollback setting, and replays it to a client that subscribes.
     - A shell session runs the shell chosen when it is started, from the shells the hub finds on its machine (on Windows: Windows PowerShell, PowerShell 7, Command Prompt, Git Bash, WSL), or else the default shell setting.
-  - **Settings:** stored in the hub's database and changed from the Settings page: the owner's `human:` ID (also `hub serve --owner`), the scrollback size, the default shell and the GitHub Project's URL.
+  - **Settings:** stored in the hub's database and changed from the Settings page: the owner's `human:` ID (also `hub serve --owner`), the scrollback size and the default shell.
   - **Approval in a window:** Approve and Reject call `workreg` as the signed-in user (`HUB-UI-PLAN.md` §5.5).
   - **Work tab:** the hub's `/workreg/...` operations, one per human `workreg` CLI command. Each makes one call to the `workreg` endpoint at the same path, as the signed-in user where `workreg` needs a participant, and returns its answer unchanged. Agent and hook endpoints (`wait`, `record-edit`, `hold-check`, placing and lifting holds) have no hub operation.
   - **Task assignment:** start a session for an issue (or reuse an idle one), with cwd set to the game repo, env `ORCH_ID` and `ORCH_SESSION`, Codex started with `--sandbox danger-full-access` (inside its sandbox neither `unity` nor `codex queue` works without an approval prompt), and a one-line first prompt: *"Work on issue #N following CLAUDE.md/AGENTS.md."* This is the only time the hub sends text to an agent; after that, only humans type into terminals.
     - A new session gets the prompt as its CLI's first-prompt argument, since one-time prompts take the first keystrokes typed (`docs/findings/agents.md`). An idle session gets it typed into its terminal, Enter sent separately.
     - A session is idle when it is a running agent session whose task for the issue the hub last assigned it (same issue, owned by its participant) is `done` or `released`. Sessions the hub never assigned an issue are never reused.
-  - **GitHub:** the game repo's `origin` repository and one Project, whose URL is a hub setting. The hub authenticates with the `gh` token (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, with the `project` scope), so its GitHub changes appear as that user. It reads, creates and edits issues and their Status.
-    - **Status sync:** the hub follows `workreg` events from a cursor it saves after each applied batch, reads each changed task, and sets its issue's Status (§4.1), adding the issue to the Project if needed. Writes set the current state, so replaying events is harmless; after a restart it resumes from the cursor. Status edited on GitHub is overwritten at the task's next event; of two tasks on one issue, the one changed last decides.
+  - **GitHub:** the game repo's `origin` repository, and the GitHub Projects added to the hub, chosen from those GitHub lists for the user and their organizations. The hub works with none. It authenticates with the `gh` token (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, with the `project` scope), so its GitHub changes appear as that user. It reads, creates and edits issues and their column in a Project.
+    - **Columns:** each added Project has its own settings in the hub's database: the single-select field that holds its columns, and for each task state the column (option ID) its issues move to. A state not mapped leaves the column alone; nothing is matched by name.
+    - **Sync:** the hub follows `workreg` events from a cursor it saves after each applied batch, reads each changed task, sets or clears its issue's `blocked` label, and moves the issue to the mapped column in every added Project that holds it; it never adds an issue to a Project. Writes set the current state, so replaying events is harmless; after a restart it resumes from the cursor. A column edited on GitHub is overwritten at the task's next event; of two tasks on one issue, the one changed last decides. A mapping changed in the hub applies from each task's next event. A mapped field or column deleted on GitHub stops the sync, with an error naming the Project, until the mapping is fixed.
     - **Completion comment:** when a task is `done`, the hub comments once on its issue (owner, task, short commit hash, summary), marked so a replay does not repeat it. It does not close the issue; a Project workflow can.
   - **Interface:** windows, sidebar pages and the toolbar as defined in `HUB-UI-PLAN.md`.
   - **Remote access.**
@@ -454,13 +457,13 @@ Verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/f
   - PostToolUse → `workreg record-edit`, which records edited paths with the participant.
 - Observation hooks (to the hub, for dashboards and metrics only): Stop/Notification → `POST hub /api/agent-events`. These do nothing if the hub is not reachable.
 - Claude Code permission rules deny the forbidden git commands from §5.1 and `unity` recompile commands with infix wildcards (`Bash(unity *script recompile*)`), and deny the PowerShell tool, so Bash is the only shell.
-- **Install script:** onboards a game repo by writing the files in §3.3 (`orchestration.yaml` from a template, leaving only the systems map to fill in) and creating the GitHub labels, Project fields and Status options (§7).
+- **Install script:** onboards a game repo by writing the files in §3.3 (`orchestration.yaml` from a template, leaving only the systems map to fill in) and creating the GitHub labels and Project fields (§7).
 
 ---
 
 ## 7. GitHub configuration
 
-- **Status:** Backlog, Ready, Implementing, Awaiting test, Testing, Awaiting human review, Done. These map to task states as in §4.1.
+- **Columns:** the team's own, in any single-select field; each Project's settings in the hub map task states to them (§6.4).
 - **Fields:** Priority (P0–P3), Execution owner (Human / Claude / Codex / Any), Complexity (S / M / L).
 - **Systems:** labels `sys:<name>` (multi-valued). They seed `workreg claim --systems`.
 - **Dependencies:** GitHub's built-in "blocked by" relationships and sub-issues.
@@ -537,8 +540,8 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S09 · GitHub integration and task assignment**
 - **Depends:** S06, S07
-- **Build:** auth through the `gh` token; the repository's issues and the Project's Status (read, create, edit); Status sync from `workreg` events, with catch-up by replay; completion comments; assigning an issue to a new or idle session (§6.4).
-- **Done when:** assigning an issue from the hub starts an agent on it, and Status follows the task's state with no manual edits, including after a hub restart.
+- **Build:** auth through the `gh` token; the repository's issues (read, create, edit); adding GitHub Projects and mapping task states to their columns; sync from `workreg` events, with catch-up by replay; completion comments; assigning an issue to a new or idle session (§6.4).
+- **Done when:** assigning an issue from the hub starts an agent on it, and its column in each added Project follows the task's state, as mapped, with no manual edits, including after a hub restart.
 
 **S10 · Agent kit v1, onboarding and coordination trial**
 - **Depends:** S05, S08, S09
