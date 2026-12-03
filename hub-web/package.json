@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "generate": "openapi-typescript ../contracts/hub.openapi.yaml -o src/api.gen.ts",
+    "generate": "openapi-typescript ../contracts/hub.openapi.yaml --default-non-nullable false -o src/api.gen.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run"

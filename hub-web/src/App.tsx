@@ -1,15 +1,30 @@
-import { Button, ButtonGroup, EditableText, Tab, Tabs } from "@blueprintjs/core";
+import { Button, ButtonGroup, EditableText, Menu, MenuItem, Popover, Tab, Tabs } from "@blueprintjs/core";
 import { Group, PagePlus, SidebarCollapse, SidebarExpand, StatsReport, TaskList, Terminal, User, ViewGrid, Xmark } from "iconoir-react/regular";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { loadAppearance, loadBackground, saveAppearance, saveBackground, terminalBackground } from "./appearance";
 import { connectHub, type Connect, type ServiceHealth, type Session } from "./hubSocket";
 import { actionFor } from "./keymap";
-import { addWorkspace, closeWorkspace, moveToWorkspace, openWindow, renameWorkspace, windowsOf, type Layout } from "./layout";
+import {
+  addWorkspace,
+  closeWork,
+  closeWorkspace,
+  moveToWorkspace,
+  openWindow,
+  openWork,
+  renameWorkspace,
+  selectTab,
+  showSession,
+  tabOf,
+  windowsOf,
+  workTab,
+  type Layout,
+} from "./layout";
 import { loadLayout, saveLayout } from "./persist";
 import { Sidebar } from "./Sidebar";
 import { TerminalPool } from "./terminalPool";
 import { TerminalStreams } from "./terminalStreams";
 import { WindowPanel, windowMime } from "./WindowPanel";
+import { WorkTab } from "./WorkTab";
 
 const viewModes = [
   { name: "Mixed", icon: <ViewGrid /> },
@@ -32,6 +47,8 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
   const [epoch, setEpoch] = useState(0);
   const [appearance, setAppearance] = useState(() => loadAppearance(localStorage));
   const [background, setBackground] = useState<string>();
+  // Counts workreg events and health changes, so the Work tab reloads after each.
+  const [workregChanges, setWorkregChanges] = useState(0);
 
   const [streams] = useState(() => new TerminalStreams());
   const [pool] = useState(() => new TerminalPool(streams));
@@ -77,6 +94,10 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
         switch (m.type) {
           case "health":
             setServices(m.services);
+            setWorkregChanges((n) => n + 1);
+            break;
+          case "event":
+            if (m.service === "workreg") setWorkregChanges((n) => n + 1);
             break;
           case "sessions": {
             setSessions(m.sessions);
@@ -120,6 +141,11 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
   }, []);
 
   const ws = layout.workspaces.find((w) => w.id === layout.active)!;
+  const showSessionWindow = (session: number) => {
+    const [next, win] = showSession(layoutRef.current, session, crypto.randomUUID());
+    setLayout(next);
+    setActiveWindow(win);
+  };
   const sessionsById = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
 
   const style = {
@@ -151,7 +177,7 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
         </ButtonGroup>
       </nav>
       <header className="topbar">
-        <Tabs id="workspaces" selectedTabId={layout.active} onChange={(id) => setLayout((l) => ({ ...l, active: String(id) }))}>
+        <Tabs id="workspaces" selectedTabId={tabOf(layout)} onChange={(id) => setLayout((l) => selectTab(l, String(id)))}>
           {layout.workspaces.map((w) => (
             <Tab
               key={w.id}
@@ -195,8 +221,39 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
               }
             />
           ))}
+          {layout.work && (
+            <Tab
+              id={workTab}
+              title={
+                <span className="workspace-tab">
+                  Work
+                  <Button
+                    variant="minimal"
+                    size="small"
+                    icon={<Xmark width={14} height={14} />}
+                    aria-label="Close Work"
+                    title="Close Work"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLayout(closeWork);
+                    }}
+                  />
+                </span>
+              }
+            />
+          )}
         </Tabs>
-        <Button variant="minimal" size="small" icon={<PagePlus />} aria-label="New tab" title="New workspace" onClick={() => setLayout((l) => addWorkspace(l))} />
+        <Popover
+          placement="bottom-start"
+          content={
+            <Menu size="small">
+              <MenuItem text="New workspace" onClick={() => setLayout((l) => addWorkspace(l))} />
+              <MenuItem text="Work" onClick={() => setLayout(openWork)} />
+            </Menu>
+          }
+        >
+          <Button variant="minimal" size="small" icon={<PagePlus />} aria-label="New tab" title="New tab" />
+        </Popover>
         <div className="topbar-right">
           {services.map((s) => (
             <span
@@ -218,17 +275,21 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
           />
         </div>
       </header>
-      <WindowPanel
-        ws={ws}
-        setLayout={setLayout}
-        sessions={sessionsById}
-        selection={selection}
-        setSelection={setSelection}
-        activeWindow={activeWindow}
-        setActiveWindow={setActiveWindow}
-        pool={pool}
-        epoch={epoch}
-      />
+      {tabOf(layout) === workTab ? (
+        <WorkTab changes={workregChanges} sessions={sessions} showSession={showSessionWindow} />
+      ) : (
+        <WindowPanel
+          ws={ws}
+          setLayout={setLayout}
+          sessions={sessionsById}
+          selection={selection}
+          setSelection={setSelection}
+          activeWindow={activeWindow}
+          setActiveWindow={setActiveWindow}
+          pool={pool}
+          epoch={epoch}
+        />
+      )}
       {sidebarOpen && (
         <Sidebar
           sessions={sessions}

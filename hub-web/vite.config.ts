@@ -12,6 +12,7 @@ export default defineConfig({
       "/sessions": hub,
       "/settings": hub,
       "/shells": hub,
+      "/workreg": hub,
       "/ws": { target: hub, ws: true },
     },
   },

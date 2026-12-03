@@ -117,6 +117,232 @@ export interface paths {
         patch: operations["updateSettings"];
         trace?: never;
     };
+    "/workreg/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** workreg's tasks (`workreg list`). */
+        get: operations["workregListTasks"];
+        put?: never;
+        /** Claim an issue as the owner (`workreg claim`). */
+        post: operations["workregClaimTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/tasks/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        /** One task's events, oldest first (`workreg history T`). */
+        get: operations["workregTaskHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/tasks/{id}/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Add to or remove from a task's scope as the owner (`workreg scope add|remove`). */
+        patch: operations["workregChangeScope"];
+        trace?: never;
+    };
+    "/workreg/tasks/{id}/blocker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unblock a task as the owner, answering its question (`workreg unblock`). */
+        delete: operations["workregUnblock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/tasks/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a task as the owner, which commits it (`workreg approve`). */
+        post: operations["workregApproveTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/tasks/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject a task as the owner, with feedback (`workreg reject`). */
+        post: operations["workregRejectTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/tasks/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release a task as the owner; reverts its changed files unless kept (`workreg release`). */
+        post: operations["workregReleaseTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/tasks/{id}/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand a task to another participant, or release it, as the owner (`workreg recover`). */
+        post: operations["workregRecoverTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/conflicts/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dry run of a claim (`workreg conflicts`). */
+        post: operations["workregCheckConflicts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changed files matched against active scopes (`workreg audit`). */
+        get: operations["workregAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The task whose write scope contains a path (`workreg owner`). */
+        get: operations["workregGetOwner"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workreg/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Active write-holds. */
+        get: operations["workregListHolds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -294,9 +520,239 @@ export interface components {
             rows: number;
         };
         ClientMessage: components["schemas"]["SubscribeMessage"] | components["schemas"]["UnsubscribeMessage"] | components["schemas"]["InputMessage"] | components["schemas"]["ResizeMessage"];
+        ParticipantId: string;
+        /** @enum {string} */
+        TaskState: "implementing" | "blocked" | "awaiting-test" | "testing" | "failed" | "awaiting-approval" | "done" | "released";
+        /** @enum {string} */
+        ScopeMode: "write" | "exclusive" | "read";
+        ScopeEntry: {
+            glob: string;
+            mode: components["schemas"]["ScopeMode"];
+            /** @description The system this glob came from, if any. */
+            system?: string;
+        };
+        CommitInfo: {
+            /** @description One of workreg.commit.types in orchestration.yaml. */
+            type: string;
+            summary: string;
+            notes: string[];
+        };
+        Blocker: {
+            /** @enum {string} */
+            kind: "reason" | "question";
+            text: string;
+            answer?: string;
+        };
+        Task: {
+            id: string;
+            project: string;
+            issue: number;
+            owner: components["schemas"]["ParticipantId"];
+            state: components["schemas"]["TaskState"];
+            scope: components["schemas"]["ScopeEntry"][];
+            commitInfo?: components["schemas"]["CommitInfo"];
+            blocker?: components["schemas"]["Blocker"];
+            /** @description The test reference attached when the task reached awaiting-approval. */
+            testRef?: string;
+            /** @description The commit hash once approved. */
+            commit?: string;
+            stale: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        "schemas-Error": {
+            error: {
+                /** @enum {string} */
+                code: "not_found" | "bad_request" | "invalid_transition" | "conflict" | "held" | "commit_info_required";
+                message: string;
+            };
+        };
+        ClaimRequest: {
+            issue: number;
+            systems?: string[];
+            paths?: string[];
+            /**
+             * @description Mode for the claimed globs (exclusive patterns are always exclusive).
+             * @default write
+             */
+            mode?: components["schemas"]["ScopeMode"];
+            /**
+             * @description Override conflicts (§5.2). Humans only.
+             * @default false
+             */
+            force?: boolean;
+        };
+        TaskRef: {
+            id: string;
+            issue: number;
+            owner: components["schemas"]["ParticipantId"];
+        };
+        Conflict: {
+            /** @description The requested glob. */
+            glob: string;
+            /** @description The overlapping glob held by the other task. */
+            otherGlob: string;
+            task: components["schemas"]["TaskRef"];
+        };
+        ConflictError: components["schemas"]["schemas-Error"] & {
+            conflicts: components["schemas"]["Conflict"][];
+        };
+        TaskClaimedData: {
+            task: components["schemas"]["Task"];
+        };
+        TaskStateChangedData: {
+            from: components["schemas"]["TaskState"];
+            to: components["schemas"]["TaskState"];
+            note?: string;
+            ref?: string;
+        };
+        TaskScopeChangedData: {
+            scope: components["schemas"]["ScopeEntry"][];
+        };
+        TaskBlockedData: {
+            blocker: components["schemas"]["Blocker"];
+        };
+        TaskUnblockedData: {
+            answer?: string;
+        };
+        TaskApprovedData: {
+            commit: string;
+            approvedBy: components["schemas"]["ParticipantId"];
+        };
+        TaskRejectedData: {
+            feedback: string;
+            rejectedBy: components["schemas"]["ParticipantId"];
+        };
+        TaskReleasedData: {
+            /** @description Whether the task's changed files were reverted. */
+            reverted: boolean;
+        };
+        TaskStaleData: {
+            /** Format: date-time */
+            since: string;
+        };
+        TaskRecoveredData: {
+            from: components["schemas"]["ParticipantId"];
+            to: components["schemas"]["ParticipantId"];
+        };
+        HoldRequest: {
+            paths: string[];
+            reason: string;
+            /** Format: date-time */
+            expiresAt: string;
+            exemptTasks?: string[];
+        };
+        Hold: components["schemas"]["HoldRequest"] & {
+            id: string;
+            placedBy: components["schemas"]["ParticipantId"];
+        };
+        HoldPlacedData: {
+            hold: components["schemas"]["Hold"];
+        };
+        HoldLiftedData: {
+            holdId: string;
+        };
+        /** @description Event envelope (§3.6). */
+        Event: {
+            /** Format: int64 */
+            seq: number;
+            /** Format: date-time */
+            ts: string;
+            /** @enum {string} */
+            type: "task.claimed" | "task.state_changed" | "task.scope_changed" | "task.blocked" | "task.unblocked" | "task.approved" | "task.rejected" | "task.released" | "task.stale" | "task.recovered" | "hold.placed" | "hold.lifted";
+            project: string;
+            task?: string;
+            attention: boolean;
+            /** @description The schema named after the event type. */
+            data: components["schemas"]["TaskClaimedData"] | components["schemas"]["TaskStateChangedData"] | components["schemas"]["TaskScopeChangedData"] | components["schemas"]["TaskBlockedData"] | components["schemas"]["TaskUnblockedData"] | components["schemas"]["TaskApprovedData"] | components["schemas"]["TaskRejectedData"] | components["schemas"]["TaskReleasedData"] | components["schemas"]["TaskStaleData"] | components["schemas"]["TaskRecoveredData"] | components["schemas"]["HoldPlacedData"] | components["schemas"]["HoldLiftedData"];
+        };
+        ScopeChange: {
+            /**
+             * @description Override conflicts (§5.2). Humans only.
+             * @default false
+             */
+            force?: boolean;
+            add?: components["schemas"]["ScopeEntry"][];
+            addSystems?: string[];
+            /** @description Globs to remove. */
+            remove?: string[];
+        };
+        AuditFile: {
+            path: string;
+            /**
+             * @description owned: in the audited task's scope; foreign: in another task's scope; unattributed: in no scope and no edit record names a task.
+             * @enum {string}
+             */
+            status: "owned" | "foreign" | "unattributed";
+            task?: components["schemas"]["TaskRef"];
+            editedBy?: components["schemas"]["ParticipantId"];
+        };
+        AuditReport: {
+            files: components["schemas"]["AuditFile"][];
+        };
     };
-    responses: never;
-    parameters: never;
+    responses: {
+        /** @description The hub's owner is not set, so it has no participant to act as. */
+        NoOwner: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The hub could not reach workreg. */
+        WorkregUnreachable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request is malformed or breaks a rule (e.g. a summary that is too long). */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["schemas-Error"];
+            };
+        };
+        /** @description The scope overlaps another task's scope (CLI exit code 2). */
+        ScopeConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ConflictError"];
+            };
+        };
+        /** @description No such task, hold or path. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["schemas-Error"];
+            };
+        };
+        /** @description The task's state does not allow this (invalid_transition or commit_info_required). */
+        StateError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["schemas-Error"];
+            };
+        };
+    };
+    parameters: {
+        /** @description A workreg task ID, e.g. T12. */
+        TaskId: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -540,6 +996,387 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    workregListTasks: {
+        parameters: {
+            query?: {
+                /** @description Only tasks that are not done or released. */
+                active?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tasks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"][];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregClaimTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description The new task. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["NoOwner"];
+            409: components["responses"]["ScopeConflict"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregTaskHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Events. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"][];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregChangeScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeChange"];
+            };
+        };
+        responses: {
+            /** @description The task with its new scope. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["NoOwner"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ScopeConflict"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregUnblock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    answer?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The unblocked task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["NoOwner"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["StateError"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregApproveTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The done task, with its commit hash. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["NoOwner"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["StateError"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregRejectTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    feedback: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The failed task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["NoOwner"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["StateError"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregReleaseTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default false */
+                    keepFiles?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The released task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["NoOwner"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["StateError"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregRecoverTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A workreg task ID, e.g. T12. */
+                id: components["parameters"]["TaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The participant that takes over the task. */
+                    to?: string;
+                    /** @description Release instead of handing over. */
+                    release?: boolean;
+                    /** @default false */
+                    keepFiles?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The recovered task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["NoOwner"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregCheckConflicts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimRequest"];
+            };
+        };
+        responses: {
+            /** @description Conflicts that a claim with this scope would hit (empty when none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        conflicts: components["schemas"]["Conflict"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregAudit: {
+        parameters: {
+            query?: {
+                /** @description Limit the report to one task's files. */
+                task?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The audit report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditReport"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregGetOwner: {
+        parameters: {
+            query: {
+                /** @description Path relative to the repository root. */
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The owner (absent when no task owns the path). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        path: string;
+                        owner?: components["schemas"]["TaskRef"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            502: components["responses"]["WorkregUnreachable"];
+        };
+    };
+    workregListHolds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active holds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Hold"][];
+                };
+            };
+            502: components["responses"]["WorkregUnreachable"];
         };
     };
 }

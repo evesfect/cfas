@@ -7,7 +7,12 @@ import {
   emptyLayout,
   moveToWorkspace,
   openWindow,
+  closeWork,
+  openWork,
   renameWorkspace,
+  selectTab,
+  showSession,
+  tabOf,
   toggleFocus,
   toggleMinimize,
   type Layout,
@@ -111,5 +116,38 @@ describe("layout rules", () => {
 
   it("starts with one empty workspace", () => {
     expect(emptyLayout("w1")).toEqual({ workspaces: [{ id: "w1", name: "Workspace 1", columns: [], sizes: [] }], active: "w1" });
+  });
+});
+
+describe("Work tab", () => {
+  it.each<[string, (l: Layout) => Layout, string, Layout["work"]]>([
+    // [rule, action, tab in front, Work tab]
+    ["opening Work puts it in front", (l) => openWork(l), "work", "front"],
+    ["opening Work again only puts it in front", (l) => openWork(selectTab(openWork(l), "w1")), "work", "front"],
+    ["choosing a workspace puts Work behind, still open", (l) => selectTab(openWork(l), "w1"), "w1", "open"],
+    ["choosing Work's tab puts it in front", (l) => selectTab(selectTab(openWork(l), "w1"), "work"), "work", "front"],
+    ["closing Work shows the active workspace", (l) => closeWork(openWork(l)), "w1", undefined],
+    ["a new workspace goes in front of Work", (l) => addWorkspace(openWork(l), "w2"), "w2", "open"],
+    ["closing a workspace keeps Work", (l) => closeWorkspace(openWork(addWorkspace(l, "w2")), "w2"), "work", "front"],
+    ["closing the last workspace keeps Work", (l) => closeWorkspace(openWork(l), "w1"), "work", "front"],
+  ])("%s", (_, act, tab, work) => {
+    const l = act(build("a"));
+    expect(tabOf(l)).toBe(tab);
+    expect(l.work).toBe(work);
+  });
+
+  it("showing a session with a window brings that window's workspace to the front", () => {
+    const start = openWork({ ...addWorkspace(build("a"), "w2") });
+    const [l, win] = showSession(start, "a".charCodeAt(0), "n");
+    expect(win).toBe("a");
+    expect(tabOf(l)).toBe("w1");
+    expect(shape(l)).toBe("a");
+  });
+
+  it("showing a session without a window opens one in the active workspace, in front", () => {
+    const [l, win] = showSession(openWork(build("a")), 9, "n");
+    expect(win).toBe("n");
+    expect(tabOf(l)).toBe("w1");
+    expect(shape(l)).toBe("a n");
   });
 });

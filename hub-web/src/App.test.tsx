@@ -113,6 +113,64 @@ describe("App", () => {
     }
   });
 
+  describe("Work tab", () => {
+    const task = {
+      id: "T1",
+      project: "game",
+      issue: 12,
+      owner: "claude:1",
+      state: "implementing",
+      scope: [],
+      stale: false,
+      createdAt: "2026-12-03T10:00:00Z",
+      updatedAt: "2026-12-03T10:00:00Z",
+    };
+    const stubWorkreg = () => {
+      const fetch = vi.fn<(path: string) => Promise<Response>>(async (path) => Response.json(path.startsWith("/workreg/tasks") ? [task] : []));
+      vi.stubGlobal("fetch", fetch);
+      return fetch;
+    };
+    const openWork = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Work" }));
+    };
+
+    it("opens at most once from the new-tab menu", async () => {
+      stubWorkreg();
+      renderApp();
+      await openWork();
+      await screen.findByText("T1");
+      fireEvent.click(screen.getByRole("tab", { name: /Workspace 1/ }));
+      expect(screen.queryByText("T1")).toBeNull();
+      await openWork();
+      expect(screen.getAllByRole("tab").filter((t) => t.textContent === "Work")).toHaveLength(1);
+      await screen.findByText("T1");
+    });
+
+    it("reloads tasks on each workreg event", async () => {
+      const fetch = stubWorkreg();
+      const push = renderApp();
+      await openWork();
+      await screen.findByText("T1");
+      const loads = () => fetch.mock.calls.filter(([path]) => path.startsWith("/workreg/tasks")).length;
+      const before = loads();
+      push({ type: "event", service: "workreg", event: { seq: 1, type: "task.claimed" } });
+      await waitFor(() => expect(loads()).toBe(before + 1));
+      push({ type: "event", service: "unityval", event: { seq: 1, type: "round.opened" } });
+      expect(loads()).toBe(before + 1);
+    });
+
+    it("shows the window of a task's session", async () => {
+      stubWorkreg();
+      const push = renderApp();
+      push({ type: "sessions", sessions: [session(1, "agent one")] });
+      await openWork();
+      fireEvent.click(await screen.findByRole("button", { name: "Show claude:1's window" }));
+      expect(screen.queryByText("T1")).toBeNull();
+      expect(screen.getByRole("region", { name: "agent one" }).classList.contains("active")).toBe(true);
+    });
+  });
+
   it("starts a session with one API call per New menu item", async () => {
     const fetch = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async (path) =>
       path === "/shells"

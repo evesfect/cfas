@@ -16,7 +16,13 @@ describe("saved layout", () => {
     expect(loadLayout(storage(stored))).toEqual(saved);
   });
 
+  it("keeps the Work tab, and loads layouts saved before it existed", () => {
+    expect(loadLayout(storage(JSON.stringify({ ...saved, work: "front" })))).toEqual({ ...saved, work: "front" });
+    expect(loadLayout(storage(JSON.stringify(saved)))).toEqual(saved);
+  });
+
   it.each<[string, () => Pick<Storage, "getItem">]>([
+    ["an unknown Work tab state", () => storage(JSON.stringify({ ...saved, work: "maybe" }))],
     ["nothing saved", () => storage(null)],
     ["not JSON", () => storage("{")],
     ["not a layout", () => storage(JSON.stringify({ workspaces: "x" }))],

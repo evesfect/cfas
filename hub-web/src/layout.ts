@@ -25,8 +25,14 @@ export interface Workspace {
 
 export interface Layout {
   workspaces: Workspace[];
+  /** The active workspace, which gets new windows even while Work is in front. */
   active: string;
+  /** The Work tab, when open (HUB-UI-PLAN.md §3). */
+  work?: "open" | "front";
 }
+
+/** The ID of the Work tab among the top-bar tabs. */
+export const workTab = "work";
 
 /** Where a dragged window is dropped on another: its middle swaps, its edges split. */
 export type Zone = "center" | "top" | "bottom" | "left" | "right";
@@ -161,7 +167,7 @@ export function setRowSizes(l: Layout, wsId: string, column: number, sizes: numb
 /** Adds an empty workspace named after the highest-numbered one, and activates it. */
 export function addWorkspace(l: Layout, id: string = crypto.randomUUID()): Layout {
   const highest = Math.max(0, ...l.workspaces.map((ws) => Number(/^Workspace (\d+)$/.exec(ws.name)?.[1] ?? 0)));
-  return { workspaces: [...l.workspaces, { id, name: `Workspace ${highest + 1}`, columns: [], sizes: [] }], active: id };
+  return { ...behindWork(l), workspaces: [...l.workspaces, { id, name: `Workspace ${highest + 1}`, columns: [], sizes: [] }], active: id };
 }
 
 export const renameWorkspace = (l: Layout, id: string, name: string): Layout => updateWorkspace(l, id, (ws) => ({ ...ws, name }));
@@ -171,7 +177,32 @@ export function closeWorkspace(l: Layout, id: string): Layout {
   const i = l.workspaces.findIndex((ws) => ws.id === id);
   if (i < 0) return l;
   const workspaces = l.workspaces.filter((ws) => ws.id !== id);
-  if (workspaces.length === 0) return emptyLayout();
+  if (workspaces.length === 0) return { ...emptyLayout(), work: l.work };
   const active = l.active === id ? workspaces[Math.min(i, workspaces.length - 1)].id : l.active;
-  return { workspaces, active };
+  return { ...l, workspaces, active };
+}
+
+/** The tab in front: the Work tab or the active workspace. */
+export const tabOf = (l: Layout) => (l.work === "front" ? workTab : l.active);
+
+const behindWork = (l: Layout): Layout => ({ ...l, work: l.work && "open" });
+
+/** Opens the Work tab in front; it opens at most once. */
+export const openWork = (l: Layout): Layout => ({ ...l, work: "front" });
+
+export const closeWork = (l: Layout): Layout => ({ ...l, work: undefined });
+
+/** Brings a top-bar tab, the Work tab or a workspace, to the front. */
+export const selectTab = (l: Layout, id: string): Layout => (id === workTab ? openWork(l) : { ...behindWork(l), active: id });
+
+/**
+ * Brings a window showing session to the front: an existing one in any workspace, or else a
+ * new one, with ID id, in the active workspace. Returns the layout and the window's ID.
+ */
+export function showSession(l: Layout, session: number, id: string): [Layout, string] {
+  for (const ws of l.workspaces) {
+    const win = windowsOf(ws).find((w) => w.session === session);
+    if (win) return [selectTab(l, ws.id), win.id];
+  }
+  return [selectTab(openWindow(l, l.active, session, id), l.active), id];
 }

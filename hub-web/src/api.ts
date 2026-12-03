@@ -7,16 +7,29 @@ export type SettingsUpdate = Schemas["SettingsUpdate"];
 type Session = Schemas["Session"];
 export type ShellCommand = Schemas["ShellCommand"];
 
-// request makes one hub API call and throws the hub's error message on failure.
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** A failed hub API call, with the error body the hub or a service sent. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly body: unknown,
+  ) {
+    super(message);
+  }
+}
+
+type ServiceError = { error?: { message?: string } };
+
+/** Makes one hub API call and throws an ApiError on failure. */
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) {
-    const err = (await res.json().catch(() => null)) as Schemas["Error"] | null;
-    throw new Error(err?.message ?? `${method} ${path}: ${res.status}`);
+    // The hub's errors carry message; a service's, passed on unchanged, carry error.message.
+    const err = (await res.json().catch(() => null)) as (Partial<Schemas["Error"]> & ServiceError) | null;
+    throw new ApiError(err?.message ?? err?.error?.message ?? `${method} ${path}: ${res.status}`, err);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }

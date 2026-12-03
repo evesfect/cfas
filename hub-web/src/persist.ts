@@ -13,6 +13,7 @@ function isLayout(v: unknown): v is Layout {
     Array.isArray(l.workspaces) &&
     l.workspaces.length > 0 &&
     l.workspaces.some((ws) => ws.id === l.active) &&
+    [undefined, "open", "front"].includes(l.work) &&
     l.workspaces.every(
       (ws) =>
         typeof ws.id === "string" &&
