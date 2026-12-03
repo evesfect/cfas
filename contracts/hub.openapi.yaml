@@ -28,119 +28,15 @@ paths:
       summary: The client WebSocket.
       description: >
         Upgrades to a WebSocket. The server sends text messages, each one
-        Message as JSON: the current health and sessions right after
-        connecting and on every change, every service event as it arrives, a
-        notice when the issues change, and the output of the sessions the
-        client subscribed to. The client
-        sends text messages, each one ClientMessage as JSON.
+        Message as JSON: the current health right after connecting and on
+        every change, every service event as it arrives, and a notice when
+        the issues change. The client sends nothing.
       responses:
         "101":
           description: Switched to the WebSocket protocol; messages follow the Message schema.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Message" }
-
-  /sessions:
-    get:
-      operationId: listSessions
-      summary: Every session, running or ended, oldest first.
-      responses:
-        "200":
-          description: The sessions.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/Session" }
-    post:
-      operationId: createSession
-      summary: Start a session in the game repository.
-      description: >
-        An agent session runs the agent's CLI as `claude:<id>` or
-        `codex:<id>`; a shell session runs the shell given, or the shell
-        setting, as the owner.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/NewSession" }
-      responses:
-        "201":
-          description: The started session.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Session" }
-        "400":
-          description: >
-            The request is invalid, the owner is not set for a shell session,
-            or a shell is given for an agent session.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "500":
-          description: The process could not be started.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-
-  /sessions/{id}:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: { type: integer, format: int64 }
-    patch:
-      operationId: renameSession
-      summary: Rename a session.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/SessionRename" }
-      responses:
-        "200":
-          description: The renamed session.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Session" }
-        "404":
-          description: No such session.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-    delete:
-      operationId: killSession
-      summary: End a running session's process and everything it started.
-      responses:
-        "204":
-          description: The session has ended, or had already ended.
-        "404":
-          description: No such session.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-
-  /sessions/idle:
-    get:
-      operationId: listIdleSessions
-      summary: Running agent sessions an issue can be assigned to.
-      description: >
-        A session is idle when the hub assigned it an issue and its task for
-        that issue (in workreg: same issue, owned by its participant) is done
-        or released. Sessions never assigned an issue are not listed.
-      responses:
-        "200":
-          description: The idle sessions, oldest first.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/Session" }
-        "502":
-          description: workreg could not be reached.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
 
   /issues:
     get:
@@ -207,59 +103,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "502": { $ref: "#/components/responses/GitHubUnavailable" }
-
-  /issues/{number}/assign:
-    parameters:
-      - $ref: "#/components/parameters/IssueNumber"
-    post:
-      operationId: assignIssue
-      summary: Start an agent on an issue, in a new session or an idle one.
-      description: >
-        The agent gets one prompt, "Work on issue #N following
-        CLAUDE.md/AGENTS.md.": a new session as its CLI's first prompt, an
-        idle session typed into its terminal. This is the only text the hub
-        sends to an agent (PLAN.md §6.4).
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/Assignment" }
-      responses:
-        "200":
-          description: The idle session, now assigned the issue.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Session" }
-        "201":
-          description: The new session.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Session" }
-        "400":
-          description: Neither or both of agent and session are given.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "404":
-          description: No such session.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "409":
-          description: The session is not idle.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "500":
-          description: The process could not be started.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
-        "502":
-          description: workreg could not be reached.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
 
   /github/projects:
     get:
@@ -372,19 +215,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "502": { $ref: "#/components/responses/GitHubUnavailable" }
-
-  /shells:
-    get:
-      operationId: listShells
-      summary: The shells found on the hub's machine, the usual default first.
-      responses:
-        "200":
-          description: The shells.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/ShellCommand" }
 
   /settings:
     get:
@@ -749,100 +579,18 @@ components:
       properties:
         message: { type: string }
 
-    SessionKind:
-      type: string
-      enum: [agent, shell]
-
-    AgentName:
-      type: string
-      enum: [claude, codex]
-
-    SessionState:
-      type: string
-      enum: [running, exited, crashed]
-      description: >
-        exited: the process ended with exit code 0 or was killed through the
-        API. crashed: it ended any other way, including the hub server
-        stopping while it ran.
-
-    TerminalKind:
-      type: string
-      enum: [conpty, unix]
-      description: >
-        The session's pseudo-terminal. ConPTY (Windows) repaints the screen
-        after a resize, so a client's emulator must not reflow its buffer
-        too (xterm.js: windowsPty).
-
-    Session:
-      type: object
-      required: [id, name, kind, participant, state, terminal, createdAt]
-      properties:
-        id: { type: integer, format: int64, description: "Never reused." }
-        name: { type: string }
-        kind: { $ref: "#/components/schemas/SessionKind" }
-        agent: { $ref: "#/components/schemas/AgentName" }
-        participant:
-          type: string
-          description: The session's CFAS_ID, e.g. `claude:3` or `human:eve`.
-        state: { $ref: "#/components/schemas/SessionState" }
-        terminal: { $ref: "#/components/schemas/TerminalKind" }
-        exitCode: { type: integer }
-        createdAt: { type: string, format: date-time }
-        endedAt: { type: string, format: date-time }
-        issue:
-          type: integer
-          description: The issue the hub last assigned the session, if any.
-
-    NewSession:
-      type: object
-      description: A shell session runs `shell` if given, else the shell setting; an agent session takes no `shell`.
-      required: [kind]
-      properties:
-        kind: { $ref: "#/components/schemas/SessionKind" }
-        agent: { $ref: "#/components/schemas/AgentName" }
-        name:
-          type: string
-          description: Defaults to the participant ID.
-        shell: { $ref: "#/components/schemas/Command" }
-
-    SessionRename:
-      type: object
-      required: [name]
-      properties:
-        name: { type: string, minLength: 1 }
-
     Settings:
       type: object
-      description: "`shell` is what a shell session runs unless it is started with another."
-      required: [owner, scrollbackBytes, shell]
+      required: [owner]
       properties:
         owner:
           type: string
           description: The owner's `human:` participant ID; empty until set.
-        scrollbackBytes:
-          type: integer
-          description: How much of each session's newest output the hub keeps to replay; applies to sessions started after a change.
-        shell: { $ref: "#/components/schemas/Command" }
 
     SettingsUpdate:
       type: object
       properties:
         owner: { type: string }
-        scrollbackBytes: { type: integer, minimum: 1 }
-        shell: { $ref: "#/components/schemas/Command" }
-
-    Command:
-      type: array
-      description: A program and its arguments.
-      minItems: 1
-      items: { type: string, minLength: 1 }
-
-    ShellCommand:
-      type: object
-      required: [name, command]
-      properties:
-        name: { type: string, description: "For example \"Git Bash\"." }
-        command: { $ref: "#/components/schemas/Command" }
 
     Issue:
       type: object
@@ -955,13 +703,6 @@ components:
         id: { type: string }
         name: { type: string }
 
-    Assignment:
-      type: object
-      description: Exactly one of agent (start a new session) or session (an idle one).
-      properties:
-        agent: { $ref: "#/components/schemas/AgentName" }
-        session: { type: integer, format: int64 }
-
     IssuesMessage:
       type: object
       required: [type]
@@ -1014,94 +755,14 @@ components:
           additionalProperties: true
           description: The service's event, unchanged (the Event schema in that service's contract).
 
-    SessionsMessage:
-      type: object
-      required: [type, sessions]
-      properties:
-        type: { type: string, enum: [sessions] }
-        sessions:
-          type: array
-          items: { $ref: "#/components/schemas/Session" }
-
-    OutputMessage:
-      type: object
-      required: [type, session, offset, data]
-      properties:
-        type: { type: string, enum: [output] }
-        session: { type: integer, format: int64 }
-        offset:
-          type: integer
-          format: int64
-          description: Position of data's first byte in everything the session has written.
-        data:
-          type: string
-          format: byte
-          description: The terminal's raw output, base64-encoded.
-
     Message:
       oneOf:
         - $ref: "#/components/schemas/HealthMessage"
         - $ref: "#/components/schemas/EventMessage"
-        - $ref: "#/components/schemas/SessionsMessage"
-        - $ref: "#/components/schemas/OutputMessage"
         - $ref: "#/components/schemas/IssuesMessage"
       discriminator:
         propertyName: type
         mapping:
           health: "#/components/schemas/HealthMessage"
           event: "#/components/schemas/EventMessage"
-          sessions: "#/components/schemas/SessionsMessage"
-          output: "#/components/schemas/OutputMessage"
           issues: "#/components/schemas/IssuesMessage"
-
-    SubscribeMessage:
-      type: object
-      required: [type, session, since]
-      description: >
-        Start receiving a session's output from offset since, or from the
-        oldest output still kept if since is older.
-      properties:
-        type: { type: string, enum: [subscribe] }
-        session: { type: integer, format: int64 }
-        since: { type: integer, format: int64 }
-
-    UnsubscribeMessage:
-      type: object
-      required: [type, session]
-      properties:
-        type: { type: string, enum: [unsubscribe] }
-        session: { type: integer, format: int64 }
-
-    InputMessage:
-      type: object
-      required: [type, session, data]
-      properties:
-        type: { type: string, enum: [input] }
-        session: { type: integer, format: int64 }
-        data:
-          type: string
-          description: Keystrokes as typed, written to the terminal unchanged.
-
-    ResizeMessage:
-      type: object
-      required: [type, session, cols, rows]
-      description: Sets the session's terminal size; the latest resize wins.
-      properties:
-        type: { type: string, enum: [resize] }
-        session: { type: integer, format: int64 }
-        cols: { type: integer, minimum: 1 }
-        rows: { type: integer, minimum: 1 }
-
-    ClientMessage:
-      oneOf:
-        - $ref: "#/components/schemas/SubscribeMessage"
-        - $ref: "#/components/schemas/UnsubscribeMessage"
-        - $ref: "#/components/schemas/InputMessage"
-        - $ref: "#/components/schemas/ResizeMessage"
-      discriminator:
-        propertyName: type
-        mapping:
-          subscribe: "#/components/schemas/SubscribeMessage"
-          unsubscribe: "#/components/schemas/UnsubscribeMessage"
-          input: "#/components/schemas/InputMessage"
-          resize: "#/components/schemas/ResizeMessage"

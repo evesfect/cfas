@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Session } from "./hubSocket";
 import type { Task } from "./work";
 import { WorkTab } from "./WorkTab";
 
@@ -27,17 +26,6 @@ const tasks = [
   task("T2", "blocked", "human:eve", { blocker: { kind: "question", text: "Which API?" } }),
   task("T3", "implementing", "codex:4", { blocker: { kind: "question", text: "Old question?", answer: "yes" } }),
 ];
-
-const agent: Session = {
-  id: 3,
-  name: "claude:3",
-  kind: "agent",
-  agent: "claude",
-  participant: "claude:3",
-  state: "running",
-  terminal: "conpty",
-  createdAt: "2026-12-03T10:00:00Z",
-};
 
 interface Call {
   method: string;
@@ -66,11 +54,10 @@ async function renderWork(answer: (c: Call) => [number, unknown] = defaultAnswer
       return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
     }),
   );
-  const showSession = vi.fn();
-  render(<WorkTab changes={0} sessions={[agent]} showSession={showSession} />);
+  render(<WorkTab changes={0} />);
   await screen.findByText("T1");
   const loads = calls.length;
-  return { actions: () => calls.slice(loads), showSession };
+  return { actions: () => calls.slice(loads) };
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
@@ -91,7 +78,7 @@ describe("Work tab", () => {
         return new Response(JSON.stringify(url === "/workreg/holds" ? [] : tasks), { status: 200 });
       }),
     );
-    render(<WorkTab changes={0} sessions={[]} showSession={() => {}} />);
+    render(<WorkTab changes={0} />);
     await screen.findByText("T1");
     expect(calls.sort()).toEqual(["/workreg/holds", "/workreg/tasks?active=true"]);
   });
@@ -231,13 +218,5 @@ describe("Work tab", () => {
     await renderWork();
     expect(screen.getByText(/Which API\?/)).toBeTruthy();
     expect(screen.queryByText(/Old question\?/)).toBeNull();
-  });
-
-  it("links an agent's task to its session's window", async () => {
-    const { showSession, actions } = await renderWork();
-    click("Show claude:3's window");
-    expect(showSession).toHaveBeenCalledWith(3);
-    expect(actions()).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "Show human:eve's window" })).toBeNull();
   });
 });

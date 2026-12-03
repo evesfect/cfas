@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitHubProject, GitHubProjectRef, IssueList, ProjectField } from "./api";
-import type { Session } from "./hubSocket";
 import { IssuesPage } from "./IssuesPage";
 
 beforeEach(() => localStorage.clear());
@@ -41,18 +40,6 @@ const fields: ProjectField[] = [
   { id: 8, name: "Priority", options: [{ id: "o-p0", name: "P0" }] },
 ];
 
-const idleSession: Session = {
-  id: 4,
-  name: "claude:4",
-  kind: "agent",
-  agent: "claude",
-  participant: "claude:4",
-  state: "running",
-  terminal: "conpty",
-  createdAt: "2026-12-03T10:00:00Z",
-  issue: 9,
-};
-
 const projectHub = {
   "/github/projects": () => Response.json([game]),
   "/issues": () => Response.json(allIssues),
@@ -62,16 +49,14 @@ const projectHub = {
 // hub stubs fetch with answers by path and returns the calls made.
 function hub(answers: Record<string, () => Response>) {
   const fetch = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async (path) =>
-    (answers[path] ?? (path === "/github/projects" ? () => Response.json([]) : () => Response.json(idleSession)))(),
+    (answers[path] ?? (path === "/github/projects" ? () => Response.json([]) : () => Response.json({})))(),
   );
   vi.stubGlobal("fetch", fetch);
   return (path: string, method = "GET") => fetch.mock.calls.filter(([p, init]) => p === path && (init?.method ?? "GET") === method);
 }
 
 const listed = () => screen.queryAllByText(/^#\d+/).map((e) => e.textContent);
-const page = (props: { issuesVersion?: number; showSession?: (s: number) => void } = {}) => (
-  <IssuesPage issuesVersion={props.issuesVersion ?? 0} showSession={props.showSession ?? (() => {})} />
-);
+const page = (props: { issuesVersion?: number } = {}) => <IssuesPage issuesVersion={props.issuesVersion ?? 0} />;
 
 describe("IssuesPage", () => {
   it("lists every open issue without a Project, with no column filter", async () => {
@@ -131,27 +116,6 @@ describe("IssuesPage", () => {
     expect(calls("/github/projects/1", "DELETE")).toHaveLength(0);
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     await waitFor(() => expect(calls("/github/projects/1", "DELETE")).toHaveLength(1));
-  });
-
-  it("assigns an issue to a new agent with one API call", async () => {
-    const calls = hub({ ...projectHub, "/sessions/idle": () => Response.json([]) });
-    const showSession = vi.fn();
-    render(page({ showSession }));
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for #12" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "New Codex" }));
-    await waitFor(() => expect(calls("/issues/12/assign", "POST")).toHaveLength(1));
-    expect(calls("/issues/12/assign", "POST")[0][1]).toMatchObject({ body: JSON.stringify({ agent: "codex" }) });
-    expect(showSession).not.toHaveBeenCalled(); // the new session's window opens when the hub announces it
-  });
-
-  it("assigns an issue to an idle session and shows its window, reusing an open one", async () => {
-    const calls = hub({ ...projectHub, "/sessions/idle": () => Response.json([idleSession]) });
-    const showSession = vi.fn();
-    render(page({ showSession }));
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for #12" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /claude:4/ }));
-    await waitFor(() => expect(showSession).toHaveBeenCalledWith(4));
-    expect(calls("/issues/12/assign", "POST")[0][1]).toMatchObject({ body: JSON.stringify({ session: 4 }) });
   });
 
   it("shows why GitHub cannot be reached and the latest sync error", async () => {

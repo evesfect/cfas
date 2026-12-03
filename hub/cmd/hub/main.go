@@ -18,13 +18,10 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
-	"time"
 
 	"github.com/evesfect/cfas/hub/internal/api"
 	"github.com/evesfect/cfas/hub/internal/github"
 	"github.com/evesfect/cfas/hub/internal/server"
-	"github.com/evesfect/cfas/hub/internal/shells"
 	"github.com/evesfect/cfas/hub/internal/store"
 )
 
@@ -42,7 +39,7 @@ func run(args []string, stderr io.Writer) int {
 	addr := fs.String("addr", "127.0.0.1:7400", "listen address")
 	workreg := fs.String("workreg", "http://127.0.0.1:7410", "workreg service address")
 	validator := fs.String("validator", "http://127.0.0.1:7420", "validator service address")
-	repo := fs.String("repo", "", "the game repository, where sessions start")
+	repo := fs.String("repo", "", "the game repository, whose origin is the GitHub repository")
 	owner := fs.String("owner", "", "set the owner's human:<name> participant ID")
 	data := fs.String("data", dataDir(), "folder for hub.db")
 	if fs.Parse(args[1:]) != nil {
@@ -52,17 +49,12 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 1
 	}
-	st, err := store.Open(filepath.Join(*data, "hub.db"), api.Settings{ScrollbackBytes: 1 << 20, Shell: defaultShell(shells.Detect())})
+	st, err := store.Open(filepath.Join(*data, "hub.db"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	defer st.Close()
-	// This hub process starts with no sessions; any recorded as running ended with the previous one.
-	if err := st.CrashRunning(context.Background(), time.Now()); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
 	if *owner != "" {
 		if _, err := st.UpdateSettings(context.Background(), api.SettingsUpdate{Owner: owner}); err != nil {
 			fmt.Fprintln(stderr, err)
@@ -70,16 +62,12 @@ func run(args []string, stderr io.Writer) int {
 		}
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if err := restoreCtrlC(); err != nil {
-		log.Warn("could not restore Ctrl+C handling; Ctrl+C may not reach terminals", "err", err)
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	hub := server.New([]server.Service{{Name: api.Workreg, URL: *workreg}, {Name: api.Validator, URL: *validator}}, server.Options{
 		Store:  st,
 		Repo:   *repo,
-		Env:    []string{"WORKREG_URL=" + *workreg},
 		GitHub: &github.Config{},
 	})
 	go hub.Run(ctx)
@@ -89,7 +77,6 @@ func run(args []string, stderr io.Writer) int {
 		<-ctx.Done()
 		srv.Shutdown(context.Background())
 	}()
-	defer hub.Close()
 	log.Info("hub serving", "addr", *addr, "repo", *repo, "data", *data, "workreg", *workreg, "validator", *validator)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, err)
@@ -109,16 +96,4 @@ func dataDir() string {
 		base = filepath.Join(home, ".local", "share")
 	}
 	return filepath.Join(base, "cfas")
-}
-
-// defaultShell is the shell setting until the owner changes it: the user's login
-// shell outside Windows, else the first shell found.
-func defaultShell(found []api.ShellCommand) api.Command {
-	if sh := os.Getenv("SHELL"); sh != "" && runtime.GOOS != "windows" {
-		return api.Command{sh}
-	}
-	if len(found) > 0 {
-		return found[0].Command
-	}
-	return api.Command{"/bin/sh"}
 }

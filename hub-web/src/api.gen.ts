@@ -30,70 +30,9 @@ export interface paths {
         };
         /**
          * The client WebSocket.
-         * @description Upgrades to a WebSocket. The server sends text messages, each one Message as JSON: the current health and sessions right after connecting and on every change, every service event as it arrives, a notice when the issues change, and the output of the sessions the client subscribed to. The client sends text messages, each one ClientMessage as JSON.
+         * @description Upgrades to a WebSocket. The server sends text messages, each one Message as JSON: the current health right after connecting and on every change, every service event as it arrives, and a notice when the issues change. The client sends nothing.
          */
         get: operations["connect"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Every session, running or ended, oldest first. */
-        get: operations["listSessions"];
-        put?: never;
-        /**
-         * Start a session in the game repository.
-         * @description An agent session runs the agent's CLI as `claude:<id>` or `codex:<id>`; a shell session runs the shell given, or the shell setting, as the owner.
-         */
-        post: operations["createSession"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/sessions/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** End a running session's process and everything it started. */
-        delete: operations["killSession"];
-        options?: never;
-        head?: never;
-        /** Rename a session. */
-        patch: operations["renameSession"];
-        trace?: never;
-    };
-    "/sessions/idle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Running agent sessions an issue can be assigned to.
-         * @description A session is idle when the hub assigned it an issue and its task for that issue (in workreg: same issue, owned by its participant) is done or released. Sessions never assigned an issue are not listed.
-         */
-        get: operations["listIdleSessions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -137,28 +76,6 @@ export interface paths {
         head?: never;
         /** Change an issue's title, body or column in a Project. */
         patch: operations["updateIssue"];
-        trace?: never;
-    };
-    "/issues/{number}/assign": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                number: components["parameters"]["IssueNumber"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Start an agent on an issue, in a new session or an idle one.
-         * @description The agent gets one prompt, "Work on issue #N following CLAUDE.md/AGENTS.md.": a new session as its CLI's first prompt, an idle session typed into its terminal. This is the only text the hub sends to an agent (PLAN.md §6.4).
-         */
-        post: operations["assignIssue"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/github/projects": {
@@ -227,23 +144,6 @@ export interface paths {
         };
         /** An added Project's single-select fields, any of which can hold its columns. */
         get: operations["listGitHubProjectFields"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/shells": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The shells found on the hub's machine, the usual default first. */
-        get: operations["listShells"];
         put?: never;
         post?: never;
         delete?: never;
@@ -503,71 +403,12 @@ export interface components {
         Error: {
             message: string;
         };
-        /** @enum {string} */
-        SessionKind: "agent" | "shell";
-        /** @enum {string} */
-        AgentName: "claude" | "codex";
-        /**
-         * @description exited: the process ended with exit code 0 or was killed through the API. crashed: it ended any other way, including the hub server stopping while it ran.
-         * @enum {string}
-         */
-        SessionState: "running" | "exited" | "crashed";
-        /**
-         * @description The session's pseudo-terminal. ConPTY (Windows) repaints the screen after a resize, so a client's emulator must not reflow its buffer too (xterm.js: windowsPty).
-         * @enum {string}
-         */
-        TerminalKind: "conpty" | "unix";
-        Session: {
-            /**
-             * Format: int64
-             * @description Never reused.
-             */
-            id: number;
-            name: string;
-            kind: components["schemas"]["SessionKind"];
-            agent?: components["schemas"]["AgentName"];
-            /** @description The session's CFAS_ID, e.g. `claude:3` or `human:eve`. */
-            participant: string;
-            state: components["schemas"]["SessionState"];
-            terminal: components["schemas"]["TerminalKind"];
-            exitCode?: number;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            endedAt?: string;
-            /** @description The issue the hub last assigned the session, if any. */
-            issue?: number;
-        };
-        /** @description A shell session runs `shell` if given, else the shell setting; an agent session takes no `shell`. */
-        NewSession: {
-            kind: components["schemas"]["SessionKind"];
-            agent?: components["schemas"]["AgentName"];
-            /** @description Defaults to the participant ID. */
-            name?: string;
-            shell?: components["schemas"]["Command"];
-        };
-        SessionRename: {
-            name: string;
-        };
-        /** @description `shell` is what a shell session runs unless it is started with another. */
         Settings: {
             /** @description The owner's `human:` participant ID; empty until set. */
             owner: string;
-            /** @description How much of each session's newest output the hub keeps to replay; applies to sessions started after a change. */
-            scrollbackBytes: number;
-            shell: components["schemas"]["Command"];
         };
         SettingsUpdate: {
             owner?: string;
-            scrollbackBytes?: number;
-            shell?: components["schemas"]["Command"];
-        };
-        /** @description A program and its arguments. */
-        Command: string[];
-        ShellCommand: {
-            /** @description For example "Git Bash". */
-            name: string;
-            command: components["schemas"]["Command"];
         };
         Issue: {
             number: number;
@@ -650,12 +491,6 @@ export interface components {
             id: string;
             name: string;
         };
-        /** @description Exactly one of agent (start a new session) or session (an idle one). */
-        Assignment: {
-            agent?: components["schemas"]["AgentName"];
-            /** Format: int64 */
-            session?: number;
-        };
         /** @description The issues, their columns or the added Projects changed; clients fetch them again. */
         IssuesMessage: {
             /**
@@ -697,79 +532,7 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        SessionsMessage: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "sessions";
-            sessions: components["schemas"]["Session"][];
-        };
-        OutputMessage: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "output";
-            /** Format: int64 */
-            session: number;
-            /**
-             * Format: int64
-             * @description Position of data's first byte in everything the session has written.
-             */
-            offset: number;
-            /**
-             * Format: byte
-             * @description The terminal's raw output, base64-encoded.
-             */
-            data: string;
-        };
-        Message: components["schemas"]["HealthMessage"] | components["schemas"]["EventMessage"] | components["schemas"]["SessionsMessage"] | components["schemas"]["OutputMessage"] | components["schemas"]["IssuesMessage"];
-        /** @description Start receiving a session's output from offset since, or from the oldest output still kept if since is older. */
-        SubscribeMessage: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "subscribe";
-            /** Format: int64 */
-            session: number;
-            /** Format: int64 */
-            since: number;
-        };
-        UnsubscribeMessage: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "unsubscribe";
-            /** Format: int64 */
-            session: number;
-        };
-        InputMessage: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "input";
-            /** Format: int64 */
-            session: number;
-            /** @description Keystrokes as typed, written to the terminal unchanged. */
-            data: string;
-        };
-        /** @description Sets the session's terminal size; the latest resize wins. */
-        ResizeMessage: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "resize";
-            /** Format: int64 */
-            session: number;
-            cols: number;
-            rows: number;
-        };
-        ClientMessage: components["schemas"]["SubscribeMessage"] | components["schemas"]["UnsubscribeMessage"] | components["schemas"]["InputMessage"] | components["schemas"]["ResizeMessage"];
+        Message: components["schemas"]["HealthMessage"] | components["schemas"]["EventMessage"] | components["schemas"]["IssuesMessage"];
         ParticipantId: string;
         /** @enum {string} */
         TaskState: "implementing" | "blocked" | "awaiting-test" | "testing" | "failed" | "awaiting-approval" | "done" | "released";
@@ -1060,161 +823,6 @@ export interface operations {
             };
         };
     };
-    listSessions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The sessions. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Session"][];
-                };
-            };
-        };
-    };
-    createSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewSession"];
-            };
-        };
-        responses: {
-            /** @description The started session. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Session"];
-                };
-            };
-            /** @description The request is invalid, the owner is not set for a shell session, or a shell is given for an agent session. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The process could not be started. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    killSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The session has ended, or had already ended. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No such session. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    renameSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SessionRename"];
-            };
-        };
-        responses: {
-            /** @description The renamed session. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Session"];
-                };
-            };
-            /** @description No such session. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    listIdleSessions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The idle sessions, oldest first. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Session"][];
-                };
-            };
-            /** @description workreg could not be reached. */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     listIssues: {
         parameters: {
             query?: {
@@ -1316,86 +924,6 @@ export interface operations {
                 };
             };
             502: components["responses"]["GitHubUnavailable"];
-        };
-    };
-    assignIssue: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                number: components["parameters"]["IssueNumber"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Assignment"];
-            };
-        };
-        responses: {
-            /** @description The idle session, now assigned the issue. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Session"];
-                };
-            };
-            /** @description The new session. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Session"];
-                };
-            };
-            /** @description Neither or both of agent and session are given. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description No such session. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The session is not idle. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The process could not be started. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description workreg could not be reached. */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
         };
     };
     listGitHubProjects: {
@@ -1585,26 +1113,6 @@ export interface operations {
                 };
             };
             502: components["responses"]["GitHubUnavailable"];
-        };
-    };
-    listShells: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The shells. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ShellCommand"][];
-                };
-            };
         };
     };
     getSettings: {

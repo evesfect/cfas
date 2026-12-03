@@ -1,71 +1,32 @@
-import { emptyLayout, type Layout } from "./layout";
-
-// Workspaces, layouts and the Issues page's Project are presentation state, saved in the browser only (HUB-UI-PLAN.md §8).
-const key = "hub.layout.v1";
+// The selected page and the Issues page's Project are presentation state, saved in the browser only (HUB-UI-PLAN.md §7).
+const pageKey = "hub.page.v1";
 const issuesProjectKey = "hub.issuesProject.v1";
 
-const isNumberArray = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every((n) => typeof n === "number");
+type Get = Pick<Storage, "getItem">;
+type Set = Pick<Storage, "setItem">;
 
-function isLayout(v: unknown): v is Layout {
-  const l = v as Layout;
-  return (
-    typeof l === "object" &&
-    l !== null &&
-    Array.isArray(l.workspaces) &&
-    l.workspaces.length > 0 &&
-    l.workspaces.some((ws) => ws.id === l.active) &&
-    [undefined, "open", "front"].includes(l.work) &&
-    l.workspaces.every(
-      (ws) =>
-        typeof ws.id === "string" &&
-        typeof ws.name === "string" &&
-        Array.isArray(ws.columns) &&
-        isNumberArray(ws.sizes, ws.columns.length) &&
-        ws.columns.every(
-          (c) =>
-            Array.isArray(c.rows) &&
-            c.rows.length > 0 &&
-            isNumberArray(c.sizes, c.rows.length) &&
-            c.rows.every((w) => typeof w.id === "string" && typeof w.session === "number" && typeof w.minimized === "boolean"),
-        ),
-    )
-  );
-}
-
-/** Returns the saved layout, or one empty workspace if none can be read. */
-export function loadLayout(storage: Pick<Storage, "getItem">): Layout {
+function load<T>(storage: Get, key: string, valid: (v: unknown) => v is T): T | undefined {
   try {
     const saved: unknown = JSON.parse(storage.getItem(key) ?? "null");
-    if (isLayout(saved)) return saved;
+    if (valid(saved)) return saved;
   } catch {
-    // Unreadable or unavailable storage falls through to a fresh layout.
-  }
-  return emptyLayout();
-}
-
-export function saveLayout(storage: Pick<Storage, "setItem">, layout: Layout) {
-  try {
-    storage.setItem(key, JSON.stringify(layout));
-  } catch {
-    // A browser that refuses storage just doesn't keep the layout.
-  }
-}
-
-/** Returns the Project the Issues page last showed, or undefined for none. */
-export function loadIssuesProject(storage: Pick<Storage, "getItem">): number | undefined {
-  try {
-    const saved: unknown = JSON.parse(storage.getItem(issuesProjectKey) ?? "null");
-    if (typeof saved === "number") return saved;
-  } catch {
-    // Unreadable or unavailable storage shows no Project.
+    // Unreadable or unavailable storage reads as nothing saved.
   }
   return undefined;
 }
 
-export function saveIssuesProject(storage: Pick<Storage, "setItem">, project: number | undefined) {
+function save(storage: Set, key: string, value: unknown) {
   try {
-    storage.setItem(issuesProjectKey, JSON.stringify(project ?? null));
+    storage.setItem(key, JSON.stringify(value));
   } catch {
     // A browser that refuses storage just doesn't keep the choice.
   }
 }
+
+/** Returns the page last shown, if any; the caller checks it still exists. */
+export const loadPage = (storage: Get) => load(storage, pageKey, (v): v is string => typeof v === "string");
+export const savePage = (storage: Set, page: string) => save(storage, pageKey, page);
+
+/** Returns the Project the Issues page last showed, or undefined for none. */
+export const loadIssuesProject = (storage: Get) => load(storage, issuesProjectKey, (v): v is number => typeof v === "number");
+export const saveIssuesProject = (storage: Set, project: number | undefined) => save(storage, issuesProjectKey, project ?? null);

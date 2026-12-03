@@ -1,5 +1,5 @@
-// Package store persists the hub's sessions, settings, issue assignments,
-// added GitHub Projects and GitHub sync position in SQLite.
+// Package store persists the hub's settings, added GitHub Projects and GitHub
+// sync position in SQLite.
 package store
 
 import (
@@ -12,9 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -29,12 +27,14 @@ var (
 	schemaV2 string
 	//go:embed schema_v3.sql
 	schemaV3 string
+	//go:embed schema_v4.sql
+	schemaV4 string
 	// migrations[i] upgrades a database from user_version i to i+1.
-	migrations = []string{schemaV1, schemaV2, schemaV3}
+	migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4}
 )
 
 var (
-	// ErrNotFound is returned for an unknown session or Project.
+	// ErrNotFound is returned for an unknown Project.
 	ErrNotFound = errors.New("not found")
 	// ErrConflict is returned for adding a Project already added.
 	ErrConflict = errors.New("conflict")
@@ -44,13 +44,11 @@ var (
 
 // Store is the hub's database.
 type Store struct {
-	db       *sql.DB
-	defaults api.Settings
+	db *sql.DB
 }
 
 // Open opens or creates the database at path and upgrades its schema.
-// Settings never changed read as defaults.
-func Open(path string, defaults api.Settings) (*Store, error) {
+func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -63,7 +61,7 @@ func Open(path string, defaults api.Settings) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, defaults: defaults}, nil
+	return &Store{db: db}, nil
 }
 
 func migrate(db *sql.DB) error {
@@ -94,152 +92,6 @@ func migrate(db *sql.DB) error {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// CreateSession records a new running session. An agent session's participant is
-// `<agent>:<id>`; a shell session's is the owner. The name defaults to the participant.
-func (s *Store) CreateSession(ctx context.Context, kind api.SessionKind, agent *api.AgentName, name string, terminal api.TerminalKind, now time.Time) (api.Session, error) {
-	switch {
-	case kind == api.Agent && agent == nil:
-		return api.Session{}, fmt.Errorf("%w: an agent session needs an agent", ErrInvalid)
-	case kind == api.Shell && agent != nil:
-		return api.Session{}, fmt.Errorf("%w: a shell session has no agent", ErrInvalid)
-	case kind != api.Agent && kind != api.Shell:
-		return api.Session{}, fmt.Errorf("%w: unknown session kind %q", ErrInvalid, kind)
-	}
-	settings, err := s.Settings(ctx)
-	if err != nil {
-		return api.Session{}, err
-	}
-	if kind == api.Shell && settings.Owner == "" {
-		return api.Session{}, fmt.Errorf("%w: set the owner before starting a shell session", ErrInvalid)
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return api.Session{}, err
-	}
-	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sessions (kind, agent, name, participant, state, terminal, created_at) VALUES (?, ?, '', '', ?, ?, ?)`,
-		kind, nullable(agent), api.Running, terminal, now.Format(time.RFC3339Nano))
-	if err != nil {
-		return api.Session{}, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return api.Session{}, err
-	}
-	participant := settings.Owner
-	if agent != nil {
-		participant = fmt.Sprintf("%s:%d", *agent, id)
-	}
-	if name == "" {
-		name = participant
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET name = ?, participant = ? WHERE id = ?`, name, participant, id); err != nil {
-		return api.Session{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return api.Session{}, err
-	}
-	return s.Session(ctx, id)
-}
-
-const sessionColumns = `id, kind, agent, name, participant, state, terminal, exit_code, created_at, ended_at,
-	(SELECT issue FROM assignments a WHERE a.session_id = sessions.id ORDER BY a.id DESC LIMIT 1)`
-
-// Sessions returns every session, oldest first.
-func (s *Store) Sessions(ctx context.Context) ([]api.Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionColumns+` FROM sessions ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	list := []api.Session{}
-	for rows.Next() {
-		sess, err := scanSession(rows)
-		if err != nil {
-			return nil, err
-		}
-		list = append(list, sess)
-	}
-	return list, rows.Err()
-}
-
-// Session returns one session.
-func (s *Store) Session(ctx context.Context, id int64) (api.Session, error) {
-	sess, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = ?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return api.Session{}, ErrNotFound
-	}
-	return sess, err
-}
-
-// Rename changes a session's name.
-func (s *Store) Rename(ctx context.Context, id int64, name string) (api.Session, error) {
-	if name == "" {
-		return api.Session{}, fmt.Errorf("%w: a name cannot be empty", ErrInvalid)
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET name = ? WHERE id = ?`, name, id)
-	if err != nil {
-		return api.Session{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return api.Session{}, ErrNotFound
-	}
-	return s.Session(ctx, id)
-}
-
-// End records that a running session's process has ended.
-func (s *Store) End(ctx context.Context, id int64, state api.SessionState, exitCode *int, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET state = ?, exit_code = ?, ended_at = ? WHERE id = ? AND state = ?`,
-		state, nullable(exitCode), now.Format(time.RFC3339Nano), id, api.Running)
-	return err
-}
-
-// CrashRunning marks every session still recorded as running as crashed. The hub
-// calls it at start: its sessions' processes ended with the previous hub process.
-func (s *Store) CrashRunning(ctx context.Context, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET state = ?, ended_at = ? WHERE state = ?`,
-		api.Crashed, now.Format(time.RFC3339Nano), api.Running)
-	return err
-}
-
-type scanner interface{ Scan(dest ...any) error }
-
-func scanSession(row scanner) (api.Session, error) {
-	var (
-		sess            api.Session
-		agent, ended    sql.NullString
-		exitCode, issue sql.NullInt64
-		created         string
-		kind, state     string
-		term            string
-	)
-	if err := row.Scan(&sess.Id, &kind, &agent, &sess.Name, &sess.Participant, &state, &term, &exitCode, &created, &ended, &issue); err != nil {
-		return api.Session{}, err
-	}
-	sess.Kind, sess.State, sess.Terminal = api.SessionKind(kind), api.SessionState(state), api.TerminalKind(term)
-	if agent.Valid {
-		sess.Agent = ptr(api.AgentName(agent.String))
-	}
-	if exitCode.Valid {
-		sess.ExitCode = ptr(int(exitCode.Int64))
-	}
-	if issue.Valid {
-		sess.Issue = ptr(int(issue.Int64))
-	}
-	var err error
-	if sess.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
-		return api.Session{}, err
-	}
-	if ended.Valid {
-		t, err := time.Parse(time.RFC3339Nano, ended.String)
-		if err != nil {
-			return api.Session{}, err
-		}
-		sess.EndedAt = &t
-	}
-	return sess, nil
-}
-
 // Settings returns the hub's settings.
 func (s *Store) Settings(ctx context.Context) (api.Settings, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
@@ -247,26 +99,14 @@ func (s *Store) Settings(ctx context.Context) (api.Settings, error) {
 		return api.Settings{}, err
 	}
 	defer rows.Close()
-	settings := s.defaults
+	var settings api.Settings
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
 			return api.Settings{}, err
 		}
-		switch key {
-		case "owner":
+		if key == "owner" {
 			settings.Owner = value
-		case "scrollbackBytes":
-			if settings.ScrollbackBytes, err = strconv.Atoi(value); err != nil {
-				return api.Settings{}, err
-			}
-		case "shell":
-			// A fresh slice: unmarshalling into settings.Shell would overwrite the defaults' array.
-			var shell api.Command
-			if err := json.Unmarshal([]byte(value), &shell); err != nil {
-				return api.Settings{}, err
-			}
-			settings.Shell = shell
 		}
 	}
 	return settings, rows.Err()
@@ -282,19 +122,6 @@ func (s *Store) UpdateSettings(ctx context.Context, u api.SettingsUpdate) (api.S
 		}
 		changes["owner"] = *u.Owner
 	}
-	if u.ScrollbackBytes != nil {
-		if *u.ScrollbackBytes < 1 {
-			return api.Settings{}, fmt.Errorf("%w: scrollback must be at least one byte", ErrInvalid)
-		}
-		changes["scrollbackBytes"] = strconv.Itoa(*u.ScrollbackBytes)
-	}
-	if u.Shell != nil {
-		if !ValidCommand(*u.Shell) {
-			return api.Settings{}, fmt.Errorf("%w: the shell needs a program", ErrInvalid)
-		}
-		shell, _ := json.Marshal(*u.Shell)
-		changes["shell"] = string(shell)
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return api.Settings{}, err
@@ -309,15 +136,6 @@ func (s *Store) UpdateSettings(ctx context.Context, u api.SettingsUpdate) (api.S
 		return api.Settings{}, err
 	}
 	return s.Settings(ctx)
-}
-
-// Assign records that the hub assigned an issue to a session.
-func (s *Store) Assign(ctx context.Context, sessionID int64, issue int, now time.Time) error {
-	if _, err := s.Session(ctx, sessionID); err != nil {
-		return err
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO assignments (session_id, issue, assigned_at) VALUES (?, ?, ?)`, sessionID, issue, now.Format(time.RFC3339Nano))
-	return err
 }
 
 // Cursor is the sequence number of the last event from service that the GitHub sync has applied, or 0.
@@ -431,6 +249,8 @@ func (s *Store) RemoveProject(ctx context.Context, id int64) error {
 	return nil
 }
 
+type scanner interface{ Scan(dest ...any) error }
+
 func scanProject(row scanner) (api.GitHubProject, error) {
 	var (
 		p     api.GitHubProject
@@ -444,11 +264,6 @@ func scanProject(row scanner) (api.GitHubProject, error) {
 		p.StatusField = &field.Int64
 	}
 	return p, json.Unmarshal([]byte(m), &p.StatusMap)
-}
-
-// ValidCommand reports whether c names a program and has no empty arguments.
-func ValidCommand(c api.Command) bool {
-	return len(c) > 0 && !slices.Contains(c, "")
 }
 
 func ptr[T any](v T) *T { return &v }

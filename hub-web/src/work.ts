@@ -1,5 +1,4 @@
 import type { components } from "./api.gen";
-import type { Session } from "./hubSocket";
 
 type Schemas = components["schemas"];
 export type Task = Schemas["Task"];
@@ -39,6 +38,3 @@ export function actionsFor(t: Task): Action[] {
     "history",
   ];
 }
-
-/** The agent session a task's owner runs in, if this hub started it. */
-export const agentSession = (sessions: Session[], owner: string) => sessions.find((s) => s.kind === "agent" && s.participant === owner);

@@ -1,19 +1,16 @@
-import { Alert, Button, Dialog, DialogBody, DialogFooter, FormGroup, InputGroup, Menu, MenuDivider, MenuItem, Popover, Tag, TextArea, Tree, type TreeNodeInfo } from "@blueprintjs/core";
-import { EditPencil, MoreHoriz, OpenInBrowser, Plus, Settings, Sparks, Trash } from "iconoir-react/regular";
+import { Alert, Button, Dialog, DialogBody, DialogFooter, FormGroup, InputGroup, Menu, MenuItem, Popover, Tag, TextArea, Tree, type TreeNodeInfo } from "@blueprintjs/core";
+import { EditPencil, MoreHoriz, OpenInBrowser, Plus, Settings, Trash } from "iconoir-react/regular";
 import { useEffect, useState } from "react";
 import {
   addProject,
-  assignIssue,
   createIssue,
   listAvailableProjects,
-  listIdleSessions,
   listIssues,
   listProjectFields,
   listProjects,
   removeProject,
   updateIssue,
   updateProject,
-  type Assignment,
   type GitHubProject,
   type GitHubProjectRef,
   type Issue,
@@ -22,7 +19,6 @@ import {
   type StatusMap,
   type TaskState,
 } from "./api";
-import type { Session } from "./hubSocket";
 import { loadIssuesProject, saveIssuesProject } from "./persist";
 import { Select } from "./SettingsPage";
 import { useAction } from "./useAction";
@@ -30,21 +26,18 @@ import { useAction } from "./useAction";
 export interface IssuesPageProps {
   /** Changes whenever the hub says the issues or the added Projects changed. */
   issuesVersion: number;
-  /** Brings the session's window to the front, opening one if none shows it. */
-  showSession: (session: number) => void;
 }
 
 const noProject = "";
 const allColumns = "";
 
-/** The game repository's open issues, or one added GitHub Project's, filterable by column; assigning one starts an agent on it. */
-export function IssuesPage({ issuesVersion, showSession }: IssuesPageProps) {
+/** The game repository's open issues, or one added GitHub Project's, filterable by column. */
+export function IssuesPage({ issuesVersion }: IssuesPageProps) {
   const { error, run } = useAction();
   const [projects, setProjects] = useState<GitHubProject[]>([]);
   const [selected, setSelected] = useState(() => loadIssuesProject(localStorage));
   const [list, setList] = useState<IssueList>();
   const [filter, setFilter] = useState(allColumns);
-  const [idle, setIdle] = useState<Session[]>([]);
   const [editing, setEditing] = useState<Issue | "new">();
   const [dialog, setDialog] = useState<"add" | "settings" | "remove">();
   const project = projects.find((p) => p.id === selected);
@@ -67,17 +60,8 @@ export function IssuesPage({ issuesVersion, showSession }: IssuesPageProps) {
     setFilter(allColumns);
   };
 
-  // A new session's window opens when the hub announces the session; an idle one already exists.
-  const assign = (issue: number, a: Assignment) => run(() => assignIssue(issue, a).then((s) => a.session !== undefined && showSession(s.id)));
   const issueMenu = (is: Issue) => (
     <Menu size="small">
-      <MenuDivider title="Assign to" />
-      <MenuItem icon={<Sparks />} text="New Claude" onClick={() => assign(is.number, { agent: "claude" })} />
-      <MenuItem icon={<Sparks />} text="New Codex" onClick={() => assign(is.number, { agent: "codex" })} />
-      {idle.map((s) => (
-        <MenuItem key={s.id} icon={<Sparks />} text={s.name} label="idle" onClick={() => assign(is.number, { session: s.id })} />
-      ))}
-      <MenuDivider />
       <MenuItem icon={<EditPencil />} text="Edit…" onClick={() => setEditing(is)} />
       <MenuItem icon={<OpenInBrowser />} text="Open on GitHub" href={is.url} target="_blank" rel="noreferrer" />
     </Menu>
@@ -102,7 +86,7 @@ export function IssuesPage({ issuesVersion, showSession }: IssuesPageProps) {
     secondaryLabel: (
       <>
         {is.column && <Tag minimal>{is.column}</Tag>}
-        <Popover content={issueMenu(is)} placement="bottom-end" onOpening={() => listIdleSessions().then(setIdle, () => setIdle([]))}>
+        <Popover content={issueMenu(is)} placement="bottom-end">
           <Button variant="minimal" size="small" icon={<MoreHoriz />} aria-label={`Actions for #${is.number}`} />
         </Popover>
       </>
@@ -137,7 +121,7 @@ export function IssuesPage({ issuesVersion, showSession }: IssuesPageProps) {
       )}
       {list?.syncError && <p className="page-error">Sync: {list.syncError}</p>}
       {error && <p className="page-error">{error}</p>}
-      {list && (shown.length ? <Tree className="session-tree" contents={shown.map(node)} /> : <p className="hint">No open issues here.</p>)}
+      {list && (shown.length ? <Tree className="issue-tree" contents={shown.map(node)} /> : <p className="hint">No open issues here.</p>)}
       {list && editing && (
         <IssueDialog issue={editing === "new" ? undefined : editing} project={project} columns={project ? list.columns : []} close={() => setEditing(undefined)} />
       )}

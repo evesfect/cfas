@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sync"
 
 	"github.com/evesfect/cfas/hub/internal/api"
 	"github.com/evesfect/cfas/hub/internal/github"
 	"github.com/evesfect/cfas/hub/internal/store"
-	"github.com/evesfect/cfas/hub/internal/workreg"
 )
 
 // issues is the hub's GitHub side: the issues and Projects APIs and the sync.
@@ -22,8 +20,6 @@ type issues struct {
 
 	mu      sync.Mutex
 	syncErr string
-
-	assignMu sync.Mutex // one reuse at a time, so a session found idle is assigned once
 }
 
 func (h *Hub) newIssues(config *github.Config) {
@@ -161,123 +157,4 @@ func (h *Hub) writeIssue(w http.ResponseWriter, status int, issue api.Issue, err
 		h.githubChanged()
 		writeJSON(w, status, issue)
 	}
-}
-
-// idle reports whether an issue can be assigned to s: a running agent session
-// whose task for the issue the hub last assigned it is done or released. A
-// session that has not claimed its issue yet, or was never assigned one, is busy.
-func idle(s api.Session, tasks []workreg.Task) bool {
-	if s.Kind != api.Agent || s.State != api.Running || s.Issue == nil {
-		return false
-	}
-	claimed := false
-	for _, t := range tasks {
-		if t.Issue != *s.Issue || string(t.Owner) != s.Participant {
-			continue
-		}
-		if t.State != workreg.TaskStateDone && t.State != workreg.TaskStateReleased {
-			return false
-		}
-		claimed = true
-	}
-	return claimed
-}
-
-// idleSessions returns the sessions an issue can be assigned to.
-func (h *Hub) idleSessions(ctx context.Context) ([]api.Session, error) {
-	all, err := h.store.Sessions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	wr, err := workreg.NewClientWithResponses(h.serviceURL(api.Workreg))
-	if err != nil {
-		return nil, err
-	}
-	resp, err := wr.ListTasksWithResponse(ctx, &workreg.ListTasksParams{})
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errWorkreg, err)
-	}
-	if resp.JSON200 == nil {
-		return nil, fmt.Errorf("%w: %s", errWorkreg, resp.Status())
-	}
-	list := []api.Session{}
-	for _, s := range all {
-		if idle(s, *resp.JSON200) {
-			list = append(list, s)
-		}
-	}
-	return list, nil
-}
-
-var errWorkreg = errors.New("workreg could not be reached")
-
-// ListIdleSessions returns the sessions an issue can be assigned to.
-func (h *Hub) ListIdleSessions(w http.ResponseWriter, r *http.Request) {
-	list, err := h.idleSessions(r.Context())
-	if err != nil {
-		writeError(w, statusFor(err), err)
-		return
-	}
-	writeJSON(w, http.StatusOK, list)
-}
-
-func statusFor(err error) int {
-	if errors.Is(err, errWorkreg) {
-		return http.StatusBadGateway
-	}
-	return http.StatusInternalServerError
-}
-
-// firstPrompt is the only text the hub sends to an agent (PLAN.md §6.4).
-func firstPrompt(issue int) string {
-	return fmt.Sprintf("Work on issue #%d following CLAUDE.md/AGENTS.md.", issue)
-}
-
-// AssignIssue starts an agent on an issue, in a new session or an idle one.
-func (h *Hub) AssignIssue(w http.ResponseWriter, r *http.Request, number api.IssueNumber) {
-	var body api.Assignment
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (body.Agent == nil) == (body.Session == nil) {
-		writeError(w, http.StatusBadRequest, errors.New("give either an agent, for a new session, or an idle session"))
-		return
-	}
-	ctx := r.Context()
-	if body.Agent != nil {
-		sess, err := h.startSession(ctx, api.NewSession{Kind: api.Agent, Agent: body.Agent}, []string{firstPrompt(number)}, &number)
-		if err != nil {
-			writeStoreError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, sess)
-		return
-	}
-	if _, err := h.store.Session(ctx, *body.Session); err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	h.gh.assignMu.Lock()
-	defer h.gh.assignMu.Unlock()
-	idleNow, err := h.idleSessions(ctx)
-	if err != nil {
-		writeError(w, statusFor(err), err)
-		return
-	}
-	run := h.runningSession(*body.Session)
-	if run == nil || !slices.ContainsFunc(idleNow, func(s api.Session) bool { return s.Id == *body.Session }) {
-		writeError(w, http.StatusConflict, fmt.Errorf("session %d is not idle", *body.Session))
-		return
-	}
-	if err := h.store.Assign(ctx, *body.Session, number, h.now()); err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	// Enter goes separately, so the agent's input box does not take it as part of a paste.
-	run.sess.Write([]byte(firstPrompt(number)))
-	run.sess.Write([]byte("\r"))
-	h.broadcastSessions()
-	sess, err := h.store.Session(ctx, *body.Session)
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, sess)
 }

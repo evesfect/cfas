@@ -94,7 +94,7 @@ func startHub(t *testing.T, services ...Service) (string, *Hub) {
 func startHubWith(t *testing.T, opts Options, services ...Service) (string, *Hub) {
 	t.Helper()
 	if opts.Store == nil {
-		st, err := store.Open(filepath.Join(t.TempDir(), "hub.db"), api.Settings{ScrollbackBytes: 1 << 20, Shell: api.Command{"sh"}})
+		st, err := store.Open(filepath.Join(t.TempDir(), "hub.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func startHubWith(t *testing.T, opts Options, services ...Service) (string, *Hub
 	ctx, cancel := context.WithCancel(context.Background())
 	go h.Run(ctx)
 	srv := httptest.NewServer(h.Handler())
-	t.Cleanup(func() { h.Close(); cancel(); srv.Close() })
+	t.Cleanup(func() { cancel(); srv.Close() })
 	return srv.URL, h
 }
 
@@ -118,10 +118,6 @@ type message struct {
 	Event    struct {
 		Seq int64 `json:"seq"`
 	} `json:"event"`
-	Sessions []api.Session `json:"sessions"`
-	Session  int64         `json:"session"`
-	Offset   int64         `json:"offset"`
-	Data     []byte        `json:"data"`
 }
 
 // dial connects a client and returns a channel of its messages.
@@ -132,14 +128,6 @@ type wsClient struct {
 	msgs  <-chan message
 	conn  *websocket.Conn
 	close context.CancelFunc
-}
-
-func (c *wsClient) send(t *testing.T, m any) {
-	t.Helper()
-	data, _ := json.Marshal(m)
-	if err := c.conn.Write(context.Background(), websocket.MessageText, data); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func connect(t *testing.T, url string) *wsClient {

@@ -20,20 +20,16 @@ import {
   Tag,
   TextArea,
 } from "@blueprintjs/core";
-import { ChatLines, Check, ClockRotateRight, LogOut, MinusCircle, MoreHoriz, OpenNewWindow, PageSearch, Plus, Repeat, Search, Xmark } from "iconoir-react/regular";
+import { ChatLines, Check, ClockRotateRight, LogOut, MinusCircle, MoreHoriz, PageSearch, Plus, Repeat, Search, Xmark } from "iconoir-react/regular";
 import { useEffect, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
-import type { Session } from "./hubSocket";
 import { useAction } from "./useAction";
-import { actionsFor, agentSession, waitingFor, type AuditReport, type Conflict, type Hold, type ScopeMode, type Task, type TaskEvent } from "./work";
+import { actionsFor, waitingFor, type AuditReport, type Conflict, type Hold, type ScopeMode, type Task, type TaskEvent } from "./work";
 import * as workreg from "./workApi";
 
 export interface WorkTabProps {
   /** Changes whenever workreg sends an event, so the tab reloads what it shows. */
   changes: number;
-  sessions: Session[];
-  /** Brings a window showing the session to the front. */
-  showSession: (session: number) => void;
 }
 
 /** A dialog that collects what one action needs before its call. */
@@ -46,7 +42,7 @@ const list = (s: string) =>
     .filter(Boolean);
 
 /** The Work tab (HUB-UI-PLAN.md §3): workreg's tasks and holds, and the human actions on them. */
-export function WorkTab({ changes, sessions, showSession }: WorkTabProps) {
+export function WorkTab({ changes }: WorkTabProps) {
   const { error, run } = useAction();
   const [showFinished, setShowFinished] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -121,23 +117,6 @@ export function WorkTab({ changes, sessions, showSession }: WorkTabProps) {
     );
   };
 
-  const ownerCell = (t: Task) => {
-    const s = agentSession(sessions, t.owner);
-    return s ? (
-      <Button
-        variant="minimal"
-        size="small"
-        endIcon={<OpenNewWindow width={12} height={12} />}
-        text={t.owner}
-        aria-label={`Show ${t.owner}'s window`}
-        title="Show this session's window"
-        onClick={() => showSession(s.id)}
-      />
-    ) : (
-      t.owner
-    );
-  };
-
   return (
     <div className="work-tab">
       <div className="page-header">
@@ -187,7 +166,7 @@ export function WorkTab({ changes, sessions, showSession }: WorkTabProps) {
               <tr key={t.id}>
                 <td>{t.id}</td>
                 <td>#{t.issue}</td>
-                <td>{ownerCell(t)}</td>
+                <td>{t.owner}</td>
                 <td>
                   <Tag minimal className={`task-state state-${t.state}`}>
                     {t.state}

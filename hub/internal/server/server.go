@@ -1,6 +1,5 @@
-// Package server is the hub server: it runs sessions, follows each service's event
-// stream, and fans health, sessions, events and terminal output out to clients
-// over one WebSocket.
+// Package server is the hub server: it follows each service's event stream and
+// fans health and events out to clients over one WebSocket.
 package server
 
 import (
@@ -36,55 +35,40 @@ type Service struct {
 	URL  string
 }
 
-// Options configure a hub's sessions.
+// Options configure a hub.
 type Options struct {
 	Store  *store.Store
-	Repo   string                     // where sessions start
-	Agents map[api.AgentName][]string // each agent's command; DefaultAgents if nil
-	Env    []string                   // added to every session's environment
-	GitHub *github.Config             // nil: no issues API and no Status sync
+	Repo   string         // the game repository, whose origin is the GitHub repository
+	GitHub *github.Config // nil: no issues API and no Status sync
 }
 
-// Hub runs sessions, follows the services' event streams and serves the hub API.
+// Hub follows the services' event streams and serves the hub API.
 type Hub struct {
 	services   []Service
 	retryDelay time.Duration
 	http       *http.Client
 	store      *store.Store
 	repo       string
-	agents     map[api.AgentName][]string
-	env        []string
-	now        func() time.Time
 	workreg    *workreg.Client // nil when the hub follows no workreg
 
-	// Lock order: a session's lock, then listMu, then mu; smu is never held while taking another.
 	mu      sync.Mutex
 	health  []api.ServiceHealth // same order as services
 	clients map[*client]struct{}
-	listMu  sync.Mutex // serializes reading and broadcasting the session list
-	smu     sync.Mutex
-	running map[int64]*running
-	closing bool // set by Close: sessions ending now end because the hub stops
 
 	gh issues
 }
 
 type client struct {
-	send chan []byte      // closed when the hub drops the client
-	subs map[int64]func() // detach per subscribed session; used only by the client's reader
+	send chan []byte // closed when the hub drops the client
 }
 
 // New returns a hub for the given services and options. Each service starts as
 // unreachable until Run connects to it.
 func New(services []Service, opts Options) *Hub {
-	agents := opts.Agents
-	if agents == nil {
-		agents = DefaultAgents
-	}
 	h := &Hub{
 		services: services, retryDelay: 2 * time.Second, http: &http.Client{},
-		store: opts.Store, repo: opts.Repo, agents: agents, env: opts.Env, now: time.Now, workreg: workregClient(services),
-		clients: map[*client]struct{}{}, running: map[int64]*running{},
+		store: opts.Store, repo: opts.Repo, workreg: workregClient(services),
+		clients: map[*client]struct{}{},
 	}
 	for _, s := range services {
 		h.health = append(h.health, api.ServiceHealth{Name: s.Name, Url: s.URL, Reachable: false, Error: ptr("not connected yet")})
@@ -205,31 +189,13 @@ func (h *Hub) broadcastLocked(msg any) {
 	if err != nil {
 		return
 	}
-	h.broadcastRawLocked(data)
-}
-
-func (h *Hub) broadcastRawLocked(data []byte) {
 	for c := range h.clients {
-		h.queueLocked(c, data)
-	}
-}
-
-// sendTo queues data for one client, if it is still connected.
-func (h *Hub) sendTo(c *client, data []byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if _, ok := h.clients[c]; ok {
-		h.queueLocked(c, data)
-	}
-}
-
-// queueLocked queues data for c, dropping c if its queue is full so it cannot hold up the others.
-func (h *Hub) queueLocked(c *client, data []byte) {
-	select {
-	case c.send <- data:
-	default:
-		delete(h.clients, c)
-		close(c.send)
+		select {
+		case c.send <- data:
+		default:
+			delete(h.clients, c)
+			close(c.send)
+		}
 	}
 }
 
@@ -248,56 +214,28 @@ func (h *Hub) GetHealth(w http.ResponseWriter, _ *http.Request) {
 	json.NewEncoder(w).Encode(health)
 }
 
-// Connect upgrades to the client WebSocket: the current health and sessions first,
-// then every change, event and subscribed output, while applying the client's messages.
+// Connect upgrades to the client WebSocket: the current health first, then every
+// change and event. Clients send nothing.
 func (h *Hub) Connect(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
-	c := &client{send: make(chan []byte, sendBuffer), subs: map[int64]func(){}}
-	h.listMu.Lock()
-	sessionList, err := h.sessionsMessageLocked()
-	if err != nil {
-		h.listMu.Unlock()
-		conn.Close(websocket.StatusInternalError, "cannot read sessions")
-		return
-	}
+	c := &client{send: make(chan []byte, sendBuffer)}
 	h.mu.Lock()
 	health, _ := json.Marshal(h.healthMessageLocked())
-	// Queued before registering, so they precede any change, event or output.
+	// Queued before registering, so it precedes any change or event.
 	c.send <- health
-	c.send <- sessionList
 	h.clients[c] = struct{}{}
 	h.mu.Unlock()
-	h.listMu.Unlock()
-
-	ctx, cancel := context.WithCancel(r.Context())
-	read := make(chan struct{})
-	go func() {
-		defer close(read)
-		defer cancel()
-		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				return
-			}
-			h.handleClientMessage(c, data)
-		}
-	}()
 	defer func() {
-		cancel()
-		conn.CloseNow()
-		<-read
-		for _, detach := range c.subs {
-			detach()
-		}
 		h.mu.Lock()
 		delete(h.clients, c)
 		h.mu.Unlock()
 	}()
 
+	ctx := conn.CloseRead(r.Context())
 	for {
 		select {
 		case <-ctx.Done():

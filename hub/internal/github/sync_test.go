@@ -41,7 +41,7 @@ func gameRepo(t *testing.T) string {
 
 func openStore(t *testing.T, path string) *store.Store {
 	t.Helper()
-	st, err := store.Open(path, api.Settings{ScrollbackBytes: 1, Shell: api.Command{"sh"}})
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

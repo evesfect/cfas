@@ -10,16 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	externalRef0 "github.com/evesfect/cfas/hub/internal/workreg"
 	"github.com/oapi-codegen/runtime"
-)
-
-// Defines values for AgentName.
-const (
-	Claude AgentName = "claude"
-	Codex  AgentName = "codex"
 )
 
 // Defines values for EventMessageType.
@@ -32,24 +25,9 @@ const (
 	HealthMessageTypeHealth HealthMessageType = "health"
 )
 
-// Defines values for InputMessageType.
-const (
-	Input InputMessageType = "input"
-)
-
 // Defines values for IssuesMessageType.
 const (
 	Issues IssuesMessageType = "issues"
-)
-
-// Defines values for OutputMessageType.
-const (
-	Output OutputMessageType = "output"
-)
-
-// Defines values for ResizeMessageType.
-const (
-	Resize ResizeMessageType = "resize"
 )
 
 // Defines values for ServiceName.
@@ -57,57 +35,6 @@ const (
 	Validator ServiceName = "validator"
 	Workreg   ServiceName = "workreg"
 )
-
-// Defines values for SessionKind.
-const (
-	Agent SessionKind = "agent"
-	Shell SessionKind = "shell"
-)
-
-// Defines values for SessionState.
-const (
-	Crashed SessionState = "crashed"
-	Exited  SessionState = "exited"
-	Running SessionState = "running"
-)
-
-// Defines values for SessionsMessageType.
-const (
-	Sessions SessionsMessageType = "sessions"
-)
-
-// Defines values for SubscribeMessageType.
-const (
-	Subscribe SubscribeMessageType = "subscribe"
-)
-
-// Defines values for TerminalKind.
-const (
-	Conpty TerminalKind = "conpty"
-	Unix   TerminalKind = "unix"
-)
-
-// Defines values for UnsubscribeMessageType.
-const (
-	Unsubscribe UnsubscribeMessageType = "unsubscribe"
-)
-
-// AgentName defines model for AgentName.
-type AgentName string
-
-// Assignment Exactly one of agent (start a new session) or session (an idle one).
-type Assignment struct {
-	Agent   *AgentName `json:"agent,omitempty"`
-	Session *int64     `json:"session,omitempty"`
-}
-
-// ClientMessage defines model for ClientMessage.
-type ClientMessage struct {
-	union json.RawMessage
-}
-
-// Command A program and its arguments.
-type Command = []string
 
 // Error defines model for Error.
 type Error struct {
@@ -191,17 +118,6 @@ type HealthMessage struct {
 // HealthMessageType defines model for HealthMessage.Type.
 type HealthMessageType string
 
-// InputMessage defines model for InputMessage.
-type InputMessage struct {
-	// Data Keystrokes as typed, written to the terminal unchanged.
-	Data    string           `json:"data"`
-	Session int64            `json:"session"`
-	Type    InputMessageType `json:"type"`
-}
-
-// InputMessageType defines model for InputMessage.Type.
-type InputMessageType string
-
 // Issue defines model for Issue.
 type Issue struct {
 	Body string `json:"body"`
@@ -263,32 +179,6 @@ type Message struct {
 	union json.RawMessage
 }
 
-// NewSession A shell session runs `shell` if given, else the shell setting; an agent session takes no `shell`.
-type NewSession struct {
-	Agent *AgentName  `json:"agent,omitempty"`
-	Kind  SessionKind `json:"kind"`
-
-	// Name Defaults to the participant ID.
-	Name *string `json:"name,omitempty"`
-
-	// Shell A program and its arguments.
-	Shell *Command `json:"shell,omitempty"`
-}
-
-// OutputMessage defines model for OutputMessage.
-type OutputMessage struct {
-	// Data The terminal's raw output, base64-encoded.
-	Data []byte `json:"data"`
-
-	// Offset Position of data's first byte in everything the session has written.
-	Offset  int64             `json:"offset"`
-	Session int64             `json:"session"`
-	Type    OutputMessageType `json:"type"`
-}
-
-// OutputMessageType defines model for OutputMessage.Type.
-type OutputMessageType string
-
 // ProjectField defines model for ProjectField.
 type ProjectField struct {
 	Id      int64           `json:"id"`
@@ -301,17 +191,6 @@ type ProjectOption struct {
 	Id   string `json:"id"`
 	Name string `json:"name"`
 }
-
-// ResizeMessage Sets the session's terminal size; the latest resize wins.
-type ResizeMessage struct {
-	Cols    int               `json:"cols"`
-	Rows    int               `json:"rows"`
-	Session int64             `json:"session"`
-	Type    ResizeMessageType `json:"type"`
-}
-
-// ResizeMessageType defines model for ResizeMessage.Type.
-type ResizeMessageType string
 
 // ServiceHealth defines model for ServiceHealth.
 type ServiceHealth struct {
@@ -327,105 +206,19 @@ type ServiceHealth struct {
 // ServiceName defines model for ServiceName.
 type ServiceName string
 
-// Session defines model for Session.
-type Session struct {
-	Agent     *AgentName `json:"agent,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
-	EndedAt   *time.Time `json:"endedAt,omitempty"`
-	ExitCode  *int       `json:"exitCode,omitempty"`
-
-	// Id Never reused.
-	Id int64 `json:"id"`
-
-	// Issue The issue the hub last assigned the session, if any.
-	Issue *int        `json:"issue,omitempty"`
-	Kind  SessionKind `json:"kind"`
-	Name  string      `json:"name"`
-
-	// Participant The session's CFAS_ID, e.g. `claude:3` or `human:eve`.
-	Participant string `json:"participant"`
-
-	// State exited: the process ended with exit code 0 or was killed through the API. crashed: it ended any other way, including the hub server stopping while it ran.
-	State SessionState `json:"state"`
-
-	// Terminal The session's pseudo-terminal. ConPTY (Windows) repaints the screen after a resize, so a client's emulator must not reflow its buffer too (xterm.js: windowsPty).
-	Terminal TerminalKind `json:"terminal"`
-}
-
-// SessionKind defines model for SessionKind.
-type SessionKind string
-
-// SessionRename defines model for SessionRename.
-type SessionRename struct {
-	Name string `json:"name"`
-}
-
-// SessionState exited: the process ended with exit code 0 or was killed through the API. crashed: it ended any other way, including the hub server stopping while it ran.
-type SessionState string
-
-// SessionsMessage defines model for SessionsMessage.
-type SessionsMessage struct {
-	Sessions []Session           `json:"sessions"`
-	Type     SessionsMessageType `json:"type"`
-}
-
-// SessionsMessageType defines model for SessionsMessage.Type.
-type SessionsMessageType string
-
-// Settings `shell` is what a shell session runs unless it is started with another.
+// Settings defines model for Settings.
 type Settings struct {
 	// Owner The owner's `human:` participant ID; empty until set.
 	Owner string `json:"owner"`
-
-	// ScrollbackBytes How much of each session's newest output the hub keeps to replay; applies to sessions started after a change.
-	ScrollbackBytes int `json:"scrollbackBytes"`
-
-	// Shell A program and its arguments.
-	Shell Command `json:"shell"`
 }
 
 // SettingsUpdate defines model for SettingsUpdate.
 type SettingsUpdate struct {
-	Owner           *string `json:"owner,omitempty"`
-	ScrollbackBytes *int    `json:"scrollbackBytes,omitempty"`
-
-	// Shell A program and its arguments.
-	Shell *Command `json:"shell,omitempty"`
-}
-
-// ShellCommand defines model for ShellCommand.
-type ShellCommand struct {
-	// Command A program and its arguments.
-	Command Command `json:"command"`
-
-	// Name For example "Git Bash".
-	Name string `json:"name"`
+	Owner *string `json:"owner,omitempty"`
 }
 
 // StatusMap Task state (workreg's TaskState) to the option ID of the column an issue moves to when its task enters that state. A state not listed leaves the column as it is.
 type StatusMap map[string]string
-
-// SubscribeMessage Start receiving a session's output from offset since, or from the oldest output still kept if since is older.
-type SubscribeMessage struct {
-	Session int64                `json:"session"`
-	Since   int64                `json:"since"`
-	Type    SubscribeMessageType `json:"type"`
-}
-
-// SubscribeMessageType defines model for SubscribeMessage.Type.
-type SubscribeMessageType string
-
-// TerminalKind The session's pseudo-terminal. ConPTY (Windows) repaints the screen after a resize, so a client's emulator must not reflow its buffer too (xterm.js: windowsPty).
-type TerminalKind string
-
-// UnsubscribeMessage defines model for UnsubscribeMessage.
-type UnsubscribeMessage struct {
-	Session int64                  `json:"session"`
-	Type    UnsubscribeMessageType `json:"type"`
-}
-
-// UnsubscribeMessageType defines model for UnsubscribeMessage.Type.
-type UnsubscribeMessageType string
 
 // IssueNumber defines model for IssueNumber.
 type IssueNumber = int
@@ -507,15 +300,6 @@ type CreateIssueJSONRequestBody = IssueCreate
 // UpdateIssueJSONRequestBody defines body for UpdateIssue for application/json ContentType.
 type UpdateIssueJSONRequestBody = IssueUpdate
 
-// AssignIssueJSONRequestBody defines body for AssignIssue for application/json ContentType.
-type AssignIssueJSONRequestBody = Assignment
-
-// CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
-type CreateSessionJSONRequestBody = NewSession
-
-// RenameSessionJSONRequestBody defines body for RenameSession for application/json ContentType.
-type RenameSessionJSONRequestBody = SessionRename
-
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = SettingsUpdate
 
@@ -539,155 +323,6 @@ type WorkregReleaseTaskJSONRequestBody WorkregReleaseTaskJSONBody
 
 // WorkregChangeScopeJSONRequestBody defines body for WorkregChangeScope for application/json ContentType.
 type WorkregChangeScopeJSONRequestBody = externalRef0.ScopeChange
-
-// AsSubscribeMessage returns the union data inside the ClientMessage as a SubscribeMessage
-func (t ClientMessage) AsSubscribeMessage() (SubscribeMessage, error) {
-	var body SubscribeMessage
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromSubscribeMessage overwrites any union data inside the ClientMessage as the provided SubscribeMessage
-func (t *ClientMessage) FromSubscribeMessage(v SubscribeMessage) error {
-	v.Type = "subscribe"
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeSubscribeMessage performs a merge with any union data inside the ClientMessage, using the provided SubscribeMessage
-func (t *ClientMessage) MergeSubscribeMessage(v SubscribeMessage) error {
-	v.Type = "subscribe"
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsUnsubscribeMessage returns the union data inside the ClientMessage as a UnsubscribeMessage
-func (t ClientMessage) AsUnsubscribeMessage() (UnsubscribeMessage, error) {
-	var body UnsubscribeMessage
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromUnsubscribeMessage overwrites any union data inside the ClientMessage as the provided UnsubscribeMessage
-func (t *ClientMessage) FromUnsubscribeMessage(v UnsubscribeMessage) error {
-	v.Type = "unsubscribe"
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeUnsubscribeMessage performs a merge with any union data inside the ClientMessage, using the provided UnsubscribeMessage
-func (t *ClientMessage) MergeUnsubscribeMessage(v UnsubscribeMessage) error {
-	v.Type = "unsubscribe"
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsInputMessage returns the union data inside the ClientMessage as a InputMessage
-func (t ClientMessage) AsInputMessage() (InputMessage, error) {
-	var body InputMessage
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromInputMessage overwrites any union data inside the ClientMessage as the provided InputMessage
-func (t *ClientMessage) FromInputMessage(v InputMessage) error {
-	v.Type = "input"
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeInputMessage performs a merge with any union data inside the ClientMessage, using the provided InputMessage
-func (t *ClientMessage) MergeInputMessage(v InputMessage) error {
-	v.Type = "input"
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsResizeMessage returns the union data inside the ClientMessage as a ResizeMessage
-func (t ClientMessage) AsResizeMessage() (ResizeMessage, error) {
-	var body ResizeMessage
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromResizeMessage overwrites any union data inside the ClientMessage as the provided ResizeMessage
-func (t *ClientMessage) FromResizeMessage(v ResizeMessage) error {
-	v.Type = "resize"
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeResizeMessage performs a merge with any union data inside the ClientMessage, using the provided ResizeMessage
-func (t *ClientMessage) MergeResizeMessage(v ResizeMessage) error {
-	v.Type = "resize"
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-func (t ClientMessage) Discriminator() (string, error) {
-	var discriminator struct {
-		Discriminator string `json:"type"`
-	}
-	err := json.Unmarshal(t.union, &discriminator)
-	return discriminator.Discriminator, err
-}
-
-func (t ClientMessage) ValueByDiscriminator() (interface{}, error) {
-	discriminator, err := t.Discriminator()
-	if err != nil {
-		return nil, err
-	}
-	switch discriminator {
-	case "input":
-		return t.AsInputMessage()
-	case "resize":
-		return t.AsResizeMessage()
-	case "subscribe":
-		return t.AsSubscribeMessage()
-	case "unsubscribe":
-		return t.AsUnsubscribeMessage()
-	default:
-		return nil, errors.New("unknown discriminator value: " + discriminator)
-	}
-}
-
-func (t ClientMessage) MarshalJSON() ([]byte, error) {
-	b, err := t.union.MarshalJSON()
-	return b, err
-}
-
-func (t *ClientMessage) UnmarshalJSON(b []byte) error {
-	err := t.union.UnmarshalJSON(b)
-	return err
-}
 
 // AsHealthMessage returns the union data inside the Message as a HealthMessage
 func (t Message) AsHealthMessage() (HealthMessage, error) {
@@ -735,62 +370,6 @@ func (t *Message) FromEventMessage(v EventMessage) error {
 // MergeEventMessage performs a merge with any union data inside the Message, using the provided EventMessage
 func (t *Message) MergeEventMessage(v EventMessage) error {
 	v.Type = "event"
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsSessionsMessage returns the union data inside the Message as a SessionsMessage
-func (t Message) AsSessionsMessage() (SessionsMessage, error) {
-	var body SessionsMessage
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromSessionsMessage overwrites any union data inside the Message as the provided SessionsMessage
-func (t *Message) FromSessionsMessage(v SessionsMessage) error {
-	v.Type = "sessions"
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeSessionsMessage performs a merge with any union data inside the Message, using the provided SessionsMessage
-func (t *Message) MergeSessionsMessage(v SessionsMessage) error {
-	v.Type = "sessions"
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsOutputMessage returns the union data inside the Message as a OutputMessage
-func (t Message) AsOutputMessage() (OutputMessage, error) {
-	var body OutputMessage
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromOutputMessage overwrites any union data inside the Message as the provided OutputMessage
-func (t *Message) FromOutputMessage(v OutputMessage) error {
-	v.Type = "output"
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeOutputMessage performs a merge with any union data inside the Message, using the provided OutputMessage
-func (t *Message) MergeOutputMessage(v OutputMessage) error {
-	v.Type = "output"
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -849,10 +428,6 @@ func (t Message) ValueByDiscriminator() (interface{}, error) {
 		return t.AsHealthMessage()
 	case "issues":
 		return t.AsIssuesMessage()
-	case "output":
-		return t.AsOutputMessage()
-	case "sessions":
-		return t.AsSessionsMessage()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}
@@ -900,33 +475,12 @@ type ServerInterface interface {
 	// Change an issue's title, body or column in a Project.
 	// (PATCH /issues/{number})
 	UpdateIssue(w http.ResponseWriter, r *http.Request, number IssueNumber)
-	// Start an agent on an issue, in a new session or an idle one.
-	// (POST /issues/{number}/assign)
-	AssignIssue(w http.ResponseWriter, r *http.Request, number IssueNumber)
-	// Every session, running or ended, oldest first.
-	// (GET /sessions)
-	ListSessions(w http.ResponseWriter, r *http.Request)
-	// Start a session in the game repository.
-	// (POST /sessions)
-	CreateSession(w http.ResponseWriter, r *http.Request)
-	// Running agent sessions an issue can be assigned to.
-	// (GET /sessions/idle)
-	ListIdleSessions(w http.ResponseWriter, r *http.Request)
-	// End a running session's process and everything it started.
-	// (DELETE /sessions/{id})
-	KillSession(w http.ResponseWriter, r *http.Request, id int64)
-	// Rename a session.
-	// (PATCH /sessions/{id})
-	RenameSession(w http.ResponseWriter, r *http.Request, id int64)
 	// The hub's settings.
 	// (GET /settings)
 	GetSettings(w http.ResponseWriter, r *http.Request)
 	// Change some of the hub's settings.
 	// (PATCH /settings)
 	UpdateSettings(w http.ResponseWriter, r *http.Request)
-	// The shells found on the hub's machine, the usual default first.
-	// (GET /shells)
-	ListShells(w http.ResponseWriter, r *http.Request)
 	// Changed files matched against active scopes (`workreg audit`).
 	// (GET /workreg/audit)
 	WorkregAudit(w http.ResponseWriter, r *http.Request, params WorkregAuditParams)
@@ -1177,123 +731,6 @@ func (siw *ServerInterfaceWrapper) UpdateIssue(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
-// AssignIssue operation middleware
-func (siw *ServerInterfaceWrapper) AssignIssue(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "number" -------------
-	var number IssueNumber
-
-	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AssignIssue(w, r, number)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListSessions operation middleware
-func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListSessions(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// CreateSession operation middleware
-func (siw *ServerInterfaceWrapper) CreateSession(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateSession(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListIdleSessions operation middleware
-func (siw *ServerInterfaceWrapper) ListIdleSessions(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListIdleSessions(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// KillSession operation middleware
-func (siw *ServerInterfaceWrapper) KillSession(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "id" -------------
-	var id int64
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.KillSession(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// RenameSession operation middleware
-func (siw *ServerInterfaceWrapper) RenameSession(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-
-	// ------------- Path parameter "id" -------------
-	var id int64
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RenameSession(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -1313,20 +750,6 @@ func (siw *ServerInterfaceWrapper) UpdateSettings(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateSettings(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListShells operation middleware
-func (siw *ServerInterfaceWrapper) ListShells(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListShells(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1785,15 +1208,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/issues", wrapper.ListIssues)
 	m.HandleFunc("POST "+options.BaseURL+"/issues", wrapper.CreateIssue)
 	m.HandleFunc("PATCH "+options.BaseURL+"/issues/{number}", wrapper.UpdateIssue)
-	m.HandleFunc("POST "+options.BaseURL+"/issues/{number}/assign", wrapper.AssignIssue)
-	m.HandleFunc("GET "+options.BaseURL+"/sessions", wrapper.ListSessions)
-	m.HandleFunc("POST "+options.BaseURL+"/sessions", wrapper.CreateSession)
-	m.HandleFunc("GET "+options.BaseURL+"/sessions/idle", wrapper.ListIdleSessions)
-	m.HandleFunc("DELETE "+options.BaseURL+"/sessions/{id}", wrapper.KillSession)
-	m.HandleFunc("PATCH "+options.BaseURL+"/sessions/{id}", wrapper.RenameSession)
 	m.HandleFunc("GET "+options.BaseURL+"/settings", wrapper.GetSettings)
 	m.HandleFunc("PATCH "+options.BaseURL+"/settings", wrapper.UpdateSettings)
-	m.HandleFunc("GET "+options.BaseURL+"/shells", wrapper.ListShells)
 	m.HandleFunc("GET "+options.BaseURL+"/workreg/audit", wrapper.WorkregAudit)
 	m.HandleFunc("POST "+options.BaseURL+"/workreg/conflicts/check", wrapper.WorkregCheckConflicts)
 	m.HandleFunc("GET "+options.BaseURL+"/workreg/holds", wrapper.WorkregListHolds)

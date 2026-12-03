@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Session } from "./hubSocket";
-import { actionsFor, agentSession, waitingFor, type Task } from "./work";
+import { actionsFor, waitingFor, type Task } from "./work";
 
 const task = (state: Task["state"], blocker?: Task["blocker"]): Task => ({
   id: "T1",
@@ -32,24 +31,5 @@ describe("a task in the Work tab", () => {
   ])("%s", (_, t, waiting, actions) => {
     expect(waitingFor(t)).toBe(waiting);
     expect(actionsFor(t)).toEqual(actions);
-  });
-
-  const session = (id: number, kind: Session["kind"], participant: string): Session => ({
-    id,
-    name: participant,
-    kind,
-    participant,
-    state: "running",
-    terminal: "conpty",
-    createdAt: "2026-12-03T10:00:00Z",
-  });
-  const sessions = [session(1, "shell", "human:eve"), session(3, "agent", "claude:3")];
-
-  it.each<[string, string, number | undefined]>([
-    ["an agent's task links to its session", "claude:3", 3],
-    ["an agent without a session in this hub has no link", "codex:9", undefined],
-    ["a human's task has no link, even with a shell session", "human:eve", undefined],
-  ])("%s", (_, owner, want) => {
-    expect(agentSession(sessions, owner)?.id).toBe(want);
   });
 });
