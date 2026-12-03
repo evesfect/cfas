@@ -89,6 +89,8 @@ go build -o hub.exe ./cmd/hub
 
 It listens on `127.0.0.1:7400` (`--addr`) and follows workreg at `http://127.0.0.1:7410` (`--workreg`) and unityval at `http://127.0.0.1:7420` (`--unityval`). A service that is not running shows as unreachable until it starts.
 
+The Work tab's actions go to workreg as the owner, so they need the owner set.
+
 Sessions run in the game repository given by `--repo`. Agent sessions run `claude`, or `codex --sandbox danger-full-access`, found on `PATH`. A shell session runs as the owner, which `--owner` sets and the Settings page changes. The hub keeps `hub.db` in `--data`, by default `%LOCALAPPDATA%\unity-orchestration` on Windows and `$XDG_DATA_HOME/unity-orchestration` (or `~/.local/share/unity-orchestration`) elsewhere. Sessions end when the hub stops; on its next start, the ones that were still running show as crashed.
 
 The web client, in another terminal:
@@ -98,4 +100,4 @@ cd hub-web
 npm run dev
 ```
 
-Open the address it prints. The dev server forwards `/health`, `/sessions`, `/shells`, `/settings` and `/ws` to the hub at `127.0.0.1:7400`.
+Open the address it prints. The dev server forwards `/health`, `/sessions`, `/shells`, `/settings`, `/workreg` and `/ws` to the hub at `127.0.0.1:7400`.

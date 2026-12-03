@@ -26,7 +26,10 @@
 ## 3. Top bar
 - Left: tabs. Inactive tabs are dimmed. There are three kinds:
   - Workspace: its own window panel (§5). Any number.
-  - Work: all tasks with their scopes, conflicts, holds and stale flags, and the human actions on them (release, recover, override).
+  - Work: `workreg`'s tasks (state, what each waits for, scope, stale flag, blocker), write-holds and the scope audit, with every human `workreg` action: claim (with a conflict check and override), scope add and remove (with override), answer or unblock, approve, reject, release, recover, audit, owner of a path and history.
+    - What a task waits for is read from its state and blocker. Whether its agent is really inside `workreg wait` is agent activity (PLAN §4.4).
+    - `workreg` does not record overlaps a human forced, so conflicts show as the holders a claim or scope change would hit, and as foreign or unattributed files in the audit.
+    - A task's owner links to its agent session's window, in whichever workspace shows it, or a new window in the active workspace.
   - Testing: round status: the current round, who the barrier waits for, the turn queue, end turn and emergency stop.
 - A small page icon after the last tab opens a new tab: a new, empty workspace, or the Work or Testing tab. Work and Testing open at most once; opening one again switches to it.
 - Double-clicking a workspace tab renames it. Closing a workspace tab closes only its windows; sessions keep running. Closing the last workspace leaves one empty workspace.
@@ -135,7 +138,7 @@ One word, combined from the task's state (`workreg`) and the agent's activity (h
 
 ## 10. Colours with meaning
 - Approval colour: window topbar and approval line (§5.5).
-- One colour per state in §9.
+- One colour per state in §9, and one per `workreg` task state for the Work tab.
 
 ## 11. Theme
 - Named colour variables, defaulting to Postman's dark greys with its orange accent: background, panel, border, text, dimmed text, accent, approval, and one per state in §9. Blueprint's own colour variables are set from them. A preset is another set of values for the same names.
