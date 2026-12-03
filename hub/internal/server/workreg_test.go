@@ -142,9 +142,9 @@ func TestWorkregWithoutOwnerOrService(t *testing.T) {
 		{"query without owner", "", false, "GET", "/workreg/holds", http.StatusTeapot},
 		{"workreg unreachable", "human:eve", true, "GET", "/workreg/tasks", http.StatusBadGateway},
 		{"not a human action: wait", "human:eve", false, "GET", "/workreg/tasks/T1/wait", http.StatusNotFound},
-		{"not a human action: record an edit", "human:eve", false, "POST", "/workreg/edits", http.StatusNotFound},
+		{"not a human action: record an edit", "human:eve", false, "POST", "/workreg/edits", http.StatusMethodNotAllowed},
 		{"not a human action: place a hold", "human:eve", false, "POST", "/workreg/holds", http.StatusMethodNotAllowed},
-		{"not a human action: change state", "human:eve", false, "PATCH", "/workreg/tasks/T1/state", http.StatusNotFound},
+		{"not a human action: change state", "human:eve", false, "PATCH", "/workreg/tasks/T1/state", http.StatusMethodNotAllowed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

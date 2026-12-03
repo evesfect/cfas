@@ -18,6 +18,7 @@ import (
 	"github.com/evesfect/cfas/hub/internal/api"
 	"github.com/evesfect/cfas/hub/internal/github"
 	"github.com/evesfect/cfas/hub/internal/store"
+	"github.com/evesfect/cfas/hub/internal/web"
 	"github.com/evesfect/cfas/hub/internal/workreg"
 )
 
@@ -98,9 +99,11 @@ func (h *Hub) Run(ctx context.Context) {
 	wg.Wait()
 }
 
-// Handler serves the hub API.
+// Handler serves the hub API, and hub-web at /.
 func (h *Hub) Handler() http.Handler {
-	return api.HandlerWithOptions(h, api.StdHTTPServerOptions{})
+	mux := http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(web.Files())) // the API's more specific routes win
+	return api.HandlerWithOptions(h, api.StdHTTPServerOptions{BaseRouter: mux})
 }
 
 func (h *Hub) watch(ctx context.Context, i int) {

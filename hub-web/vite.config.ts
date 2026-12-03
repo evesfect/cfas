@@ -6,6 +6,8 @@ const hub = "http://127.0.0.1:7400";
 
 export default defineConfig({
   plugins: [react()],
+  // The hub embeds the build and serves it (hub/internal/web).
+  build: { outDir: "../hub/internal/web/dist", emptyOutDir: true },
   server: {
     proxy: {
       "/github": hub,
