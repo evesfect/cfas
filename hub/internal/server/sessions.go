@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 
 	"github.com/evesfect/unity-orchestration/hub/internal/api"
 	"github.com/evesfect/unity-orchestration/hub/internal/sessions"
@@ -64,19 +65,33 @@ func (h *Hub) CreateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("a shell is a program and its arguments, given only for a shell session"))
 		return
 	}
-	ctx := r.Context()
-	settings, err := h.store.Settings(ctx)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	sess, err := h.store.CreateSession(ctx, body.Kind, body.Agent, deref(body.Name), terminalKind, h.now())
+	sess, err := h.startSession(r.Context(), body, nil, nil)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
+	writeJSON(w, http.StatusCreated, sess)
+}
+
+// startSession starts a session, adding args to its command and recording the
+// issue assigned to it, if any, before clients see it.
+func (h *Hub) startSession(ctx context.Context, body api.NewSession, args []string, issue *int) (api.Session, error) {
+	settings, err := h.store.Settings(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	sess, err := h.store.CreateSession(ctx, body.Kind, body.Agent, deref(body.Name), terminalKind, h.now())
+	if err != nil {
+		return api.Session{}, err
+	}
+	if issue != nil {
+		if err := h.store.Assign(ctx, sess.Id, *issue, h.now()); err != nil {
+			return api.Session{}, err
+		}
+		sess.Issue = issue
+	}
 	proc, err := sessions.Start(sessions.Spec{
-		Command: commandFor(h.agents, body, settings),
+		Command: append(slices.Clone(commandFor(h.agents, body, settings)), args...),
 		Dir:     h.repo,
 		Env:     append([]string{"ORCH_ID=" + sess.Participant, fmt.Sprintf("ORCH_SESSION=%d", sess.Id)}, h.env...),
 		Cols:    initialCols,
@@ -85,8 +100,7 @@ func (h *Hub) CreateSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.store.End(context.Background(), sess.Id, api.Crashed, nil, h.now())
 		h.broadcastSessions()
-		writeError(w, http.StatusInternalServerError, fmt.Errorf("start %s session: %w", body.Kind, err))
-		return
+		return api.Session{}, fmt.Errorf("start %s session: %w", body.Kind, err)
 	}
 	run := &running{sess: proc, ended: make(chan struct{})}
 	h.smu.Lock()
@@ -94,7 +108,7 @@ func (h *Hub) CreateSession(w http.ResponseWriter, r *http.Request) {
 	h.smu.Unlock()
 	go h.recordEnd(sess.Id, run)
 	h.broadcastSessions()
-	writeJSON(w, http.StatusCreated, sess)
+	return sess, nil
 }
 
 // recordEnd waits for a session's process to end and records how it ended. The
@@ -174,6 +188,9 @@ func (h *Hub) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreError(w, err)
 		return
+	}
+	if body.GithubProject != nil {
+		h.githubChanged()
 	}
 	writeJSON(w, http.StatusOK, settings)
 }

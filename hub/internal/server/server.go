@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/unity-orchestration/hub/internal/github"
 	"github.com/evesfect/unity-orchestration/hub/internal/store"
 )
 
@@ -40,6 +41,7 @@ type Options struct {
 	Repo   string                     // where sessions start
 	Agents map[api.AgentName][]string // each agent's command; DefaultAgents if nil
 	Env    []string                   // added to every session's environment
+	GitHub *github.Config             // nil: no issues API and no Status sync
 }
 
 // Hub runs sessions, follows the services' event streams and serves the hub API.
@@ -61,6 +63,8 @@ type Hub struct {
 	smu     sync.Mutex
 	running map[int64]*running
 	closing bool // set by Close: sessions ending now end because the hub stops
+
+	gh issues
 }
 
 type client struct {
@@ -83,12 +87,21 @@ func New(services []Service, opts Options) *Hub {
 	for _, s := range services {
 		h.health = append(h.health, api.ServiceHealth{Name: s.Name, Url: s.URL, Reachable: false, Error: ptr("not connected yet")})
 	}
+	h.newIssues(opts.GitHub)
 	return h
 }
 
-// Run follows every service's event stream until ctx ends, reconnecting after errors.
+// Run follows every service's event stream, and syncs GitHub if the hub has it,
+// until ctx ends, reconnecting after errors.
 func (h *Hub) Run(ctx context.Context) {
 	var wg sync.WaitGroup
+	if h.gh.syncer != nil {
+		wg.Go(func() {
+			if err := h.gh.syncer.Run(ctx); err != nil {
+				h.reportSync(err)
+			}
+		})
+	}
 	for i := range h.services {
 		wg.Add(1)
 		go func() {

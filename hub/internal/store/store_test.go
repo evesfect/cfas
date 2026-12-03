@@ -157,6 +157,9 @@ func TestSettings(t *testing.T) {
 		{"the shell is a program and its arguments", api.SettingsUpdate{Shell: ptr(api.Command{"bash", "--login", "-i"})}, api.Settings{ScrollbackBytes: 1 << 20, Shell: api.Command{"bash", "--login", "-i"}}, false},
 		{"the shell needs a program", api.SettingsUpdate{Shell: ptr(api.Command{})}, api.Settings{}, true},
 		{"the shell has no empty arguments", api.SettingsUpdate{Shell: ptr(api.Command{"bash", ""})}, api.Settings{}, true},
+		{"the GitHub Project is a Project URL", api.SettingsUpdate{GithubProject: ptr("https://github.com/users/eve/projects/3")}, api.Settings{ScrollbackBytes: 1 << 20, Shell: api.Command{"sh"}, GithubProject: "https://github.com/users/eve/projects/3"}, false},
+		{"the GitHub Project can be cleared", api.SettingsUpdate{GithubProject: ptr("")}, defaults, false},
+		{"the GitHub Project must be a Project URL", api.SettingsUpdate{GithubProject: ptr("https://github.com/eve/game")}, api.Settings{}, true},
 	} {
 		path := tempDB(t)
 		s := open(t, path)
@@ -172,5 +175,54 @@ func TestSettings(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: after restart got %+v, %v; want %+v", tc.rule, got, err, tc.want)
 		}
+	}
+}
+
+func TestAssignmentsSurviveRestart(t *testing.T) {
+	t.Parallel()
+	path := tempDB(t)
+	s := open(t, path)
+	a, _ := s.CreateSession(ctx, api.Agent, agent(api.Claude), "", api.Unix, t0)
+	b, _ := s.CreateSession(ctx, api.Agent, agent(api.Codex), "", api.Unix, t0)
+	for _, issue := range []int{12, 14} {
+		if err := s.Assign(ctx, a.Id, issue, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Assign(ctx, 99, 1, t0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("assigning an unknown session: err = %v, want ErrNotFound", err)
+	}
+	s.Close()
+	s = open(t, path)
+	for _, tc := range []struct {
+		rule string
+		id   int64
+		want *int
+	}{
+		{"a session shows the issue it was assigned last", a.Id, ptr(14)},
+		{"a session never assigned shows no issue", b.Id, nil},
+	} {
+		got, err := s.Session(ctx, tc.id)
+		if err != nil || !reflect.DeepEqual(got.Issue, tc.want) {
+			t.Errorf("%s: got %v, %v; want %v", tc.rule, got.Issue, err, tc.want)
+		}
+	}
+}
+
+func TestCursorSurvivesRestart(t *testing.T) {
+	t.Parallel()
+	path := tempDB(t)
+	s := open(t, path)
+	if got, err := s.Cursor(ctx, "workreg"); got != 0 || err != nil {
+		t.Errorf("a new cursor: got %d, %v; want 0", got, err)
+	}
+	for _, seq := range []int64{5, 9} {
+		if err := s.SetCursor(ctx, "workreg", seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if got, err := open(t, path).Cursor(ctx, "workreg"); got != 9 || err != nil {
+		t.Errorf("after restart: got %d, %v; want 9", got, err)
 	}
 }

@@ -36,6 +36,11 @@ const (
 	Input InputMessageType = "input"
 )
 
+// Defines values for IssuesMessageType.
+const (
+	Issues IssuesMessageType = "issues"
+)
+
 // Defines values for OutputMessageType.
 const (
 	Output OutputMessageType = "output"
@@ -89,6 +94,12 @@ const (
 // AgentName defines model for AgentName.
 type AgentName string
 
+// Assignment Exactly one of agent (start a new session) or session (an idle one).
+type Assignment struct {
+	Agent   *AgentName `json:"agent,omitempty"`
+	Session *int64     `json:"session,omitempty"`
+}
+
 // ClientMessage defines model for ClientMessage.
 type ClientMessage struct {
 	union json.RawMessage
@@ -137,6 +148,56 @@ type InputMessage struct {
 
 // InputMessageType defines model for InputMessage.Type.
 type InputMessageType string
+
+// Issue defines model for Issue.
+type Issue struct {
+	Body   string   `json:"body"`
+	Labels []string `json:"labels"`
+	Number int      `json:"number"`
+
+	// Status Its Status in the Project; absent when the issue is not in the Project or has no Status.
+	Status *string `json:"status,omitempty"`
+	Title  string  `json:"title"`
+	Url    string  `json:"url"`
+}
+
+// IssueCreate defines model for IssueCreate.
+type IssueCreate struct {
+	Body *string `json:"body,omitempty"`
+
+	// Status One of the Project's Status options.
+	Status *string `json:"status,omitempty"`
+	Title  string  `json:"title"`
+}
+
+// IssueList defines model for IssueList.
+type IssueList struct {
+	// Issues The open issues, newest first.
+	Issues []Issue `json:"issues"`
+
+	// Statuses The Project's Status options, in the Project's order.
+	Statuses []string `json:"statuses"`
+
+	// SyncError Why the latest Status sync from workreg failed; absent while syncing works.
+	SyncError *string `json:"syncError,omitempty"`
+}
+
+// IssueUpdate defines model for IssueUpdate.
+type IssueUpdate struct {
+	Body *string `json:"body,omitempty"`
+
+	// Status One of the Project's Status options.
+	Status *string `json:"status,omitempty"`
+	Title  *string `json:"title,omitempty"`
+}
+
+// IssuesMessage The issues or their Status changed; clients fetch /issues again.
+type IssuesMessage struct {
+	Type IssuesMessageType `json:"type"`
+}
+
+// IssuesMessageType defines model for IssuesMessage.Type.
+type IssuesMessageType string
 
 // Message defines model for Message.
 type Message struct {
@@ -202,9 +263,12 @@ type Session struct {
 	ExitCode  *int       `json:"exitCode,omitempty"`
 
 	// Id Never reused.
-	Id   int64       `json:"id"`
-	Kind SessionKind `json:"kind"`
-	Name string      `json:"name"`
+	Id int64 `json:"id"`
+
+	// Issue The issue the hub last assigned the session, if any.
+	Issue *int        `json:"issue,omitempty"`
+	Kind  SessionKind `json:"kind"`
+	Name  string      `json:"name"`
 
 	// Participant The session's ORCH_ID, e.g. `claude:3` or `human:eve`.
 	Participant string `json:"participant"`
@@ -238,6 +302,9 @@ type SessionsMessageType string
 
 // Settings `shell` is what a shell session runs unless it is started with another.
 type Settings struct {
+	// GithubProject The URL of the GitHub Project whose Status the hub keeps in step with workreg, e.g. `https://github.com/users/eve/projects/3`; empty until set.
+	GithubProject string `json:"githubProject"`
+
 	// Owner The owner's `human:` participant ID; empty until set.
 	Owner string `json:"owner"`
 
@@ -250,6 +317,8 @@ type Settings struct {
 
 // SettingsUpdate defines model for SettingsUpdate.
 type SettingsUpdate struct {
+	// GithubProject A user or organization Project URL, or empty to clear it.
+	GithubProject   *string `json:"githubProject,omitempty"`
 	Owner           *string `json:"owner,omitempty"`
 	ScrollbackBytes *int    `json:"scrollbackBytes,omitempty"`
 
@@ -287,6 +356,21 @@ type UnsubscribeMessage struct {
 
 // UnsubscribeMessageType defines model for UnsubscribeMessage.Type.
 type UnsubscribeMessageType string
+
+// IssueNumber defines model for IssueNumber.
+type IssueNumber = int
+
+// GitHubUnavailable defines model for GitHubUnavailable.
+type GitHubUnavailable = Error
+
+// CreateIssueJSONRequestBody defines body for CreateIssue for application/json ContentType.
+type CreateIssueJSONRequestBody = IssueCreate
+
+// UpdateIssueJSONRequestBody defines body for UpdateIssue for application/json ContentType.
+type UpdateIssueJSONRequestBody = IssueUpdate
+
+// AssignIssueJSONRequestBody defines body for AssignIssue for application/json ContentType.
+type AssignIssueJSONRequestBody = Assignment
 
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = NewSession
@@ -558,6 +642,34 @@ func (t *Message) MergeOutputMessage(v OutputMessage) error {
 	return err
 }
 
+// AsIssuesMessage returns the union data inside the Message as a IssuesMessage
+func (t Message) AsIssuesMessage() (IssuesMessage, error) {
+	var body IssuesMessage
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromIssuesMessage overwrites any union data inside the Message as the provided IssuesMessage
+func (t *Message) FromIssuesMessage(v IssuesMessage) error {
+	v.Type = "issues"
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeIssuesMessage performs a merge with any union data inside the Message, using the provided IssuesMessage
+func (t *Message) MergeIssuesMessage(v IssuesMessage) error {
+	v.Type = "issues"
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t Message) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"type"`
@@ -576,6 +688,8 @@ func (t Message) ValueByDiscriminator() (interface{}, error) {
 		return t.AsEventMessage()
 	case "health":
 		return t.AsHealthMessage()
+	case "issues":
+		return t.AsIssuesMessage()
 	case "output":
 		return t.AsOutputMessage()
 	case "sessions":
@@ -600,12 +714,27 @@ type ServerInterface interface {
 	// Whether each service is reachable.
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
+	// The game repository's open issues with their Project Status.
+	// (GET /issues)
+	ListIssues(w http.ResponseWriter, r *http.Request)
+	// Create an issue and add it to the Project.
+	// (POST /issues)
+	CreateIssue(w http.ResponseWriter, r *http.Request)
+	// Change an issue's title, body or Project Status.
+	// (PATCH /issues/{number})
+	UpdateIssue(w http.ResponseWriter, r *http.Request, number IssueNumber)
+	// Start an agent on an issue, in a new session or an idle one.
+	// (POST /issues/{number}/assign)
+	AssignIssue(w http.ResponseWriter, r *http.Request, number IssueNumber)
 	// Every session, running or ended, oldest first.
 	// (GET /sessions)
 	ListSessions(w http.ResponseWriter, r *http.Request)
 	// Start a session in the game repository.
 	// (POST /sessions)
 	CreateSession(w http.ResponseWriter, r *http.Request)
+	// Running agent sessions an issue can be assigned to.
+	// (GET /sessions/idle)
+	ListIdleSessions(w http.ResponseWriter, r *http.Request)
 	// End a running session's process and everything it started.
 	// (DELETE /sessions/{id})
 	KillSession(w http.ResponseWriter, r *http.Request, id int64)
@@ -649,6 +778,84 @@ func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ListIssues operation middleware
+func (siw *ServerInterfaceWrapper) ListIssues(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListIssues(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateIssue operation middleware
+func (siw *ServerInterfaceWrapper) CreateIssue(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateIssue(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateIssue operation middleware
+func (siw *ServerInterfaceWrapper) UpdateIssue(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "number" -------------
+	var number IssueNumber
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateIssue(w, r, number)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AssignIssue operation middleware
+func (siw *ServerInterfaceWrapper) AssignIssue(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "number" -------------
+	var number IssueNumber
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", r.PathValue("number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AssignIssue(w, r, number)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSessions operation middleware
 func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.Request) {
 
@@ -668,6 +875,20 @@ func (siw *ServerInterfaceWrapper) CreateSession(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateSession(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListIdleSessions operation middleware
+func (siw *ServerInterfaceWrapper) ListIdleSessions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListIdleSessions(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -904,8 +1125,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc("GET "+options.BaseURL+"/health", wrapper.GetHealth)
+	m.HandleFunc("GET "+options.BaseURL+"/issues", wrapper.ListIssues)
+	m.HandleFunc("POST "+options.BaseURL+"/issues", wrapper.CreateIssue)
+	m.HandleFunc("PATCH "+options.BaseURL+"/issues/{number}", wrapper.UpdateIssue)
+	m.HandleFunc("POST "+options.BaseURL+"/issues/{number}/assign", wrapper.AssignIssue)
 	m.HandleFunc("GET "+options.BaseURL+"/sessions", wrapper.ListSessions)
 	m.HandleFunc("POST "+options.BaseURL+"/sessions", wrapper.CreateSession)
+	m.HandleFunc("GET "+options.BaseURL+"/sessions/idle", wrapper.ListIdleSessions)
 	m.HandleFunc("DELETE "+options.BaseURL+"/sessions/{id}", wrapper.KillSession)
 	m.HandleFunc("PATCH "+options.BaseURL+"/sessions/{id}", wrapper.RenameSession)
 	m.HandleFunc("GET "+options.BaseURL+"/settings", wrapper.GetSettings)

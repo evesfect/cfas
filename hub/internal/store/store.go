@@ -1,4 +1,5 @@
-// Package store persists the hub's sessions and settings in SQLite.
+// Package store persists the hub's sessions, settings, issue assignments and
+// GitHub sync position in SQLite.
 package store
 
 import (
@@ -18,13 +19,16 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/unity-orchestration/hub/internal/github"
 )
 
 var (
 	//go:embed schema.sql
 	schemaV1 string
+	//go:embed schema_v2.sql
+	schemaV2 string
 	// migrations[i] upgrades a database from user_version i to i+1.
-	migrations = []string{schemaV1}
+	migrations = []string{schemaV1, schemaV2}
 )
 
 var (
@@ -134,7 +138,8 @@ func (s *Store) CreateSession(ctx context.Context, kind api.SessionKind, agent *
 	return s.Session(ctx, id)
 }
 
-const sessionColumns = `id, kind, agent, name, participant, state, terminal, exit_code, created_at, ended_at`
+const sessionColumns = `id, kind, agent, name, participant, state, terminal, exit_code, created_at, ended_at,
+	(SELECT issue FROM assignments a WHERE a.session_id = sessions.id ORDER BY a.id DESC LIMIT 1)`
 
 // Sessions returns every session, oldest first.
 func (s *Store) Sessions(ctx context.Context) ([]api.Session, error) {
@@ -197,14 +202,14 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanSession(row scanner) (api.Session, error) {
 	var (
-		sess         api.Session
-		agent, ended sql.NullString
-		exitCode     sql.NullInt64
-		created      string
-		kind, state  string
-		term         string
+		sess            api.Session
+		agent, ended    sql.NullString
+		exitCode, issue sql.NullInt64
+		created         string
+		kind, state     string
+		term            string
 	)
-	if err := row.Scan(&sess.Id, &kind, &agent, &sess.Name, &sess.Participant, &state, &term, &exitCode, &created, &ended); err != nil {
+	if err := row.Scan(&sess.Id, &kind, &agent, &sess.Name, &sess.Participant, &state, &term, &exitCode, &created, &ended, &issue); err != nil {
 		return api.Session{}, err
 	}
 	sess.Kind, sess.State, sess.Terminal = api.SessionKind(kind), api.SessionState(state), api.TerminalKind(term)
@@ -213,6 +218,9 @@ func scanSession(row scanner) (api.Session, error) {
 	}
 	if exitCode.Valid {
 		sess.ExitCode = ptr(int(exitCode.Int64))
+	}
+	if issue.Valid {
+		sess.Issue = ptr(int(issue.Int64))
 	}
 	var err error
 	if sess.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
@@ -249,9 +257,14 @@ func (s *Store) Settings(ctx context.Context) (api.Settings, error) {
 				return api.Settings{}, err
 			}
 		case "shell":
-			if err := json.Unmarshal([]byte(value), &settings.Shell); err != nil {
+			// A fresh slice: unmarshalling into settings.Shell would overwrite the defaults' array.
+			var shell api.Command
+			if err := json.Unmarshal([]byte(value), &shell); err != nil {
 				return api.Settings{}, err
 			}
+			settings.Shell = shell
+		case "githubProject":
+			settings.GithubProject = value
 		}
 	}
 	return settings, rows.Err()
@@ -280,6 +293,12 @@ func (s *Store) UpdateSettings(ctx context.Context, u api.SettingsUpdate) (api.S
 		shell, _ := json.Marshal(*u.Shell)
 		changes["shell"] = string(shell)
 	}
+	if u.GithubProject != nil {
+		if _, err := github.ParseProject(*u.GithubProject); *u.GithubProject != "" && err != nil {
+			return api.Settings{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		changes["githubProject"] = *u.GithubProject
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return api.Settings{}, err
@@ -294,6 +313,31 @@ func (s *Store) UpdateSettings(ctx context.Context, u api.SettingsUpdate) (api.S
 		return api.Settings{}, err
 	}
 	return s.Settings(ctx)
+}
+
+// Assign records that the hub assigned an issue to a session.
+func (s *Store) Assign(ctx context.Context, sessionID int64, issue int, now time.Time) error {
+	if _, err := s.Session(ctx, sessionID); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO assignments (session_id, issue, assigned_at) VALUES (?, ?, ?)`, sessionID, issue, now.Format(time.RFC3339Nano))
+	return err
+}
+
+// Cursor is the sequence number of the last event from service that the GitHub sync has applied, or 0.
+func (s *Store) Cursor(ctx context.Context, service string) (int64, error) {
+	var seq int64
+	err := s.db.QueryRowContext(ctx, `SELECT seq FROM sync_cursor WHERE service = ?`, service).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return seq, err
+}
+
+// SetCursor records that the GitHub sync has applied service's events up to seq.
+func (s *Store) SetCursor(ctx context.Context, service string, seq int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sync_cursor (service, seq) VALUES (?, ?) ON CONFLICT (service) DO UPDATE SET seq = excluded.seq`, service, seq)
+	return err
 }
 
 // ValidCommand reports whether c names a program and has no empty arguments.
