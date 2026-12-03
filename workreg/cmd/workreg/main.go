@@ -706,7 +706,7 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repo := fs.String("repo", ".", "game repository holding cfas.yaml")
-	data := fs.String("data", dataDir(getenv), "folder for workreg.db")
+	data := fs.String("data", "", "folder for workreg.db (default: the project's data folder)")
 	addr := fs.String("addr", "127.0.0.1:7410", "listen address")
 	if fs.Parse(args) != nil {
 		return 1
@@ -715,6 +715,9 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	if *data == "" {
+		*data = filepath.Join(dataDir(getenv), cfg.Project)
 	}
 	s, err := store.Open(filepath.Join(*data, "workreg.db"))
 	if err != nil {
@@ -755,7 +758,8 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 	return 0
 }
 
-// dataDir is the per-user application data folder for the services' databases (§3.6).
+// dataDir is the per-user application data folder; each project's databases are
+// in a folder named after it (§3.6).
 func dataDir(getenv func(string) string) string {
 	base := or(getenv("LOCALAPPDATA"), getenv("XDG_DATA_HOME"))
 	if base == "" {

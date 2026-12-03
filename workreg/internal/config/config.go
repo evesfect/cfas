@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 
 	"go.yaml.in/yaml/v3"
 )
+
+// projectName is the form of a project name, which names the services' data folder.
+var projectName = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
 
 // Config is the part of cfas.yaml that workreg reads.
 type Config struct {
@@ -46,6 +50,9 @@ func Parse(data []byte) (Config, error) {
 	}
 	if c.Project == "" {
 		return Config{}, errors.New("cfas.yaml: project is required")
+	}
+	if !projectName.MatchString(c.Project) {
+		return Config{}, fmt.Errorf("cfas.yaml: project %q must be letters, digits, '.', '_' or '-', not starting with '.'", c.Project)
 	}
 	for name, globs := range c.Workreg.Systems {
 		if len(globs) == 0 {

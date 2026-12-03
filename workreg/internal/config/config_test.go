@@ -62,6 +62,8 @@ func TestParseRejects(t *testing.T) {
 	for name, doc := range map[string]string{
 		"missing project":      "workreg:\n  systems:\n    ui: [\"Assets/UI/**\"]\n",
 		"system without globs": "project: g\nworkreg:\n  systems:\n    ui: []\n",
+		"project with a slash": "project: a/b\n",
+		"project of dots":      "project: ..\n",
 	} {
 		if _, err := Parse([]byte(doc)); err == nil {
 			t.Errorf("%s: got no error", name)
