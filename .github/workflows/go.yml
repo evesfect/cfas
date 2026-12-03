@@ -2,16 +2,16 @@ name: go
 
 on:
   push:
-    paths: ["workreg/**", "validator/**", "hub/**", "contracts/**", ".github/workflows/go.yml"]
+    paths: ["cfas/**", "workreg/**", "validator/**", "hub/**", "contracts/**", ".github/workflows/go.yml"]
   pull_request:
-    paths: ["workreg/**", "validator/**", "hub/**", "contracts/**", ".github/workflows/go.yml"]
+    paths: ["cfas/**", "workreg/**", "validator/**", "hub/**", "contracts/**", ".github/workflows/go.yml"]
 
 jobs:
   check:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        module: [workreg, validator, hub]
+        module: [cfas, workreg, validator, hub]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
