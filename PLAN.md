@@ -568,19 +568,13 @@ Format: **Depends** · **Build** · **Done when**.
 
 **S06 · Hub foundation and UI design** — done.
 
-**S07 · Sessions and windows** — done; its terminals, sessions and windows are removed in S10.
+**S07 · Sessions and windows** — done; removed in S10.
 
 **S08 · Work tab** — done.
 
 **S09 · GitHub integration and task assignment** — done; assignment moves to runtimes in S12.
 
-**S10 · CFAS rename and hub strip**
-- **Depends:** —
-- **Build:**
-  - Rename: Go module paths to `github.com/evesfect/cfas/...`; `unityval` to `validator` (folder, module, executable, contract, generated code, env `VALIDATOR_URL`); `orchestration.yaml` to `cfas.yaml` with the `validator:` section of §3.6; `ORCH_ID` to `CFAS_ID`; the data folder to `%LOCALAPPDATA%\cfas\`; `docs/development.md`.
-  - Remove from the hub: sessions, `go-pty`, shells, the terminal WebSocket stream, window and workspace state, the session-based assignment, and their contract operations, store tables (a schema migration that drops them) and tests. Remove from `hub-web`: the window panel, workspaces, xterm.js, terminal appearance settings and the Sessions page.
-  - `hub-web`: the page layout of `HUB-UI-PLAN.md` §2–§3 with the Work, Issues (assignment hidden until S12) and Settings pages.
-- **Done when:** every module builds and its tests pass; no terminal or window code is left; the Work and Issues pages work against the running services as before.
+**S10 · CFAS rename and hub strip** — done.
 
 **S11 · Registration and launcher**
 - **Depends:** S10
@@ -599,6 +593,7 @@ Format: **Depends** · **Build** · **Done when**.
   - The runtime interface with `none` and `herdr` (§6.6), and a fake Herdr server (JSON lines over a pipe) for tests.
   - `/api/agent-events` ingest from the activity hooks; activity per participant (§4.4).
   - The Agents page (`HUB-UI-PLAN.md` §4); assignment from the Issues page through the runtime, or the command to run without one (§6.4); the runtime setting.
+  - The top bar's health indicators for GitHub and the runtime (`HUB-UI-PLAN.md` §2), through the hub's health.
 - **Done when:** with Herdr, assigning an issue starts Claude in a new Herdr tab, it registers and claims, its Herdr sidebar shows the task state, and the Agents page shows working, needs-input and idle within 1 s; an idle agent takes a second issue through `agent.prompt`; with runtime `none`, the same works from the shown command, with activity from hooks; stopping the hub or Herdr has no effect on any agent's work or waiting.
 
 **S13 · Agent kit v1, onboarding and coordination trial**
