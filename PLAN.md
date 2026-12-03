@@ -492,7 +492,7 @@ An engine adapter is a Go package in `validator/internal/engine/` implementing o
   - PostToolUse → `workreg record-edit`, which records edited paths with the participant.
 - Activity hooks (to the hub, display only): Claude Code `UserPromptSubmit`/`PreToolUse` → working, `Stop` → idle, `Notification` → needs-input, `SessionEnd` → gone; Codex the same events it has (no `Notification`). They post to `POST hub /api/agent-events` and do nothing if the hub is not reachable or the session is unregistered.
 - Claude Code permission rules deny the forbidden git commands from §5.1 and `unity` recompile commands with infix wildcards (`Bash(unity *script recompile*)`), and deny the PowerShell tool, so Bash is the only shell.
-- **Install script** (`cfas init <game repo>`): onboards a game repo by writing the files in §3.3 (`cfas.yaml` from a template, leaving only the systems map to fill in) and creating the GitHub labels and Project fields (§7). It lists what only the human can do: trusting the folder in Claude Code and Codex, trusting the Codex hooks, and, with Herdr, `herdr integration install claude` and `codex`.
+- **Install script** (`cfas init <game repo>`): onboards a game repo by writing the files in §3.3 (`cfas.yaml` from a template, leaving only the systems map to fill in) and creating the GitHub labels and Project fields (§7). It lists what only the human can do: trusting the folder in Claude Code and Codex, trusting the Codex hooks, and, with Herdr, `herdr integration install claude` and `codex`, trusting Herdr's Codex hook with `/hooks`, and having `claude` and `codex` on the Windows `PATH`, since Herdr starts them from Windows PowerShell.
 
 ### 6.6 Runtimes (`hub` adapters)
 
@@ -507,11 +507,11 @@ A runtime hosts agents in terminals. The hub uses at most one, chosen in Setting
 | `Show(agent)` | — | unsupported | `agent.focus` |
 | `Label(agent, text)` | — | — | `pane.report_metadata` |
 
-**Herdr** (TUI server 0.9.5, Apache-2.0; reference in `docs/findings/herdr.md`, written in S12):
-- **Connection:** newline-delimited JSON requests `{id, method, params}` over the Herdr session's socket, a named pipe on Windows. The socket is found as Herdr's own CLI finds it: `HERDR_SOCKET_PATH`, else the session named in Settings, else the default session. `herdr-core` (`hc`) is a separate runtime that does not share agents with the TUI and is not supported.
+**Herdr** (TUI server 0.9.5, Apache-2.0; reference in `docs/findings/herdr.md`):
+- **Connection:** one newline-delimited JSON request `{id, method, params}` per connection to the Herdr session's socket, a named pipe on Windows named by the socket path; `events.subscribe` keeps its connection. The socket is found as Herdr's own CLI finds it: `HERDR_SOCKET_PATH`, else the session named in Settings, else the default session. `herdr-core` (`hc`) is a separate runtime that does not share agents with the TUI and is not supported.
 - **Mapping:** `agent.list` and `agent.get` carry `agent_session.value`, the agent CLI's own session ID, reported by Herdr's integrations (`herdr integration install claude`, `codex`). The hub matches it to the participant bound to the same session (§3.6). Herdr agents that never registered are ignored.
 - **Activity:** Herdr's `working` → working, `blocked` → needs-input, `idle` and `done` → idle, `unknown` → unknown; a closed or exited pane → gone.
-- **Keeping in sync:** on connect, and after `events_lost` or a reconnect, the adapter reads `agent.list` and then subscribes to `pane.agent_status_changed`, `pane.agent_detected`, `pane.exited` and `pane.closed`. Events are not durable, so the snapshot is the truth. Herdr not running shows as an unreachable runtime; the hub keeps working without it.
+- **Keeping in sync:** on connect, and after `events_lost` or a reconnect, the adapter reads `agent.list` and then subscribes to `pane.agent_detected`, `pane.exited` and `pane.closed`, and to `pane.agent_status_changed` for each pane hosting a registered agent (Herdr requires a pane ID for it), subscribing again when that set of panes changes. Events are not durable, so the snapshot is the truth. Herdr not running shows as an unreachable runtime; the hub keeps working without it.
 - **Start:** reuse the Herdr workspace labelled `cfas` (`workspace.list`), or create it with the game repo as cwd (`workspace.create`); open a tab (`tab.create`) and start the agent in its root pane with `agent.start --kind claude|codex`, passing the CLI's arguments and the first prompt after `--`.
 - **Prompt:** `agent.prompt` with the one-line assignment prompt. `agent_blocked` (the agent shows a prompt or question) is returned to the user, never answered.
 - **Label:** when a hosted participant's task changes, the hub sets the pane's `summary` token (`T12 · awaiting-test`, source `cfas`), so Herdr's sidebar shows it.
@@ -589,13 +589,13 @@ Format: **Depends** · **Build** · **Done when**.
   - `validator` CLI: the same resolution, through `workreg`.
   - `cfas` module: `register [--shell|--human <name>]`, `unregister`, `whoami`, `up`, `status` (§3.6).
   - The hub serves the built `hub-web`.
-  - First verify, and record in `docs/findings/agents.md`: a hook's `session_id` equals the session ID its agent's commands see (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`), and `claude --resume` and `codex resume` keep it.
+  - First verify, and record in `docs/findings/agents.md`: Codex's hook `session_id` equals `CODEX_THREAD_ID`, and `codex resume` keeps it (verified for Claude Code in `docs/findings/herdr.md`).
 - **Done when:** an unregistered Claude session's `workreg claim` is refused and its hooks allow everything; after `cfas register` the same session claims as `claude:<n>` and keeps that ID after a resume; a shell after `eval "$(cfas register --shell)"` takes part; `cfas up` starts all three services, restarts one that is killed, and stops all on Ctrl+C.
 
 **S12 · Agents page and runtimes**
 - **Depends:** S11
 - **Build:**
-  - First verify Herdr on this PC and record it in `docs/findings/herdr.md`: the named pipe and its protocol (`herdr api schema --json`); `agent.list`'s `agent_session.value` equals the agent's own session ID for Claude Code and Codex with the integrations installed; `agent.start` with a first prompt for both; `pane.agent_status_changed` events; `agent.prompt` and `agent.focus`.
+  - First verify what `docs/findings/herdr.md` leaves open, and record it there: with Herdr's Codex hook trusted and `--sandbox danger-full-access`, Codex gets an `agent_session` equal to `CODEX_THREAD_ID`, and its commands see the pane's env.
   - The runtime interface with `none` and `herdr` (§6.6), and a fake Herdr server (JSON lines over a pipe) for tests.
   - `/api/agent-events` ingest from the activity hooks; activity per participant (§4.4).
   - The Agents page (`HUB-UI-PLAN.md` §4); assignment from the Issues page through the runtime, or the command to run without one (§6.4); the runtime setting.
@@ -671,8 +671,8 @@ Format: **Depends** · **Build** · **Done when**.
 | How are changes and compile errors attributed in a shared tree? | §5.2, tested in S05 and S15 |
 | Are barrier wait and write-hold time acceptable costs? | Measured in S20 and S22 |
 | Do MPPM clones stay free of unfinished files during a turn? | Checked in S19 |
-| Does an agent's session ID survive a resume, and do hooks see the same ID? | Verified in S11 |
-| Does Herdr on Windows report each agent's own session ID, and start Claude and Codex with a first prompt? | Verified in S12 |
+| Does a Codex session ID survive a resume, and does its hook see the same ID? | Verified in S11 (Claude Code: yes, `docs/findings/herdr.md`) |
+| Does Herdr report Codex's session ID and pass the pane's env to Codex? | Verified in S12 (Claude Code: yes, `docs/findings/herdr.md`) |
 
 ---
 
