@@ -299,6 +299,7 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
           sessions={sessions}
           issuesVersion={issuesVersion}
           openWindow={(session) => setLayout((l) => openWindow(l, l.active, session, crypto.randomUUID()))}
+          showSession={showSessionWindow}
           appearance={appearance}
           setAppearance={setAppearance}
           hasBackground={!!background}

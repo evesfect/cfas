@@ -69,8 +69,8 @@ function hub(answers: Record<string, () => Response>) {
 }
 
 const listed = () => screen.queryAllByText(/^#\d+/).map((e) => e.textContent);
-const page = (props: { issuesVersion?: number; openWindow?: (s: number) => void } = {}) => (
-  <IssuesPage issuesVersion={props.issuesVersion ?? 0} openWindow={props.openWindow ?? (() => {})} />
+const page = (props: { issuesVersion?: number; showSession?: (s: number) => void } = {}) => (
+  <IssuesPage issuesVersion={props.issuesVersion ?? 0} showSession={props.showSession ?? (() => {})} />
 );
 
 describe("IssuesPage", () => {
@@ -135,22 +135,22 @@ describe("IssuesPage", () => {
 
   it("assigns an issue to a new agent with one API call", async () => {
     const calls = hub({ ...projectHub, "/sessions/idle": () => Response.json([]) });
-    const openWindow = vi.fn();
-    render(page({ openWindow }));
+    const showSession = vi.fn();
+    render(page({ showSession }));
     fireEvent.click(await screen.findByRole("button", { name: "Actions for #12" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "New Codex" }));
     await waitFor(() => expect(calls("/issues/12/assign", "POST")).toHaveLength(1));
     expect(calls("/issues/12/assign", "POST")[0][1]).toMatchObject({ body: JSON.stringify({ agent: "codex" }) });
-    expect(openWindow).not.toHaveBeenCalled(); // the new session's window opens when the hub announces it
+    expect(showSession).not.toHaveBeenCalled(); // the new session's window opens when the hub announces it
   });
 
-  it("assigns an issue to an idle session and opens its window", async () => {
+  it("assigns an issue to an idle session and shows its window, reusing an open one", async () => {
     const calls = hub({ ...projectHub, "/sessions/idle": () => Response.json([idleSession]) });
-    const openWindow = vi.fn();
-    render(page({ openWindow }));
+    const showSession = vi.fn();
+    render(page({ showSession }));
     fireEvent.click(await screen.findByRole("button", { name: "Actions for #12" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /claude:4/ }));
-    await waitFor(() => expect(openWindow).toHaveBeenCalledWith(4));
+    await waitFor(() => expect(showSession).toHaveBeenCalledWith(4));
     expect(calls("/issues/12/assign", "POST")[0][1]).toMatchObject({ body: JSON.stringify({ session: 4 }) });
   });
 

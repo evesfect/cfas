@@ -30,15 +30,15 @@ import { useAction } from "./useAction";
 export interface IssuesPageProps {
   /** Changes whenever the hub says the issues or the added Projects changed. */
   issuesVersion: number;
-  /** Opens a window on the session in the active workspace. */
-  openWindow: (session: number) => void;
+  /** Brings the session's window to the front, opening one if none shows it. */
+  showSession: (session: number) => void;
 }
 
 const noProject = "";
 const allColumns = "";
 
 /** The game repository's open issues, or one added GitHub Project's, filterable by column; assigning one starts an agent on it. */
-export function IssuesPage({ issuesVersion, openWindow }: IssuesPageProps) {
+export function IssuesPage({ issuesVersion, showSession }: IssuesPageProps) {
   const { error, run } = useAction();
   const [projects, setProjects] = useState<GitHubProject[]>([]);
   const [selected, setSelected] = useState(() => loadIssuesProject(localStorage));
@@ -68,7 +68,7 @@ export function IssuesPage({ issuesVersion, openWindow }: IssuesPageProps) {
   };
 
   // A new session's window opens when the hub announces the session; an idle one already exists.
-  const assign = (issue: number, a: Assignment) => run(() => assignIssue(issue, a).then((s) => a.session !== undefined && openWindow(s.id)));
+  const assign = (issue: number, a: Assignment) => run(() => assignIssue(issue, a).then((s) => a.session !== undefined && showSession(s.id)));
   const issueMenu = (is: Issue) => (
     <Menu size="small">
       <MenuDivider title="Assign to" />
