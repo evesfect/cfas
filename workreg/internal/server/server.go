@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/api"
-	"github.com/evesfect/unity-orchestration/workreg/internal/config"
-	"github.com/evesfect/unity-orchestration/workreg/internal/git"
-	"github.com/evesfect/unity-orchestration/workreg/internal/scope"
-	"github.com/evesfect/unity-orchestration/workreg/internal/store"
-	"github.com/evesfect/unity-orchestration/workreg/internal/task"
+	"github.com/evesfect/cfas/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/config"
+	"github.com/evesfect/cfas/workreg/internal/git"
+	"github.com/evesfect/cfas/workreg/internal/scope"
+	"github.com/evesfect/cfas/workreg/internal/store"
+	"github.com/evesfect/cfas/workreg/internal/task"
 )
 
 // Server serves the workreg API for one game repository.
@@ -151,10 +151,10 @@ func (s *Server) ListProjects(context.Context, api.ListProjectsRequestObject) (a
 func (s *Server) ListTasks(ctx context.Context, r api.ListTasksRequestObject) (api.ListTasksResponseObject, error) {
 	owner := ""
 	if r.Params.Mine != nil && *r.Params.Mine {
-		if r.Params.XOrchParticipant == nil || participant(string(*r.Params.XOrchParticipant), false, "") != nil {
-			return api.ListTasks400JSONResponse{BadRequestJSONResponse: bad("mine needs a valid X-Orch-Participant header")}, nil
+		if r.Params.XCfasParticipant == nil || participant(string(*r.Params.XCfasParticipant), false, "") != nil {
+			return api.ListTasks400JSONResponse{BadRequestJSONResponse: bad("mine needs a valid X-Cfas-Participant header")}, nil
 		}
-		owner = string(*r.Params.XOrchParticipant)
+		owner = string(*r.Params.XCfasParticipant)
 	}
 	tasks, err := s.store.Tasks(ctx, r.Params.Active != nil && *r.Params.Active, owner)
 	if err != nil {
@@ -164,7 +164,7 @@ func (s *Server) ListTasks(ctx context.Context, r api.ListTasksRequestObject) (a
 }
 
 func (s *Server) ClaimTask(ctx context.Context, r api.ClaimTaskRequestObject) (api.ClaimTaskResponseObject, error) {
-	by, force := string(r.Params.XOrchParticipant), deref(r.Body.Force)
+	by, force := string(r.Params.XCfasParticipant), deref(r.Body.Force)
 	if err := participant(by, force, "force a claim"); err != nil {
 		return api.ClaimTask400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
@@ -213,7 +213,7 @@ func (s *Server) GetTask(ctx context.Context, r api.GetTaskRequestObject) (api.G
 }
 
 func (s *Server) ChangeScope(ctx context.Context, r api.ChangeScopeRequestObject) (api.ChangeScopeResponseObject, error) {
-	by, force := string(r.Params.XOrchParticipant), deref(r.Body.Force)
+	by, force := string(r.Params.XCfasParticipant), deref(r.Body.Force)
 	if err := participant(by, force, "force a scope change"); err != nil {
 		return api.ChangeScope400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
@@ -242,7 +242,7 @@ func (s *Server) ChangeScope(ctx context.Context, r api.ChangeScopeRequestObject
 }
 
 func (s *Server) ChangeState(ctx context.Context, r api.ChangeStateRequestObject) (api.ChangeStateResponseObject, error) {
-	by, to := string(r.Params.XOrchParticipant), task.State(r.Body.State)
+	by, to := string(r.Params.XCfasParticipant), task.State(r.Body.State)
 	if err := participant(by, false, ""); err != nil || !to.Valid() {
 		return api.ChangeState400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant and state")}, nil
 	}
@@ -259,7 +259,7 @@ func (s *Server) ChangeState(ctx context.Context, r api.ChangeStateRequestObject
 }
 
 func (s *Server) DescribeTask(ctx context.Context, r api.DescribeTaskRequestObject) (api.DescribeTaskResponseObject, error) {
-	by, info := string(r.Params.XOrchParticipant), *r.Body
+	by, info := string(r.Params.XCfasParticipant), *r.Body
 	err := participant(by, false, "")
 	if err == nil {
 		err = task.ValidateCommitInfo(info.Type, info.Summary, info.Notes, s.cfg.Workreg.Commit.Types)
@@ -284,7 +284,7 @@ func (s *Server) DescribeTask(ctx context.Context, r api.DescribeTaskRequestObje
 }
 
 func (s *Server) Block(ctx context.Context, r api.BlockRequestObject) (api.BlockResponseObject, error) {
-	by := string(r.Params.XOrchParticipant)
+	by := string(r.Params.XCfasParticipant)
 	err := participant(by, false, "")
 	b := api.Blocker{Kind: api.Reason, Text: deref(r.Body.Reason)}
 	if q := deref(r.Body.Question); q != "" {
@@ -309,7 +309,7 @@ func (s *Server) Block(ctx context.Context, r api.BlockRequestObject) (api.Block
 }
 
 func (s *Server) Unblock(ctx context.Context, r api.UnblockRequestObject) (api.UnblockResponseObject, error) {
-	by, answer := string(r.Params.XOrchParticipant), ""
+	by, answer := string(r.Params.XCfasParticipant), ""
 	if r.Body != nil {
 		answer = deref(r.Body.Answer)
 	}
@@ -329,7 +329,7 @@ func (s *Server) Unblock(ctx context.Context, r api.UnblockRequestObject) (api.U
 }
 
 func (s *Server) RecordEdit(ctx context.Context, r api.RecordEditRequestObject) (api.RecordEditResponseObject, error) {
-	by := string(r.Params.XOrchParticipant)
+	by := string(r.Params.XCfasParticipant)
 	if err := participant(by, false, ""); err != nil || r.Body.Path == "" {
 		return api.RecordEdit400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant and a path")}, nil
 	}
@@ -439,7 +439,7 @@ func (s *Server) ListHolds(ctx context.Context, _ api.ListHoldsRequestObject) (a
 }
 
 func (s *Server) PlaceHold(ctx context.Context, r api.PlaceHoldRequestObject) (api.PlaceHoldResponseObject, error) {
-	by := string(r.Params.XOrchParticipant)
+	by := string(r.Params.XCfasParticipant)
 	if err := participant(by, false, ""); err != nil || len(r.Body.Paths) == 0 || r.Body.Reason == "" || !r.Body.ExpiresAt.After(s.now()) {
 		return api.PlaceHold400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant, paths, a reason and a future expiry")}, nil
 	}
@@ -490,7 +490,7 @@ func (s *Server) LiftHold(ctx context.Context, r api.LiftHoldRequestObject) (api
 }
 
 func (s *Server) ApproveTask(ctx context.Context, r api.ApproveTaskRequestObject) (api.ApproveTaskResponseObject, error) {
-	by := string(r.Params.XOrchParticipant)
+	by := string(r.Params.XCfasParticipant)
 	if err := participant(by, true, "approve a task"); err != nil {
 		return api.ApproveTask400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
@@ -544,7 +544,7 @@ func primarySystem(t api.Task) string {
 }
 
 func (s *Server) RejectTask(ctx context.Context, r api.RejectTaskRequestObject) (api.RejectTaskResponseObject, error) {
-	by := string(r.Params.XOrchParticipant)
+	by := string(r.Params.XCfasParticipant)
 	err := participant(by, true, "reject a task")
 	if err == nil && r.Body.Feedback == "" {
 		err = errors.New("feedback is required")
@@ -590,7 +590,7 @@ func (s *Server) release(ctx context.Context, id, by string, keepFiles bool) (ap
 }
 
 func (s *Server) ReleaseTask(ctx context.Context, r api.ReleaseTaskRequestObject) (api.ReleaseTaskResponseObject, error) {
-	by := string(r.Params.XOrchParticipant)
+	by := string(r.Params.XCfasParticipant)
 	if err := participant(by, false, ""); err != nil {
 		return api.ReleaseTask400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
@@ -608,7 +608,7 @@ func (s *Server) ReleaseTask(ctx context.Context, r api.ReleaseTaskRequestObject
 }
 
 func (s *Server) RecoverTask(ctx context.Context, r api.RecoverTaskRequestObject) (api.RecoverTaskResponseObject, error) {
-	by, to, release := string(r.Params.XOrchParticipant), deref(r.Body.To), deref(r.Body.Release)
+	by, to, release := string(r.Params.XCfasParticipant), deref(r.Body.To), deref(r.Body.Release)
 	err := participant(by, true, "recover a task")
 	switch {
 	case err != nil:

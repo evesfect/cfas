@@ -526,7 +526,7 @@ export interface components {
             name: string;
             kind: components["schemas"]["SessionKind"];
             agent?: components["schemas"]["AgentName"];
-            /** @description The session's ORCH_ID, e.g. `claude:3` or `human:eve`. */
+            /** @description The session's CFAS_ID, e.g. `claude:3` or `human:eve`. */
             participant: string;
             state: components["schemas"]["SessionState"];
             terminal: components["schemas"]["TerminalKind"];
@@ -665,7 +665,7 @@ export interface components {
             type: "issues";
         };
         /** @enum {string} */
-        ServiceName: "workreg" | "unityval";
+        ServiceName: "workreg" | "validator";
         ServiceHealth: {
             name: components["schemas"]["ServiceName"];
             url: string;
@@ -782,7 +782,7 @@ export interface components {
             system?: string;
         };
         CommitInfo: {
-            /** @description One of workreg.commit.types in orchestration.yaml. */
+            /** @description One of workreg.commit.types in cfas.yaml. */
             type: string;
             summary: string;
             notes: string[];

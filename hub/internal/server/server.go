@@ -16,10 +16,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/github"
-	"github.com/evesfect/unity-orchestration/hub/internal/store"
-	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/github"
+	"github.com/evesfect/cfas/hub/internal/store"
+	"github.com/evesfect/cfas/hub/internal/workreg"
 )
 
 const (

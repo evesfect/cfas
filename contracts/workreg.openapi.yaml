@@ -499,13 +499,13 @@ components:
       required: true
       schema: { type: string }
     Participant:
-      name: X-Orch-Participant
+      name: X-Cfas-Participant
       in: header
       required: true
-      description: The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
+      description: The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
       schema: { $ref: "#/components/schemas/ParticipantId" }
     ParticipantOptional:
-      name: X-Orch-Participant
+      name: X-Cfas-Participant
       in: header
       required: false
       description: The calling participant; required when `mine` is set.
@@ -619,7 +619,7 @@ components:
         note: { type: string }
         ref:
           type: string
-          description: Opaque reference set by the caller (unityval passes the test reference, §5.8).
+          description: Opaque reference set by the caller (validator passes the test reference, §5.8).
 
     CommitInfo:
       type: object
@@ -627,7 +627,7 @@ components:
       properties:
         type:
           type: string
-          description: One of workreg.commit.types in orchestration.yaml.
+          description: One of workreg.commit.types in cfas.yaml.
         summary: { type: string, minLength: 1, maxLength: 72 }
         notes:
           type: array

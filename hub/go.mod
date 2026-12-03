@@ -1,4 +1,4 @@
-module github.com/evesfect/unity-orchestration/hub
+module github.com/evesfect/cfas/hub
 
 go 1.27
 

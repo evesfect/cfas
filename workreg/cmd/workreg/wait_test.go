@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/api"
-	"github.com/evesfect/unity-orchestration/workreg/internal/config"
-	"github.com/evesfect/unity-orchestration/workreg/internal/git"
-	"github.com/evesfect/unity-orchestration/workreg/internal/server"
-	"github.com/evesfect/unity-orchestration/workreg/internal/store"
+	"github.com/evesfect/cfas/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/config"
+	"github.com/evesfect/cfas/workreg/internal/git"
+	"github.com/evesfect/cfas/workreg/internal/server"
+	"github.com/evesfect/cfas/workreg/internal/store"
 )
 
 // TestMain also serves as the stand-in codex: the wait tests run this test binary in
@@ -110,7 +110,7 @@ func TestHoldCheckExitCodes(t *testing.T) {
 	hold, _ := json.Marshal(api.HoldRequest{Paths: []string{"Assets/**"}, Reason: "round 1 is compiling", ExpiresAt: time.Now().Add(time.Hour)})
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/holds", bytes.NewReader(hold))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Orch-Participant", "human:eve")
+	req.Header.Set("X-Cfas-Participant", "human:eve")
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusCreated {
 		t.Fatalf("place hold: %v %v", err, resp)
 	}

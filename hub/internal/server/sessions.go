@@ -9,10 +9,10 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/sessions"
-	"github.com/evesfect/unity-orchestration/hub/internal/shells"
-	"github.com/evesfect/unity-orchestration/hub/internal/store"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/sessions"
+	"github.com/evesfect/cfas/hub/internal/shells"
+	"github.com/evesfect/cfas/hub/internal/store"
 )
 
 // DefaultAgents is the command each agent's sessions run.
@@ -93,7 +93,7 @@ func (h *Hub) startSession(ctx context.Context, body api.NewSession, args []stri
 	proc, err := sessions.Start(sessions.Spec{
 		Command: append(slices.Clone(commandFor(h.agents, body, settings)), args...),
 		Dir:     h.repo,
-		Env:     append([]string{"ORCH_ID=" + sess.Participant, fmt.Sprintf("ORCH_SESSION=%d", sess.Id)}, h.env...),
+		Env:     append([]string{"CFAS_ID=" + sess.Participant, fmt.Sprintf("ORCH_SESSION=%d", sess.Id)}, h.env...),
 		Cols:    initialCols,
 		Rows:    initialRows,
 	}, settings.ScrollbackBytes)

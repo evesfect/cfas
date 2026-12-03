@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/evesfect/unity-orchestration/hub/internal/workreg"
+	externalRef0 "github.com/evesfect/cfas/hub/internal/workreg"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -54,8 +54,8 @@ const (
 
 // Defines values for ServiceName.
 const (
-	Unityval ServiceName = "unityval"
-	Workreg  ServiceName = "workreg"
+	Validator ServiceName = "validator"
+	Workreg   ServiceName = "workreg"
 )
 
 // Defines values for SessionKind.
@@ -342,7 +342,7 @@ type Session struct {
 	Kind  SessionKind `json:"kind"`
 	Name  string      `json:"name"`
 
-	// Participant The session's ORCH_ID, e.g. `claude:3` or `human:eve`.
+	// Participant The session's CFAS_ID, e.g. `claude:3` or `human:eve`.
 	Participant string `json:"participant"`
 
 	// State exited: the process ended with exit code 0 or was killed through the API. crashed: it ended any other way, including the hub server stopping while it ran.

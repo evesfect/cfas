@@ -15,8 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/store"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/store"
 )
 
 // fake is a service whose event stream the test drives.
@@ -219,10 +219,10 @@ func waitHealth(t *testing.T, msgs <-chan message, service string, want bool) {
 func TestEventsFromAllServicesReachClients(t *testing.T) {
 	t.Parallel()
 	a, b := newFake(t), newFake(t)
-	url, _ := startHub(t, Service{Name: api.Workreg, URL: a.srv.URL}, Service{Name: api.Unityval, URL: b.srv.URL})
+	url, _ := startHub(t, Service{Name: api.Workreg, URL: a.srv.URL}, Service{Name: api.Validator, URL: b.srv.URL})
 	sa, sb := a.next(t), b.next(t)
 	msgs := dial(t, url)
-	waitHealth(t, msgs, "unityval", true)
+	waitHealth(t, msgs, "validator", true)
 
 	sa.send <- event(1)
 	sb.send <- event(1)
@@ -232,7 +232,7 @@ func TestEventsFromAllServicesReachClients(t *testing.T) {
 		m := nextEvent(t, msgs)
 		got[m.Service] = append(got[m.Service], m.Event.Seq)
 	}
-	if fmt.Sprint(got["workreg"]) != "[1 2]" || fmt.Sprint(got["unityval"]) != "[1]" {
+	if fmt.Sprint(got["workreg"]) != "[1 2]" || fmt.Sprint(got["validator"]) != "[1]" {
 		t.Errorf("events by service = %v", got)
 	}
 }
@@ -284,7 +284,7 @@ func TestHealthEndpoint(t *testing.T) {
 	a := newFake(t)
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close() // an address where nothing listens
-	url, _ := startHub(t, Service{Name: api.Workreg, URL: a.srv.URL}, Service{Name: api.Unityval, URL: gone.URL})
+	url, _ := startHub(t, Service{Name: api.Workreg, URL: a.srv.URL}, Service{Name: api.Validator, URL: gone.URL})
 	a.next(t)
 	waitHealth(t, dial(t, url), "workreg", true)
 

@@ -1,4 +1,4 @@
-module github.com/evesfect/unity-orchestration/workreg
+module github.com/evesfect/cfas/workreg
 
 go 1.27
 

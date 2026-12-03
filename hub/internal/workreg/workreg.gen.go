@@ -145,7 +145,7 @@ type CommitInfo struct {
 	Notes   []string `json:"notes"`
 	Summary string   `json:"summary"`
 
-	// Type One of workreg.commit.types in orchestration.yaml.
+	// Type One of workreg.commit.types in cfas.yaml.
 	Type string `json:"type"`
 }
 
@@ -277,7 +277,7 @@ type ScopeMode string
 type StateChange struct {
 	Note *string `json:"note,omitempty"`
 
-	// Ref Opaque reference set by the caller (unityval passes the test reference, §5.8).
+	// Ref Opaque reference set by the caller (validator passes the test reference, §5.8).
 	Ref   *string   `json:"ref,omitempty"`
 	State TaskState `json:"state"`
 }
@@ -420,8 +420,8 @@ type RecordEditJSONBody struct {
 
 // RecordEditParams defines parameters for RecordEdit.
 type RecordEditParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // StreamEventsParams defines parameters for StreamEvents.
@@ -432,8 +432,8 @@ type StreamEventsParams struct {
 
 // PlaceHoldParams defines parameters for PlaceHold.
 type PlaceHoldParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // CheckHoldParams defines parameters for CheckHold.
@@ -456,20 +456,20 @@ type ListTasksParams struct {
 	// Mine Only tasks owned by the calling participant.
 	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
 
-	// XOrchParticipant The calling participant; required when `mine` is set.
-	XOrchParticipant *ParticipantOptional `json:"X-Orch-Participant,omitempty"`
+	// XCfasParticipant The calling participant; required when `mine` is set.
+	XCfasParticipant *ParticipantOptional `json:"X-Cfas-Participant,omitempty"`
 }
 
 // ClaimTaskParams defines parameters for ClaimTask.
 type ClaimTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ApproveTaskParams defines parameters for ApproveTask.
 type ApproveTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // UnblockJSONBody defines parameters for Unblock.
@@ -479,20 +479,20 @@ type UnblockJSONBody struct {
 
 // UnblockParams defines parameters for Unblock.
 type UnblockParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // BlockParams defines parameters for Block.
 type BlockParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // DescribeTaskParams defines parameters for DescribeTask.
 type DescribeTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // RecoverTaskJSONBody defines parameters for RecoverTask.
@@ -508,8 +508,8 @@ type RecoverTaskJSONBody struct {
 
 // RecoverTaskParams defines parameters for RecoverTask.
 type RecoverTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // RejectTaskJSONBody defines parameters for RejectTask.
@@ -519,8 +519,8 @@ type RejectTaskJSONBody struct {
 
 // RejectTaskParams defines parameters for RejectTask.
 type RejectTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ReleaseTaskJSONBody defines parameters for ReleaseTask.
@@ -530,20 +530,20 @@ type ReleaseTaskJSONBody struct {
 
 // ReleaseTaskParams defines parameters for ReleaseTask.
 type ReleaseTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ChangeScopeParams defines parameters for ChangeScope.
 type ChangeScopeParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ChangeStateParams defines parameters for ChangeState.
 type ChangeStateParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // CheckConflictsJSONRequestBody defines body for CheckConflicts for application/json ContentType.
@@ -1636,12 +1636,12 @@ func NewRecordEditRequestWithBody(server string, params *RecordEditParams, conte
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -1765,12 +1765,12 @@ func NewPlaceHoldRequestWithBody(server string, params *PlaceHoldParams, content
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -1992,15 +1992,15 @@ func NewListTasksRequest(server string, params *ListTasksParams) (*http.Request,
 
 	if params != nil {
 
-		if params.XOrchParticipant != nil {
+		if params.XCfasParticipant != nil {
 			var headerParam0 string
 
-			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, *params.XOrchParticipant)
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, *params.XCfasParticipant)
 			if err != nil {
 				return nil, err
 			}
 
-			req.Header.Set("X-Orch-Participant", headerParam0)
+			req.Header.Set("X-Cfas-Participant", headerParam0)
 		}
 
 	}
@@ -2049,12 +2049,12 @@ func NewClaimTaskRequestWithBody(server string, params *ClaimTaskParams, content
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2130,12 +2130,12 @@ func NewApproveTaskRequest(server string, id TaskId, params *ApproveTaskParams) 
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2190,12 +2190,12 @@ func NewUnblockRequestWithBody(server string, id TaskId, params *UnblockParams, 
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2250,12 +2250,12 @@ func NewBlockRequestWithBody(server string, id TaskId, params *BlockParams, cont
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2310,12 +2310,12 @@ func NewDescribeTaskRequestWithBody(server string, id TaskId, params *DescribeTa
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2404,12 +2404,12 @@ func NewRecoverTaskRequestWithBody(server string, id TaskId, params *RecoverTask
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2464,12 +2464,12 @@ func NewRejectTaskRequestWithBody(server string, id TaskId, params *RejectTaskPa
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2524,12 +2524,12 @@ func NewReleaseTaskRequestWithBody(server string, id TaskId, params *ReleaseTask
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2584,12 +2584,12 @@ func NewChangeScopeRequestWithBody(server string, id TaskId, params *ChangeScope
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2644,12 +2644,12 @@ func NewChangeStateRequestWithBody(server string, id TaskId, params *ChangeState
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 

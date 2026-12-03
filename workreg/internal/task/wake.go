@@ -27,11 +27,11 @@ func Wake(id string, s State, rejection string, unblockPending bool, answer stri
 	switch {
 	case s == Testing:
 		return WakeResult{WakeTesting, fmt.Sprintf(
-			"It is your turn: test your own behaviour as the issue's \"How to test\" says, then run `unityval done %s --passed|--failed --report \"...\"`.", id)}, true
+			"It is your turn: test your own behaviour as the issue's \"How to test\" says, then run `validator done %s --passed|--failed --report \"...\"`.", id)}, true
 	case s == Failed && rejection != "":
 		return WakeResult{WakeFailed, rejection}, true
 	case s == Failed:
-		return WakeResult{WakeFailed, fmt.Sprintf("Run `unityval result %s` to see what failed.", id)}, true
+		return WakeResult{WakeFailed, fmt.Sprintf("Run `validator result %s` to see what failed.", id)}, true
 	case s == Done:
 		return WakeResult{WakeDone, "Approved and committed. Stop."}, true
 	case s == Released:

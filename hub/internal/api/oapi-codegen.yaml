@@ -8,4 +8,4 @@ output-options:
   skip-prune: true
 # The /workreg operations use workreg's own schemas.
 import-mapping:
-  ./workreg.openapi.yaml: github.com/evesfect/unity-orchestration/hub/internal/workreg
+  ./workreg.openapi.yaml: github.com/evesfect/cfas/hub/internal/workreg

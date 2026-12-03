@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/api"
 )
 
 func open(t *testing.T) *Store {

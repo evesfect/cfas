@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/api"
 )
 
 // workregRequest is one request the fake workreg received.
@@ -32,7 +32,7 @@ func fakeWorkreg(t *testing.T, status int, body string) (string, func() []workre
 		}
 		data, _ := io.ReadAll(r.Body)
 		mu.Lock()
-		got = append(got, workregRequest{r.Method, r.URL.RequestURI(), r.Header.Get("X-Orch-Participant"), string(data)})
+		got = append(got, workregRequest{r.Method, r.URL.RequestURI(), r.Header.Get("X-Cfas-Participant"), string(data)})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

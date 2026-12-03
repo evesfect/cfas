@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
+	"github.com/evesfect/cfas/hub/internal/workreg"
 )
 
 // Workreg is a fake workreg.

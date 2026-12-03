@@ -32,7 +32,7 @@ const health: Message = {
   type: "health",
   services: [
     { name: "workreg", url: "http://127.0.0.1:7410", reachable: true },
-    { name: "unityval", url: "http://127.0.0.1:7420", reachable: false, error: "connection refused" },
+    { name: "validator", url: "http://127.0.0.1:7420", reachable: false, error: "connection refused" },
   ],
 };
 
@@ -54,7 +54,7 @@ describe("App", () => {
     const push = renderApp();
     push(health);
     expect(screen.getByLabelText("workreg: reachable")).toBeTruthy();
-    expect(screen.getByLabelText("unityval: unreachable")).toBeTruthy();
+    expect(screen.getByLabelText("validator: unreachable")).toBeTruthy();
   });
 
   it("shows every service unreachable while the hub is disconnected", () => {
@@ -62,7 +62,7 @@ describe("App", () => {
     push(health);
     push.disconnect();
     expect(screen.getByLabelText("workreg: unreachable")).toBeTruthy();
-    expect(screen.getByLabelText("unityval: unreachable")).toBeTruthy();
+    expect(screen.getByLabelText("validator: unreachable")).toBeTruthy();
   });
 
   it("has exactly one view mode active, Mixed by default", () => {
@@ -156,7 +156,7 @@ describe("App", () => {
       const before = loads();
       push({ type: "event", service: "workreg", event: { seq: 1, type: "task.claimed" } });
       await waitFor(() => expect(loads()).toBe(before + 1));
-      push({ type: "event", service: "unityval", event: { seq: 1, type: "round.opened" } });
+      push({ type: "event", service: "validator", event: { seq: 1, type: "round.opened" } });
       expect(loads()).toBe(before + 1);
     });
 

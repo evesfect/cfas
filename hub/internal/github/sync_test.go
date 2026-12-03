@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/github"
-	"github.com/evesfect/unity-orchestration/hub/internal/github/githubtest"
-	"github.com/evesfect/unity-orchestration/hub/internal/store"
-	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
-	"github.com/evesfect/unity-orchestration/hub/internal/workregtest"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/github"
+	"github.com/evesfect/cfas/hub/internal/github/githubtest"
+	"github.com/evesfect/cfas/hub/internal/store"
+	"github.com/evesfect/cfas/hub/internal/workreg"
+	"github.com/evesfect/cfas/hub/internal/workregtest"
 )
 
 // set gives a fake workreg task id on issue, owned by claude:3, in state; a done task has its commit.

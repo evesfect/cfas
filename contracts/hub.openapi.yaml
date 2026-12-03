@@ -783,7 +783,7 @@ components:
         agent: { $ref: "#/components/schemas/AgentName" }
         participant:
           type: string
-          description: The session's ORCH_ID, e.g. `claude:3` or `human:eve`.
+          description: The session's CFAS_ID, e.g. `claude:3` or `human:eve`.
         state: { $ref: "#/components/schemas/SessionState" }
         terminal: { $ref: "#/components/schemas/TerminalKind" }
         exitCode: { type: integer }
@@ -971,7 +971,7 @@ components:
 
     ServiceName:
       type: string
-      enum: [workreg, unityval]
+      enum: [workreg, validator]
 
     ServiceHealth:
       type: object

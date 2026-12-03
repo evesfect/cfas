@@ -1,6 +1,6 @@
 SHELL := bash
 
-# Every Go module in the repository, e.g. workreg unityval.
+# Every Go module in the repository, e.g. workreg validator.
 MODULES := $(patsubst %/go.mod,%,$(wildcard */go.mod))
 # Pinned test runner; `go run` downloads and caches it on first use.
 GOTESTSUM := go run gotest.tools/gotestsum@v1.13.0

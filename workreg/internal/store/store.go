@@ -18,9 +18,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/api"
-	"github.com/evesfect/unity-orchestration/workreg/internal/scope"
-	"github.com/evesfect/unity-orchestration/workreg/internal/task"
+	"github.com/evesfect/cfas/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/scope"
+	"github.com/evesfect/cfas/workreg/internal/task"
 )
 
 var (

@@ -9,19 +9,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/api"
 )
 
 var ctx = context.Background()
 
 func claimPaths(e env, owner string, issue int, force bool, paths ...string) (*api.ClaimTaskResponse, error) {
-	return e.client.ClaimTaskWithResponse(ctx, &api.ClaimTaskParams{XOrchParticipant: as(owner)},
+	return e.client.ClaimTaskWithResponse(ctx, &api.ClaimTaskParams{XCfasParticipant: as(owner)},
 		api.ClaimTaskJSONRequestBody{Issue: issue, Paths: &paths, Force: &force})
 }
 
 func describe(t *testing.T, e env, id, by string) *api.DescribeTaskResponse {
 	t.Helper()
-	r, err := e.client.DescribeTaskWithResponse(ctx, id, &api.DescribeTaskParams{XOrchParticipant: as(by)},
+	r, err := e.client.DescribeTaskWithResponse(ctx, id, &api.DescribeTaskParams{XCfasParticipant: as(by)},
 		api.DescribeTaskJSONRequestBody{Type: "feat", Summary: "Add menu", Notes: []string{"Menu opens on Esc", "- Closes on click"}})
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func toAwaitingApproval(t *testing.T, e env, id, by string) {
 			t.Fatalf("%s → %s: %s", id, s, r.Body)
 		}
 	}
-	r, err := e.client.ChangeStateWithResponse(ctx, id, &api.ChangeStateParams{XOrchParticipant: as("human:eve")},
+	r, err := e.client.ChangeStateWithResponse(ctx, id, &api.ChangeStateParams{XCfasParticipant: as("human:eve")},
 		api.ChangeStateJSONRequestBody{State: api.TaskStateAwaitingApproval, Ref: ptr("round 1, turn 1")})
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("→ awaiting-approval: %v %s", err, r.Body)
@@ -59,7 +59,7 @@ func TestClaimConflicts(t *testing.T) {
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
 
-	r, err := e.client.ClaimTaskWithResponse(ctx, &api.ClaimTaskParams{XOrchParticipant: as("claude:2")},
+	r, err := e.client.ClaimTaskWithResponse(ctx, &api.ClaimTaskParams{XCfasParticipant: as("claude:2")},
 		api.ClaimTaskJSONRequestBody{Issue: 2, Systems: &[]string{"ui"}})
 	if err != nil || r.JSON409 == nil || r.JSON409.Error.Code != api.ConflictErrorErrorCodeConflict ||
 		len(r.JSON409.Conflicts) == 0 || r.JSON409.Conflicts[0].Task.Id != "T1" {
@@ -93,7 +93,7 @@ func TestChangeScope(t *testing.T) {
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
 	claim(t, e, "claude:2", 2, "combat")
-	params := &api.ChangeScopeParams{XOrchParticipant: as("claude:2")}
+	params := &api.ChangeScopeParams{XCfasParticipant: as("claude:2")}
 
 	r, err := e.client.ChangeScopeWithResponse(ctx, "T2", params,
 		api.ChangeScopeJSONRequestBody{Add: &[]api.ScopeEntry{{Glob: "Assets/UI/Menu.cs", Mode: api.Write}}})
@@ -116,13 +116,13 @@ func TestWriteHolds(t *testing.T) {
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
 	claim(t, e, "claude:2", 2, "combat")
-	expired, err := e.client.PlaceHoldWithResponse(ctx, &api.PlaceHoldParams{XOrchParticipant: as("human:eve")},
+	expired, err := e.client.PlaceHoldWithResponse(ctx, &api.PlaceHoldParams{XCfasParticipant: as("human:eve")},
 		api.PlaceHoldJSONRequestBody{Paths: []string{"Assets/**"}, Reason: "too late", ExpiresAt: e.clock.Now()})
 	if err != nil || expired.StatusCode() != 400 {
 		t.Errorf("hold that has already expired: %v %d", err, expired.StatusCode())
 	}
 	expires := e.clock.Now().Add(time.Hour)
-	placed, err := e.client.PlaceHoldWithResponse(ctx, &api.PlaceHoldParams{XOrchParticipant: as("service:unityval")},
+	placed, err := e.client.PlaceHoldWithResponse(ctx, &api.PlaceHoldParams{XCfasParticipant: as("service:validator")},
 		api.PlaceHoldJSONRequestBody{Paths: []string{"Assets/**"}, Reason: "round 1 is compiling", ExpiresAt: expires, ExemptTasks: &[]string{"T1"}})
 	if err != nil || placed.JSON201 == nil {
 		t.Fatalf("place hold: %v %s", err, placed.Body)
@@ -199,13 +199,13 @@ func TestDescribeAudits(t *testing.T) {
 	writeFile(t, e.repo, "Stray.txt", "nobody knows")                // no scope, no edit record
 	// The second record is absolute and differently cased, as Claude Code's hooks may send it.
 	for _, p := range []string{"Assets/Game/Combat/Hit.cs", filepath.Join(e.repo, "notes.TXT")} {
-		if r, err := e.client.RecordEditWithResponse(ctx, &api.RecordEditParams{XOrchParticipant: as("claude:1")},
+		if r, err := e.client.RecordEditWithResponse(ctx, &api.RecordEditParams{XCfasParticipant: as("claude:1")},
 			api.RecordEditJSONRequestBody{Path: p}); err != nil || r.StatusCode() != 204 {
 			t.Fatalf("record edit %s: %v", p, err)
 		}
 	}
 
-	bad, err := e.client.DescribeTaskWithResponse(ctx, "T1", &api.DescribeTaskParams{XOrchParticipant: as("claude:1")},
+	bad, err := e.client.DescribeTaskWithResponse(ctx, "T1", &api.DescribeTaskParams{XCfasParticipant: as("claude:1")},
 		api.DescribeTaskJSONRequestBody{Type: "chore", Summary: "x", Notes: []string{"x"}})
 	if err != nil || bad.StatusCode() != 400 {
 		t.Errorf("unknown commit type: %v %d", err, bad.StatusCode())
@@ -238,7 +238,7 @@ func TestQuestionAndAnswer(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 100*time.Millisecond) // the last wait must answer "no change yet"
 	claim(t, e, "claude:1", 1, "ui")
-	b, err := e.client.BlockWithResponse(ctx, "T1", &api.BlockParams{XOrchParticipant: as("claude:1")},
+	b, err := e.client.BlockWithResponse(ctx, "T1", &api.BlockParams{XCfasParticipant: as("claude:1")},
 		api.BlockJSONRequestBody{Question: ptr("How long is the cooldown?")})
 	if err != nil || b.JSON200 == nil || b.JSON200.State != api.TaskStateBlocked {
 		t.Fatalf("question: %v %s", err, b.Body)
@@ -248,10 +248,10 @@ func TestQuestionAndAnswer(t *testing.T) {
 		t.Errorf("question event: %s attention=%v", last.Type, last.Attention)
 	}
 	answer := api.UnblockJSONRequestBody{Answer: ptr("Use 0.5s")}
-	if r, _ := e.client.UnblockWithResponse(ctx, "T1", &api.UnblockParams{XOrchParticipant: as("claude:1")}, answer); r.StatusCode() != 400 {
+	if r, _ := e.client.UnblockWithResponse(ctx, "T1", &api.UnblockParams{XCfasParticipant: as("claude:1")}, answer); r.StatusCode() != 400 {
 		t.Errorf("agent answering: %d", r.StatusCode())
 	}
-	if r, _ := e.client.UnblockWithResponse(ctx, "T1", &api.UnblockParams{XOrchParticipant: as("human:eve")}, answer); r.JSON200 == nil {
+	if r, _ := e.client.UnblockWithResponse(ctx, "T1", &api.UnblockParams{XCfasParticipant: as("human:eve")}, answer); r.JSON200 == nil {
 		t.Fatalf("human answering: %s", r.Body)
 	}
 	if w := wait(t, e, "T1"); w.JSON200 == nil || w.JSON200.Reason != api.WaitResultReasonAnswered || w.JSON200.Next != "Use 0.5s" {
@@ -278,7 +278,7 @@ func TestWaitReturnsQuicklyAfterTransition(t *testing.T) {
 	moved := time.Now()
 	select {
 	case r := <-done:
-		if r == nil || r.JSON200 == nil || r.JSON200.Reason != api.WaitResultReasonTesting || !strings.Contains(r.JSON200.Next, "unityval done T1") {
+		if r == nil || r.JSON200 == nil || r.JSON200.Reason != api.WaitResultReasonTesting || !strings.Contains(r.JSON200.Next, "validator done T1") {
 			t.Fatalf("wait result: %+v", r)
 		}
 		if d := time.Since(moved); d > time.Second {
@@ -299,7 +299,7 @@ func TestWaitSurvivesRestart(t *testing.T) {
 	setState(t, first, "T1", api.TaskStateFailed)
 
 	second := start(t, filepath.Join(dir, "workreg.db"), repo, 2*time.Second)
-	if w := wait(t, second, "T1"); w.JSON200 == nil || w.JSON200.Reason != api.WaitResultReasonFailed || !strings.Contains(w.JSON200.Next, "unityval result T1") {
+	if w := wait(t, second, "T1"); w.JSON200 == nil || w.JSON200.Reason != api.WaitResultReasonFailed || !strings.Contains(w.JSON200.Next, "validator result T1") {
 		t.Fatalf("wait after restart: %d %s", w.StatusCode(), w.Body)
 	}
 }
@@ -317,12 +317,12 @@ func TestApproveCommitsExactlyTaskFiles(t *testing.T) {
 	gitRun(t, e.repo, "add", "Staged.txt")
 	toAwaitingApproval(t, e, "T1", "claude:1")
 
-	for _, p := range []string{"claude:1", "service:unityval"} {
-		if r, _ := e.client.ApproveTaskWithResponse(ctx, "T1", &api.ApproveTaskParams{XOrchParticipant: as(p)}); r.StatusCode() != 400 {
+	for _, p := range []string{"claude:1", "service:validator"} {
+		if r, _ := e.client.ApproveTaskWithResponse(ctx, "T1", &api.ApproveTaskParams{XCfasParticipant: as(p)}); r.StatusCode() != 400 {
 			t.Errorf("%s approving: %d", p, r.StatusCode())
 		}
 	}
-	r, err := e.client.ApproveTaskWithResponse(ctx, "T1", &api.ApproveTaskParams{XOrchParticipant: as("human:eve")})
+	r, err := e.client.ApproveTaskWithResponse(ctx, "T1", &api.ApproveTaskParams{XCfasParticipant: as("human:eve")})
 	if err != nil || r.JSON200 == nil || r.JSON200.State != api.TaskStateDone || r.JSON200.Commit == nil {
 		t.Fatalf("approve: %v %d %s", err, r.StatusCode(), r.Body)
 	}
@@ -364,10 +364,10 @@ func TestRejectWakesWithFeedback(t *testing.T) {
 	writeFile(t, e.repo, "Assets/UI/Menu.cs", "menu")
 	toAwaitingApproval(t, e, "T1", "claude:1")
 	feedback := api.RejectTaskJSONRequestBody{Feedback: "The menu must close on Esc too."}
-	if r, _ := e.client.RejectTaskWithResponse(ctx, "T1", &api.RejectTaskParams{XOrchParticipant: as("claude:1")}, feedback); r.StatusCode() != 400 {
+	if r, _ := e.client.RejectTaskWithResponse(ctx, "T1", &api.RejectTaskParams{XCfasParticipant: as("claude:1")}, feedback); r.StatusCode() != 400 {
 		t.Errorf("agent rejecting: %d", r.StatusCode())
 	}
-	if r, _ := e.client.RejectTaskWithResponse(ctx, "T1", &api.RejectTaskParams{XOrchParticipant: as("human:eve")}, feedback); r.JSON200 == nil || r.JSON200.State != api.TaskStateFailed {
+	if r, _ := e.client.RejectTaskWithResponse(ctx, "T1", &api.RejectTaskParams{XCfasParticipant: as("human:eve")}, feedback); r.JSON200 == nil || r.JSON200.State != api.TaskStateFailed {
 		t.Fatalf("human rejecting: %s", r.Body)
 	}
 	if w := wait(t, e, "T1"); w.JSON200 == nil || w.JSON200.Reason != api.WaitResultReasonFailed || w.JSON200.Next != feedback.Feedback {
@@ -388,12 +388,12 @@ func TestReleaseRevertsTaskFiles(t *testing.T) {
 	writeFile(t, e.repo, "Assets/Audio/Kept.cs", "T2 keeps this")
 	writeFile(t, e.repo, "Assets/Game/Combat/Other.cs", "not a task's")
 
-	r, err := e.client.ReleaseTaskWithResponse(ctx, "T1", &api.ReleaseTaskParams{XOrchParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
+	r, err := e.client.ReleaseTaskWithResponse(ctx, "T1", &api.ReleaseTaskParams{XCfasParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("release T1: %v %s", err, r.Body)
 	}
 	keep := true
-	if r, _ := e.client.ReleaseTaskWithResponse(ctx, "T2", &api.ReleaseTaskParams{XOrchParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{KeepFiles: &keep}); r.JSON200 == nil {
+	if r, _ := e.client.ReleaseTaskWithResponse(ctx, "T2", &api.ReleaseTaskParams{XCfasParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{KeepFiles: &keep}); r.JSON200 == nil {
 		t.Fatalf("release T2 keeping files: %s", r.Body)
 	}
 	status := strings.TrimSpace(gitRun(t, e.repo, "status", "--porcelain", "--untracked-files=all"))
@@ -407,10 +407,10 @@ func TestRecover(t *testing.T) {
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
 	to := api.RecoverTaskJSONRequestBody{To: ptr("codex:1")}
-	if r, _ := e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XOrchParticipant: as("claude:2")}, to); r.StatusCode() != 400 {
+	if r, _ := e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XCfasParticipant: as("claude:2")}, to); r.StatusCode() != 400 {
 		t.Errorf("agent recovering: %d", r.StatusCode())
 	}
-	r, err := e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XOrchParticipant: as("human:eve")}, to)
+	r, err := e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XCfasParticipant: as("human:eve")}, to)
 	if err != nil || r.JSON200 == nil || r.JSON200.Owner != "codex:1" {
 		t.Fatalf("recover to codex:1: %v %s", err, r.Body)
 	}
@@ -420,7 +420,7 @@ func TestRecover(t *testing.T) {
 		t.Errorf("recover event: %s %+v %v", last.Type, d, err)
 	}
 	writeFile(t, e.repo, "Assets/UI/Menu.cs", "half done")
-	r, err = e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XOrchParticipant: as("human:eve")}, api.RecoverTaskJSONRequestBody{Release: ptr(true)})
+	r, err = e.client.RecoverTaskWithResponse(ctx, "T1", &api.RecoverTaskParams{XCfasParticipant: as("human:eve")}, api.RecoverTaskJSONRequestBody{Release: ptr(true)})
 	if err != nil || r.JSON200 == nil || r.JSON200.State != api.TaskStateReleased {
 		t.Fatalf("recover by release: %v %s", err, r.Body)
 	}

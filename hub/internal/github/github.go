@@ -16,8 +16,8 @@ import (
 
 	gh "github.com/google/go-github/v93/github"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/workreg"
 )
 
 // BlockedLabel marks an issue whose task is blocked (PLAN.md §4.1).

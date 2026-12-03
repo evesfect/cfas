@@ -60,5 +60,5 @@ func (s State) Valid() bool { return slices.Contains(States, s) }
 
 var participantID = regexp.MustCompile(`^(human|claude|codex|service):[A-Za-z0-9._-]+$`)
 
-// ValidParticipant reports whether id is a participant ID such as human:eve, claude:1 or service:unityval.
+// ValidParticipant reports whether id is a participant ID such as human:eve, claude:1 or service:validator.
 func ValidParticipant(id string) bool { return participantID.MatchString(id) }

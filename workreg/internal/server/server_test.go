@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/api"
-	"github.com/evesfect/unity-orchestration/workreg/internal/config"
-	"github.com/evesfect/unity-orchestration/workreg/internal/git"
-	"github.com/evesfect/unity-orchestration/workreg/internal/server"
-	"github.com/evesfect/unity-orchestration/workreg/internal/store"
+	"github.com/evesfect/cfas/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/config"
+	"github.com/evesfect/cfas/workreg/internal/git"
+	"github.com/evesfect/cfas/workreg/internal/server"
+	"github.com/evesfect/cfas/workreg/internal/store"
 )
 
 var cfg = config.Config{
@@ -124,7 +124,7 @@ func as(p string) api.Participant { return api.Participant(p) }
 
 func claim(t *testing.T, e env, owner string, issue int, systems ...string) api.Task {
 	t.Helper()
-	r, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XOrchParticipant: as(owner)},
+	r, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as(owner)},
 		api.ClaimTaskJSONRequestBody{Issue: issue, Systems: &systems})
 	if err != nil || r.JSON201 == nil {
 		t.Fatalf("claim: %v %s", err, body(r))
@@ -134,7 +134,7 @@ func claim(t *testing.T, e env, owner string, issue int, systems ...string) api.
 
 func setState(t *testing.T, e env, id string, to api.TaskState) *api.ChangeStateResponse {
 	t.Helper()
-	r, err := e.client.ChangeStateWithResponse(context.Background(), id, &api.ChangeStateParams{XOrchParticipant: as("human:eve")},
+	r, err := e.client.ChangeStateWithResponse(context.Background(), id, &api.ChangeStateParams{XCfasParticipant: as("human:eve")},
 		api.ChangeStateJSONRequestBody{State: to})
 	if err != nil {
 		t.Fatal(err)
@@ -193,12 +193,12 @@ func TestClaimRejectsBadRequests(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	unknown := []string{"network"}
-	r, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XOrchParticipant: as("claude:1")},
+	r, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as("claude:1")},
 		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &unknown})
 	if err != nil || r.StatusCode() != 400 || errorCode(t, r.Body) != api.ErrorErrorCodeBadRequest {
 		t.Errorf("unknown system: %v %d %s", err, r.StatusCode(), r.Body)
 	}
-	bad, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XOrchParticipant: as("bot:1")},
+	bad, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as("bot:1")},
 		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &[]string{"ui"}})
 	if err != nil || bad.StatusCode() != 400 || errorCode(t, bad.Body) != api.ErrorErrorCodeBadRequest {
 		t.Errorf("malformed participant: %v %d %s", err, bad.StatusCode(), bad.Body)
@@ -232,7 +232,7 @@ func TestListTasksFilters(t *testing.T) {
 	claim(t, e, "claude:1", 1, "ui")
 	claim(t, e, "codex:1", 2, "combat")
 	claim(t, e, "claude:1", 3, "audio")
-	r, err := e.client.ReleaseTaskWithResponse(context.Background(), "T3", &api.ReleaseTaskParams{XOrchParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
+	r, err := e.client.ReleaseTaskWithResponse(context.Background(), "T3", &api.ReleaseTaskParams{XCfasParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("release T3: %v %s", err, r.Body)
 	}
@@ -242,8 +242,8 @@ func TestListTasksFilters(t *testing.T) {
 	}{
 		"all":         {api.ListTasksParams{}, []string{"T1", "T2", "T3"}},
 		"active":      {api.ListTasksParams{Active: ptr(true)}, []string{"T1", "T2"}},
-		"mine":        {api.ListTasksParams{Mine: ptr(true), XOrchParticipant: ptr(api.ParticipantOptional("claude:1"))}, []string{"T1", "T3"}},
-		"mine+active": {api.ListTasksParams{Active: ptr(true), Mine: ptr(true), XOrchParticipant: ptr(api.ParticipantOptional("claude:1"))}, []string{"T1"}},
+		"mine":        {api.ListTasksParams{Mine: ptr(true), XCfasParticipant: ptr(api.ParticipantOptional("claude:1"))}, []string{"T1", "T3"}},
+		"mine+active": {api.ListTasksParams{Active: ptr(true), Mine: ptr(true), XCfasParticipant: ptr(api.ParticipantOptional("claude:1"))}, []string{"T1"}},
 	} {
 		r, err := e.client.ListTasksWithResponse(context.Background(), &tc.params)
 		if err != nil || r.JSON200 == nil {
@@ -295,11 +295,11 @@ func TestRelease(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	claim(t, e, "claude:1", 12, "ui")
-	bad, err := e.client.ReleaseTaskWithResponse(context.Background(), "T1", &api.ReleaseTaskParams{XOrchParticipant: as("bot:1")}, api.ReleaseTaskJSONRequestBody{})
+	bad, err := e.client.ReleaseTaskWithResponse(context.Background(), "T1", &api.ReleaseTaskParams{XCfasParticipant: as("bot:1")}, api.ReleaseTaskJSONRequestBody{})
 	if err != nil || bad.StatusCode() != 400 || errorCode(t, bad.Body) != api.ErrorErrorCodeBadRequest {
 		t.Fatalf("malformed participant: %v %d %s", err, bad.StatusCode(), bad.Body)
 	}
-	r, err := e.client.ReleaseTaskWithResponse(context.Background(), "T1", &api.ReleaseTaskParams{XOrchParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
+	r, err := e.client.ReleaseTaskWithResponse(context.Background(), "T1", &api.ReleaseTaskParams{XCfasParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
 	if err != nil || r.JSON200 == nil || r.JSON200.State != api.TaskStateReleased {
 		t.Fatalf("release: %v %s", err, r.Body)
 	}
@@ -308,7 +308,7 @@ func TestRelease(t *testing.T) {
 	if released, err := last.Data.AsTaskReleasedData(); err != nil || last.Type != "task.released" || !released.Reverted {
 		t.Errorf("last event: %s %+v %v", last.Type, released, err)
 	}
-	again, err := e.client.ReleaseTaskWithResponse(context.Background(), "T1", &api.ReleaseTaskParams{XOrchParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
+	again, err := e.client.ReleaseTaskWithResponse(context.Background(), "T1", &api.ReleaseTaskParams{XCfasParticipant: as("human:eve")}, api.ReleaseTaskJSONRequestBody{})
 	if err != nil || again.StatusCode() != 409 {
 		t.Errorf("releasing a released task: %v %d", err, again.StatusCode())
 	}
@@ -372,7 +372,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	}
 	srv := httptest.NewServer(server.New(s, cfg, git.New(repo), time.Now).Handler())
 	first, _ := api.NewClientWithResponses(srv.URL)
-	if r, err := first.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XOrchParticipant: as("claude:1")},
+	if r, err := first.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as("claude:1")},
 		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &[]string{"ui"}}); err != nil || r.JSON201 == nil {
 		t.Fatalf("claim: %v", err)
 	}

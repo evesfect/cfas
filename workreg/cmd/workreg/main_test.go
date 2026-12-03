@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/config"
-	"github.com/evesfect/unity-orchestration/workreg/internal/git"
-	"github.com/evesfect/unity-orchestration/workreg/internal/server"
-	"github.com/evesfect/unity-orchestration/workreg/internal/store"
+	"github.com/evesfect/cfas/workreg/internal/config"
+	"github.com/evesfect/cfas/workreg/internal/git"
+	"github.com/evesfect/cfas/workreg/internal/server"
+	"github.com/evesfect/cfas/workreg/internal/store"
 )
 
 func TestExitCode(t *testing.T) {

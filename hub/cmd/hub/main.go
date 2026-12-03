@@ -3,7 +3,7 @@
 // the hub API (contracts/hub.openapi.yaml) that hub clients present.
 //
 // Usage: hub serve --repo <game repository> [--owner human:<name>] [--data folder]
-// [--addr host:port] [--workreg url] [--unityval url]
+// [--addr host:port] [--workreg url] [--validator url]
 package main
 
 import (
@@ -21,14 +21,14 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/github"
-	"github.com/evesfect/unity-orchestration/hub/internal/server"
-	"github.com/evesfect/unity-orchestration/hub/internal/shells"
-	"github.com/evesfect/unity-orchestration/hub/internal/store"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/github"
+	"github.com/evesfect/cfas/hub/internal/server"
+	"github.com/evesfect/cfas/hub/internal/shells"
+	"github.com/evesfect/cfas/hub/internal/store"
 )
 
-const usage = "usage: hub serve --repo <game repository> [--owner human:<name>] [--data folder] [--addr host:port] [--workreg url] [--unityval url]"
+const usage = "usage: hub serve --repo <game repository> [--owner human:<name>] [--data folder] [--addr host:port] [--workreg url] [--validator url]"
 
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 
@@ -41,7 +41,7 @@ func run(args []string, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "127.0.0.1:7400", "listen address")
 	workreg := fs.String("workreg", "http://127.0.0.1:7410", "workreg service address")
-	unityval := fs.String("unityval", "http://127.0.0.1:7420", "unityval service address")
+	validator := fs.String("validator", "http://127.0.0.1:7420", "validator service address")
 	repo := fs.String("repo", "", "the game repository, where sessions start")
 	owner := fs.String("owner", "", "set the owner's human:<name> participant ID")
 	data := fs.String("data", dataDir(), "folder for hub.db")
@@ -76,7 +76,7 @@ func run(args []string, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	hub := server.New([]server.Service{{Name: api.Workreg, URL: *workreg}, {Name: api.Unityval, URL: *unityval}}, server.Options{
+	hub := server.New([]server.Service{{Name: api.Workreg, URL: *workreg}, {Name: api.Validator, URL: *validator}}, server.Options{
 		Store:  st,
 		Repo:   *repo,
 		Env:    []string{"WORKREG_URL=" + *workreg},
@@ -90,7 +90,7 @@ func run(args []string, stderr io.Writer) int {
 		srv.Shutdown(context.Background())
 	}()
 	defer hub.Close()
-	log.Info("hub serving", "addr", *addr, "repo", *repo, "data", *data, "workreg", *workreg, "unityval", *unityval)
+	log.Info("hub serving", "addr", *addr, "repo", *repo, "data", *data, "workreg", *workreg, "validator", *validator)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -108,7 +108,7 @@ func dataDir() string {
 		home, _ := os.UserHomeDir()
 		base = filepath.Join(home, ".local", "share")
 	}
-	return filepath.Join(base, "unity-orchestration")
+	return filepath.Join(base, "cfas")
 }
 
 // defaultShell is the shell setting until the owner changes it: the user's login

@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/api"
 )
 
 // TestMain lets the test binary act as an agent's process: `<test binary> hub-test-helper <mode>`.
@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	}
 	// lines: reports its identity and arguments, then answers each input line with the line and the terminal size.
 	dir, _ := os.Getwd()
-	fmt.Printf("id:%s\r\nsession:%s\r\ndir:%s\r\nworkreg:%s\r\nargs:%q\r\n", os.Getenv("ORCH_ID"), os.Getenv("ORCH_SESSION"), filepath.Base(dir), os.Getenv("WORKREG_URL"), os.Args[3:])
+	fmt.Printf("id:%s\r\nsession:%s\r\ndir:%s\r\nworkreg:%s\r\nargs:%q\r\n", os.Getenv("CFAS_ID"), os.Getenv("ORCH_SESSION"), filepath.Base(dir), os.Getenv("WORKREG_URL"), os.Args[3:])
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
 		cols, rows, _ := term.GetSize(int(os.Stdout.Fd()))

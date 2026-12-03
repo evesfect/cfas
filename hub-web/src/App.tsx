@@ -174,7 +174,7 @@ export function App({ connect = connectHub }: { connect?: Connect }) {
           ))}
         </ButtonGroup>
         <div className="toolbar-separator" />
-        {/* Editor priority arrives with unityval. */}
+        {/* Editor priority arrives with validator. */}
         <ButtonGroup vertical variant="minimal">
           <Button icon={<User />} aria-label="User priority" title="User priority" disabled />
           <Button icon={<Group />} aria-label="Agents priority" title="Agents priority" disabled />

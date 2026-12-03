@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/api"
 )
 
 var (

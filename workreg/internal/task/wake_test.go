@@ -16,8 +16,8 @@ func TestWake(t *testing.T) {
 		reason         WakeReason // "" means no wake
 		next           string     // substring of next
 	}{
-		{"turn starts", Testing, "", false, "", WakeTesting, "unityval done T1"},
-		{"compile or setup failure", Failed, "", false, "", WakeFailed, "unityval result T1"},
+		{"turn starts", Testing, "", false, "", WakeTesting, "validator done T1"},
+		{"compile or setup failure", Failed, "", false, "", WakeFailed, "validator result T1"},
 		{"rejection", Failed, "dash is too fast", false, "", WakeFailed, "dash is too fast"},
 		{"answered question", Implementing, "", true, "use 0.5s", WakeAnswered, "use 0.5s"},
 		{"unblocked without an answer", Implementing, "", true, "", WakeAnswered, "continue"},

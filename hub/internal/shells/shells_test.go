@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/api"
 )
 
 // onPath is a fake PATH: a bare name resolves to its value, an existing path to itself.

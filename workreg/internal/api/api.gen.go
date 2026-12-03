@@ -148,7 +148,7 @@ type CommitInfo struct {
 	Notes   []string `json:"notes"`
 	Summary string   `json:"summary"`
 
-	// Type One of workreg.commit.types in orchestration.yaml.
+	// Type One of workreg.commit.types in cfas.yaml.
 	Type string `json:"type"`
 }
 
@@ -280,7 +280,7 @@ type ScopeMode string
 type StateChange struct {
 	Note *string `json:"note,omitempty"`
 
-	// Ref Opaque reference set by the caller (unityval passes the test reference, §5.8).
+	// Ref Opaque reference set by the caller (validator passes the test reference, §5.8).
 	Ref   *string   `json:"ref,omitempty"`
 	State TaskState `json:"state"`
 }
@@ -423,8 +423,8 @@ type RecordEditJSONBody struct {
 
 // RecordEditParams defines parameters for RecordEdit.
 type RecordEditParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // StreamEventsParams defines parameters for StreamEvents.
@@ -435,8 +435,8 @@ type StreamEventsParams struct {
 
 // PlaceHoldParams defines parameters for PlaceHold.
 type PlaceHoldParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // CheckHoldParams defines parameters for CheckHold.
@@ -459,20 +459,20 @@ type ListTasksParams struct {
 	// Mine Only tasks owned by the calling participant.
 	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
 
-	// XOrchParticipant The calling participant; required when `mine` is set.
-	XOrchParticipant *ParticipantOptional `json:"X-Orch-Participant,omitempty"`
+	// XCfasParticipant The calling participant; required when `mine` is set.
+	XCfasParticipant *ParticipantOptional `json:"X-Cfas-Participant,omitempty"`
 }
 
 // ClaimTaskParams defines parameters for ClaimTask.
 type ClaimTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ApproveTaskParams defines parameters for ApproveTask.
 type ApproveTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // UnblockJSONBody defines parameters for Unblock.
@@ -482,20 +482,20 @@ type UnblockJSONBody struct {
 
 // UnblockParams defines parameters for Unblock.
 type UnblockParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // BlockParams defines parameters for Block.
 type BlockParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // DescribeTaskParams defines parameters for DescribeTask.
 type DescribeTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // RecoverTaskJSONBody defines parameters for RecoverTask.
@@ -511,8 +511,8 @@ type RecoverTaskJSONBody struct {
 
 // RecoverTaskParams defines parameters for RecoverTask.
 type RecoverTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // RejectTaskJSONBody defines parameters for RejectTask.
@@ -522,8 +522,8 @@ type RejectTaskJSONBody struct {
 
 // RejectTaskParams defines parameters for RejectTask.
 type RejectTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ReleaseTaskJSONBody defines parameters for ReleaseTask.
@@ -533,20 +533,20 @@ type ReleaseTaskJSONBody struct {
 
 // ReleaseTaskParams defines parameters for ReleaseTask.
 type ReleaseTaskParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ChangeScopeParams defines parameters for ChangeScope.
 type ChangeScopeParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ChangeStateParams defines parameters for ChangeState.
 type ChangeStateParams struct {
-	// XOrchParticipant The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
-	XOrchParticipant Participant `json:"X-Orch-Participant"`
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // CheckConflictsJSONRequestBody defines body for CheckConflicts for application/json ContentType.
@@ -1639,12 +1639,12 @@ func NewRecordEditRequestWithBody(server string, params *RecordEditParams, conte
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -1768,12 +1768,12 @@ func NewPlaceHoldRequestWithBody(server string, params *PlaceHoldParams, content
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -1995,15 +1995,15 @@ func NewListTasksRequest(server string, params *ListTasksParams) (*http.Request,
 
 	if params != nil {
 
-		if params.XOrchParticipant != nil {
+		if params.XCfasParticipant != nil {
 			var headerParam0 string
 
-			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, *params.XOrchParticipant)
+			headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, *params.XCfasParticipant)
 			if err != nil {
 				return nil, err
 			}
 
-			req.Header.Set("X-Orch-Participant", headerParam0)
+			req.Header.Set("X-Cfas-Participant", headerParam0)
 		}
 
 	}
@@ -2052,12 +2052,12 @@ func NewClaimTaskRequestWithBody(server string, params *ClaimTaskParams, content
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2133,12 +2133,12 @@ func NewApproveTaskRequest(server string, id TaskId, params *ApproveTaskParams) 
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2193,12 +2193,12 @@ func NewUnblockRequestWithBody(server string, id TaskId, params *UnblockParams, 
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2253,12 +2253,12 @@ func NewBlockRequestWithBody(server string, id TaskId, params *BlockParams, cont
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2313,12 +2313,12 @@ func NewDescribeTaskRequestWithBody(server string, id TaskId, params *DescribeTa
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2407,12 +2407,12 @@ func NewRecoverTaskRequestWithBody(server string, id TaskId, params *RecoverTask
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2467,12 +2467,12 @@ func NewRejectTaskRequestWithBody(server string, id TaskId, params *RejectTaskPa
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2527,12 +2527,12 @@ func NewReleaseTaskRequestWithBody(server string, id TaskId, params *ReleaseTask
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2587,12 +2587,12 @@ func NewChangeScopeRequestWithBody(server string, id TaskId, params *ChangeScope
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -2647,12 +2647,12 @@ func NewChangeStateRequestWithBody(server string, id TaskId, params *ChangeState
 
 		var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Orch-Participant", runtime.ParamLocationHeader, params.XOrchParticipant)
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-Orch-Participant", headerParam0)
+		req.Header.Set("X-Cfas-Participant", headerParam0)
 
 	}
 
@@ -4726,26 +4726,26 @@ func (siw *ServerInterfaceWrapper) RecordEdit(w http.ResponseWriter, r *http.Req
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -4811,26 +4811,26 @@ func (siw *ServerInterfaceWrapper) PlaceHold(w http.ResponseWriter, r *http.Requ
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -4978,22 +4978,22 @@ func (siw *ServerInterfaceWrapper) ListTasks(w http.ResponseWriter, r *http.Requ
 
 	headers := r.Header
 
-	// ------------- Optional header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant ParticipantOptional
+	// ------------- Optional header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant ParticipantOptional
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = &XOrchParticipant
+		params.XCfasParticipant = &XCfasParticipant
 
 	}
 
@@ -5018,26 +5018,26 @@ func (siw *ServerInterfaceWrapper) ClaimTask(w http.ResponseWriter, r *http.Requ
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5096,26 +5096,26 @@ func (siw *ServerInterfaceWrapper) ApproveTask(w http.ResponseWriter, r *http.Re
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5149,26 +5149,26 @@ func (siw *ServerInterfaceWrapper) Unblock(w http.ResponseWriter, r *http.Reques
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5202,26 +5202,26 @@ func (siw *ServerInterfaceWrapper) Block(w http.ResponseWriter, r *http.Request)
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5255,26 +5255,26 @@ func (siw *ServerInterfaceWrapper) DescribeTask(w http.ResponseWriter, r *http.R
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5333,26 +5333,26 @@ func (siw *ServerInterfaceWrapper) RecoverTask(w http.ResponseWriter, r *http.Re
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5386,26 +5386,26 @@ func (siw *ServerInterfaceWrapper) RejectTask(w http.ResponseWriter, r *http.Req
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5439,26 +5439,26 @@ func (siw *ServerInterfaceWrapper) ReleaseTask(w http.ResponseWriter, r *http.Re
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5492,26 +5492,26 @@ func (siw *ServerInterfaceWrapper) ChangeScope(w http.ResponseWriter, r *http.Re
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 
@@ -5545,26 +5545,26 @@ func (siw *ServerInterfaceWrapper) ChangeState(w http.ResponseWriter, r *http.Re
 
 	headers := r.Header
 
-	// ------------- Required header parameter "X-Orch-Participant" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Orch-Participant")]; found {
-		var XOrchParticipant Participant
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
 		n := len(valueList)
 		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Orch-Participant", Count: n})
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Orch-Participant", valueList[0], &XOrchParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
 		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Orch-Participant", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
 			return
 		}
 
-		params.XOrchParticipant = XOrchParticipant
+		params.XCfasParticipant = XCfasParticipant
 
 	} else {
-		err := fmt.Errorf("Header parameter X-Orch-Participant is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Orch-Participant", Err: err})
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
 		return
 	}
 

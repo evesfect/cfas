@@ -345,7 +345,7 @@ function ActionDialog({ form, close }: { form: Form; close: () => void }) {
 
   const scopeFields = (
     <>
-      <FormGroup label="Systems" labelFor="work-systems" helperText="Comma-separated, from orchestration.yaml">
+      <FormGroup label="Systems" labelFor="work-systems" helperText="Comma-separated, from cfas.yaml">
         <InputGroup id="work-systems" value={systems} onChange={(e) => setSystems(e.target.value)} />
       </FormGroup>
       <FormGroup label="Paths" labelFor="work-paths" helperText="Comma-separated path globs">

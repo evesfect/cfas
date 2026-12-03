@@ -24,11 +24,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/workreg/internal/api"
-	"github.com/evesfect/unity-orchestration/workreg/internal/config"
-	"github.com/evesfect/unity-orchestration/workreg/internal/git"
-	"github.com/evesfect/unity-orchestration/workreg/internal/server"
-	"github.com/evesfect/unity-orchestration/workreg/internal/store"
+	"github.com/evesfect/cfas/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/config"
+	"github.com/evesfect/cfas/workreg/internal/git"
+	"github.com/evesfect/cfas/workreg/internal/server"
+	"github.com/evesfect/cfas/workreg/internal/store"
 )
 
 const usage = `usage: workreg [--json] [--as participant] [--url address] <command> [arguments]
@@ -73,7 +73,7 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	global.SetOutput(stderr)
 	global.Usage = func() { fmt.Fprint(stderr, usage) }
 	asJSON := global.Bool("json", false, "print compact JSON")
-	as := global.String("as", getenv("ORCH_ID"), "participant ID")
+	as := global.String("as", getenv("CFAS_ID"), "participant ID")
 	url := global.String("url", or(getenv("WORKREG_URL"), "http://127.0.0.1:7410"), "service address")
 	if err := global.Parse(args); err != nil {
 		return 1
@@ -210,7 +210,7 @@ func (c cli) list(args []string) int {
 	params := api.ListTasksParams{Active: &active, Mine: &mine}
 	if c.as != "" {
 		p := api.ParticipantOptional(c.as)
-		params.XOrchParticipant = &p
+		params.XCfasParticipant = &p
 	}
 	r, err := c.client.ListTasksWithResponse(c.ctx, &params)
 	if err != nil {
@@ -261,7 +261,7 @@ func (c cli) claim(args []string) int {
 		return 1
 	}
 	m := api.ScopeMode(f.mode)
-	r, err := c.client.ClaimTaskWithResponse(c.ctx, &api.ClaimTaskParams{XOrchParticipant: c.as},
+	r, err := c.client.ClaimTaskWithResponse(c.ctx, &api.ClaimTaskParams{XCfasParticipant: c.as},
 		api.ClaimTaskJSONRequestBody{Issue: issue, Systems: split(f.systems), Paths: split(f.paths), Mode: &m, Force: &f.force})
 	if err != nil {
 		return c.fail(err)
@@ -317,7 +317,7 @@ func (c cli) scope(args []string) int {
 		}
 		body.Add = &add
 	}
-	r, err := c.client.ChangeScopeWithResponse(c.ctx, id, &api.ChangeScopeParams{XOrchParticipant: c.as}, body)
+	r, err := c.client.ChangeScopeWithResponse(c.ctx, id, &api.ChangeScopeParams{XCfasParticipant: c.as}, body)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -339,7 +339,7 @@ func (c cli) status(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.ChangeStateWithResponse(c.ctx, args[0], &api.ChangeStateParams{XOrchParticipant: c.as},
+	r, err := c.client.ChangeStateWithResponse(c.ctx, args[0], &api.ChangeStateParams{XCfasParticipant: c.as},
 		api.ChangeStateJSONRequestBody{State: api.TaskState(args[1]), Note: optional(note), Ref: optional(ref)})
 	if err != nil {
 		return c.fail(err)
@@ -359,7 +359,7 @@ func (c cli) describe(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.DescribeTaskWithResponse(c.ctx, args[0], &api.DescribeTaskParams{XOrchParticipant: c.as},
+	r, err := c.client.DescribeTaskWithResponse(c.ctx, args[0], &api.DescribeTaskParams{XCfasParticipant: c.as},
 		api.DescribeTaskJSONRequestBody{Type: typ, Summary: summary, Notes: splitNotes(notes)})
 	if err != nil {
 		return c.fail(err)
@@ -439,7 +439,7 @@ func (c cli) blocker(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.BlockWithResponse(c.ctx, args[0], &api.BlockParams{XOrchParticipant: c.as},
+	r, err := c.client.BlockWithResponse(c.ctx, args[0], &api.BlockParams{XCfasParticipant: c.as},
 		api.BlockJSONRequestBody{Reason: optional(reason), Question: optional(question)})
 	if err != nil {
 		return c.fail(err)
@@ -457,7 +457,7 @@ func (c cli) unblock(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.UnblockWithResponse(c.ctx, args[0], &api.UnblockParams{XOrchParticipant: c.as},
+	r, err := c.client.UnblockWithResponse(c.ctx, args[0], &api.UnblockParams{XCfasParticipant: c.as},
 		api.UnblockJSONRequestBody{Answer: optional(answer)})
 	if err != nil {
 		return c.fail(err)
@@ -499,7 +499,7 @@ func (c cli) recordEdit(args []string) int {
 	if len(args) != 1 {
 		return c.usageError()
 	}
-	r, err := c.client.RecordEditWithResponse(c.ctx, &api.RecordEditParams{XOrchParticipant: c.as}, api.RecordEditJSONRequestBody{Path: args[0]})
+	r, err := c.client.RecordEditWithResponse(c.ctx, &api.RecordEditParams{XCfasParticipant: c.as}, api.RecordEditJSONRequestBody{Path: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -537,7 +537,7 @@ func (c cli) approve(args []string) int {
 		return c.usageError()
 	}
 	for _, id := range args {
-		r, err := c.client.ApproveTaskWithResponse(c.ctx, id, &api.ApproveTaskParams{XOrchParticipant: c.as})
+		r, err := c.client.ApproveTaskWithResponse(c.ctx, id, &api.ApproveTaskParams{XCfasParticipant: c.as})
 		if err != nil {
 			return c.fail(err)
 		}
@@ -558,7 +558,7 @@ func (c cli) reject(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.RejectTaskWithResponse(c.ctx, args[0], &api.RejectTaskParams{XOrchParticipant: c.as},
+	r, err := c.client.RejectTaskWithResponse(c.ctx, args[0], &api.RejectTaskParams{XCfasParticipant: c.as},
 		api.RejectTaskJSONRequestBody{Feedback: feedback})
 	if err != nil {
 		return c.fail(err)
@@ -576,7 +576,7 @@ func (c cli) release(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.ReleaseTaskWithResponse(c.ctx, args[0], &api.ReleaseTaskParams{XOrchParticipant: c.as},
+	r, err := c.client.ReleaseTaskWithResponse(c.ctx, args[0], &api.ReleaseTaskParams{XCfasParticipant: c.as},
 		api.ReleaseTaskJSONRequestBody{KeepFiles: &keep})
 	if err != nil {
 		return c.fail(err)
@@ -599,7 +599,7 @@ func (c cli) recover(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.RecoverTaskWithResponse(c.ctx, args[0], &api.RecoverTaskParams{XOrchParticipant: c.as},
+	r, err := c.client.RecoverTaskWithResponse(c.ctx, args[0], &api.RecoverTaskParams{XCfasParticipant: c.as},
 		api.RecoverTaskJSONRequestBody{To: optional(to), Release: &release, KeepFiles: &keep})
 	if err != nil {
 		return c.fail(err)
@@ -655,13 +655,13 @@ func (c cli) history(args []string) int {
 func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	repo := fs.String("repo", ".", "game repository holding orchestration.yaml")
+	repo := fs.String("repo", ".", "game repository holding cfas.yaml")
 	data := fs.String("data", dataDir(getenv), "folder for workreg.db")
 	addr := fs.String("addr", "127.0.0.1:7410", "listen address")
 	if fs.Parse(args) != nil {
 		return 1
 	}
-	cfg, err := config.Load(filepath.Join(*repo, "orchestration.yaml"))
+	cfg, err := config.Load(filepath.Join(*repo, "cfas.yaml"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -712,7 +712,7 @@ func dataDir(getenv func(string) string) string {
 		home, _ := os.UserHomeDir()
 		base = filepath.Join(home, ".local", "share")
 	}
-	return filepath.Join(base, "unity-orchestration")
+	return filepath.Join(base, "cfas")
 }
 
 func split(list string) *[]string {

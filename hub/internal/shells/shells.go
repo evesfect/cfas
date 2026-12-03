@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/api"
 )
 
 // Detect lists the shells installed on this machine, the usual default first.

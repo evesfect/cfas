@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/api"
 )
 
 // ListGitHubProjects returns the Projects added to the hub.

@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: unityval
+  title: validator
   version: 0.1.0
   description: >
     Use of the one Unity Editor: rounds with a barrier, one compile, setup
@@ -266,10 +266,10 @@ components:
       description: The workreg task id.
       schema: { type: string }
     Participant:
-      name: X-Orch-Participant
+      name: X-Cfas-Participant
       in: header
       required: true
-      description: The calling participant (ORCH_ID), e.g. human:eve, claude:1, codex:2.
+      description: The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
       schema: { $ref: "#/components/schemas/ParticipantId" }
 
   responses:
@@ -423,7 +423,7 @@ components:
         report: { type: string, minLength: 1 }
         evidence:
           type: array
-          description: Local file paths; unityval copies them into its evidence store.
+          description: Local file paths; validator copies them into its evidence store.
           items: { type: string }
 
     TurnCheck:

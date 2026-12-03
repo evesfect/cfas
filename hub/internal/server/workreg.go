@@ -6,8 +6,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/workreg"
 )
 
 // The /workreg operations: each is one call to the workreg endpoint of the same path,
@@ -106,48 +106,48 @@ func (h *Hub) WorkregCheckConflicts(w http.ResponseWriter, r *http.Request) {
 // WorkregClaimTask claims an issue as the owner.
 func (h *Hub) WorkregClaimTask(w http.ResponseWriter, r *http.Request) {
 	h.asOwner(w, r, func(c *workreg.Client, owner workreg.Participant) (*http.Response, error) {
-		return c.ClaimTaskWithBody(r.Context(), &workreg.ClaimTaskParams{XOrchParticipant: owner}, contentType(r), r.Body)
+		return c.ClaimTaskWithBody(r.Context(), &workreg.ClaimTaskParams{XCfasParticipant: owner}, contentType(r), r.Body)
 	})
 }
 
 // WorkregChangeScope changes a task's scope as the owner.
 func (h *Hub) WorkregChangeScope(w http.ResponseWriter, r *http.Request, id api.TaskId) {
 	h.asOwner(w, r, func(c *workreg.Client, owner workreg.Participant) (*http.Response, error) {
-		return c.ChangeScopeWithBody(r.Context(), id, &workreg.ChangeScopeParams{XOrchParticipant: owner}, contentType(r), r.Body)
+		return c.ChangeScopeWithBody(r.Context(), id, &workreg.ChangeScopeParams{XCfasParticipant: owner}, contentType(r), r.Body)
 	})
 }
 
 // WorkregUnblock unblocks a task as the owner.
 func (h *Hub) WorkregUnblock(w http.ResponseWriter, r *http.Request, id api.TaskId) {
 	h.asOwner(w, r, func(c *workreg.Client, owner workreg.Participant) (*http.Response, error) {
-		return c.UnblockWithBody(r.Context(), id, &workreg.UnblockParams{XOrchParticipant: owner}, contentType(r), r.Body)
+		return c.UnblockWithBody(r.Context(), id, &workreg.UnblockParams{XCfasParticipant: owner}, contentType(r), r.Body)
 	})
 }
 
 // WorkregApproveTask approves a task as the owner.
 func (h *Hub) WorkregApproveTask(w http.ResponseWriter, r *http.Request, id api.TaskId) {
 	h.asOwner(w, r, func(c *workreg.Client, owner workreg.Participant) (*http.Response, error) {
-		return c.ApproveTask(r.Context(), id, &workreg.ApproveTaskParams{XOrchParticipant: owner})
+		return c.ApproveTask(r.Context(), id, &workreg.ApproveTaskParams{XCfasParticipant: owner})
 	})
 }
 
 // WorkregRejectTask rejects a task as the owner.
 func (h *Hub) WorkregRejectTask(w http.ResponseWriter, r *http.Request, id api.TaskId) {
 	h.asOwner(w, r, func(c *workreg.Client, owner workreg.Participant) (*http.Response, error) {
-		return c.RejectTaskWithBody(r.Context(), id, &workreg.RejectTaskParams{XOrchParticipant: owner}, contentType(r), r.Body)
+		return c.RejectTaskWithBody(r.Context(), id, &workreg.RejectTaskParams{XCfasParticipant: owner}, contentType(r), r.Body)
 	})
 }
 
 // WorkregReleaseTask releases a task as the owner.
 func (h *Hub) WorkregReleaseTask(w http.ResponseWriter, r *http.Request, id api.TaskId) {
 	h.asOwner(w, r, func(c *workreg.Client, owner workreg.Participant) (*http.Response, error) {
-		return c.ReleaseTaskWithBody(r.Context(), id, &workreg.ReleaseTaskParams{XOrchParticipant: owner}, contentType(r), r.Body)
+		return c.ReleaseTaskWithBody(r.Context(), id, &workreg.ReleaseTaskParams{XCfasParticipant: owner}, contentType(r), r.Body)
 	})
 }
 
 // WorkregRecoverTask hands a task over, or releases it, as the owner.
 func (h *Hub) WorkregRecoverTask(w http.ResponseWriter, r *http.Request, id api.TaskId) {
 	h.asOwner(w, r, func(c *workreg.Client, owner workreg.Participant) (*http.Response, error) {
-		return c.RecoverTaskWithBody(r.Context(), id, &workreg.RecoverTaskParams{XOrchParticipant: owner}, contentType(r), r.Body)
+		return c.RecoverTaskWithBody(r.Context(), id, &workreg.RecoverTaskParams{XCfasParticipant: owner}, contentType(r), r.Body)
 	})
 }

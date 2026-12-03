@@ -50,15 +50,15 @@ func TestAwaitingTestRequiresCommitInfo(t *testing.T) {
 func TestValidParticipant(t *testing.T) {
 	t.Parallel()
 	for id, want := range map[string]bool{
-		"human:eve":        true,
-		"claude:1":         true,
-		"codex:a.b-c":      true,
-		"service:unityval": true,
-		"service:":         false,
-		"":                 false,
-		"bot:1":            false,
-		"claude:":          false,
-		"claude:a b":       false,
+		"human:eve":         true,
+		"claude:1":          true,
+		"codex:a.b-c":       true,
+		"service:validator": true,
+		"service:":          false,
+		"":                  false,
+		"bot:1":             false,
+		"claude:":           false,
+		"claude:a b":        false,
 	} {
 		if got := ValidParticipant(id); got != want {
 			t.Errorf("ValidParticipant(%q) = %v, want %v", id, got, want)

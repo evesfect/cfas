@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// planExample is the orchestration.yaml example from PLAN.md §3.6.
+// planExample is the cfas.yaml example from PLAN.md §3.6.
 const planExample = `
 project: mygame
 workreg:
@@ -23,8 +23,18 @@ workreg:
     types: [feat, fix, refactor, perf, test, art, chore, docs]
   staleAfterHours: 6
   notifyCommand: ""
-unityval:
-  projectPath: .
+validator:
+  engine: unity
+  roots: [Assets, Packages, ProjectSettings]
+  priority: agents
+  noticeSeconds: 10
+  round:   { attentionAfterMinutes: 45 }
+  turn:    { maxMinutes: 20 }
+  budget:  { maxFailedRoundsPerTask: 3 }
+  results: { maxDiagnosticLinesPerTask: 20 }
+  notifyCommand: ""
+  unity:
+    projectPath: .
 `
 
 func TestParsePlanExample(t *testing.T) {

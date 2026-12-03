@@ -17,4 +17,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npx --yes @redocly/cli@2.86.0 lint workreg.openapi.yaml unityval.openapi.yaml hub.openapi.yaml
+      - run: npx --yes @redocly/cli@2.86.0 lint workreg.openapi.yaml validator.openapi.yaml hub.openapi.yaml

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/evesfect/unity-orchestration/hub/internal/api"
-	"github.com/evesfect/unity-orchestration/hub/internal/github"
-	"github.com/evesfect/unity-orchestration/hub/internal/github/githubtest"
-	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
-	"github.com/evesfect/unity-orchestration/hub/internal/workregtest"
+	"github.com/evesfect/cfas/hub/internal/api"
+	"github.com/evesfect/cfas/hub/internal/github"
+	"github.com/evesfect/cfas/hub/internal/github/githubtest"
+	"github.com/evesfect/cfas/hub/internal/workreg"
+	"github.com/evesfect/cfas/hub/internal/workregtest"
 )
 
 const status = int64(7)
