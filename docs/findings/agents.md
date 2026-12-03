@@ -38,6 +38,8 @@ Samples: [hooks/hold-check.js](hooks/hold-check.js) (works with both CLIs), [hoo
 
 **Hooks.** Configured in `~/.codex/hooks.json`, `<repo>/.codex/hooks.json` (trusted projects only) or `[hooks]` in `config.toml`, in the same JSON shape as Claude Code. Each new or changed hook must be trusted once by the human with `/hooks`. Payloads carry `session_id`, `turn_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`, `permission_mode`, and for tools `tool_name`, `tool_input`, `tool_use_id` (`tool_response` on PostToolUse). Shell commands are `Bash` with `tool_input.command`. File edits are `apply_patch` with the patch text in `tool_input.command` (`*** Update File: <relative path>`). The same `permissionDecision: "deny"` output blocks a call. There is no Notification event.
 
+**Session ID** (verified 2026-12-03). A hook's `session_id` is the thread ID: the same value commands see as `CODEX_THREAD_ID` and the ID in the rollout file's name. Hooks themselves do not get `CODEX_THREAD_ID` in their environment, so they must read `session_id` from the payload. `codex resume` keeps the thread ID: after a resume, commands see the same `CODEX_THREAD_ID`, and the hooks get the same `session_id` (SessionStart with `source: "resume"`). Resuming a thread that is still open elsewhere fails ("already has an active writer").
+
 ## Terminals
 
 `github.com/aymanbagabas/go-pty` v0.2.3 (Go, ConPTY) runs both CLIs and `cmd.exe`: input, resize, colour (24-bit from the CLIs; ConPTY rewrites console colours as 256-colour codes, e.g. `ESC[38;5;9m`) and Ctrl+C work. Verified 2026-12-02.
