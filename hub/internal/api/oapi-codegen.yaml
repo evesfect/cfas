@@ -6,3 +6,6 @@ generate:
 # The client WebSocket messages are referenced by no operation, so pruning would drop them.
 output-options:
   skip-prune: true
+# The /workreg operations use workreg's own schemas.
+import-mapping:
+  ./workreg.openapi.yaml: github.com/evesfect/unity-orchestration/hub/internal/workreg

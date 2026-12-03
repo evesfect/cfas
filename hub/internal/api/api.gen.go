@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	externalRef0 "github.com/evesfect/unity-orchestration/hub/internal/workreg"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -288,6 +289,59 @@ type UnsubscribeMessage struct {
 // UnsubscribeMessageType defines model for UnsubscribeMessage.Type.
 type UnsubscribeMessageType string
 
+// TaskId defines model for TaskId.
+type TaskId = string
+
+// NoOwner defines model for NoOwner.
+type NoOwner = Error
+
+// WorkregUnreachable defines model for WorkregUnreachable.
+type WorkregUnreachable = Error
+
+// WorkregAuditParams defines parameters for WorkregAudit.
+type WorkregAuditParams struct {
+	// Task Limit the report to one task's files.
+	Task *string `form:"task,omitempty" json:"task,omitempty"`
+}
+
+// WorkregGetOwnerParams defines parameters for WorkregGetOwner.
+type WorkregGetOwnerParams struct {
+	// Path Path relative to the repository root.
+	Path string `form:"path" json:"path"`
+}
+
+// WorkregListTasksParams defines parameters for WorkregListTasks.
+type WorkregListTasksParams struct {
+	// Active Only tasks that are not done or released.
+	Active *bool `form:"active,omitempty" json:"active,omitempty"`
+}
+
+// WorkregUnblockJSONBody defines parameters for WorkregUnblock.
+type WorkregUnblockJSONBody struct {
+	Answer *string `json:"answer,omitempty"`
+}
+
+// WorkregRecoverTaskJSONBody defines parameters for WorkregRecoverTask.
+type WorkregRecoverTaskJSONBody struct {
+	KeepFiles *bool `json:"keepFiles,omitempty"`
+
+	// Release Release instead of handing over.
+	Release *bool `json:"release,omitempty"`
+
+	// To The participant that takes over the task.
+	To *string `json:"to,omitempty"`
+}
+
+// WorkregRejectTaskJSONBody defines parameters for WorkregRejectTask.
+type WorkregRejectTaskJSONBody struct {
+	Feedback string `json:"feedback"`
+}
+
+// WorkregReleaseTaskJSONBody defines parameters for WorkregReleaseTask.
+type WorkregReleaseTaskJSONBody struct {
+	KeepFiles *bool `json:"keepFiles,omitempty"`
+}
+
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = NewSession
 
@@ -296,6 +350,27 @@ type RenameSessionJSONRequestBody = SessionRename
 
 // UpdateSettingsJSONRequestBody defines body for UpdateSettings for application/json ContentType.
 type UpdateSettingsJSONRequestBody = SettingsUpdate
+
+// WorkregCheckConflictsJSONRequestBody defines body for WorkregCheckConflicts for application/json ContentType.
+type WorkregCheckConflictsJSONRequestBody = externalRef0.ClaimRequest
+
+// WorkregClaimTaskJSONRequestBody defines body for WorkregClaimTask for application/json ContentType.
+type WorkregClaimTaskJSONRequestBody = externalRef0.ClaimRequest
+
+// WorkregUnblockJSONRequestBody defines body for WorkregUnblock for application/json ContentType.
+type WorkregUnblockJSONRequestBody WorkregUnblockJSONBody
+
+// WorkregRecoverTaskJSONRequestBody defines body for WorkregRecoverTask for application/json ContentType.
+type WorkregRecoverTaskJSONRequestBody WorkregRecoverTaskJSONBody
+
+// WorkregRejectTaskJSONRequestBody defines body for WorkregRejectTask for application/json ContentType.
+type WorkregRejectTaskJSONRequestBody WorkregRejectTaskJSONBody
+
+// WorkregReleaseTaskJSONRequestBody defines body for WorkregReleaseTask for application/json ContentType.
+type WorkregReleaseTaskJSONRequestBody WorkregReleaseTaskJSONBody
+
+// WorkregChangeScopeJSONRequestBody defines body for WorkregChangeScope for application/json ContentType.
+type WorkregChangeScopeJSONRequestBody = externalRef0.ScopeChange
 
 // AsSubscribeMessage returns the union data inside the ClientMessage as a SubscribeMessage
 func (t ClientMessage) AsSubscribeMessage() (SubscribeMessage, error) {
@@ -621,6 +696,45 @@ type ServerInterface interface {
 	// The shells found on the hub's machine, the usual default first.
 	// (GET /shells)
 	ListShells(w http.ResponseWriter, r *http.Request)
+	// Changed files matched against active scopes (`workreg audit`).
+	// (GET /workreg/audit)
+	WorkregAudit(w http.ResponseWriter, r *http.Request, params WorkregAuditParams)
+	// Dry run of a claim (`workreg conflicts`).
+	// (POST /workreg/conflicts/check)
+	WorkregCheckConflicts(w http.ResponseWriter, r *http.Request)
+	// Active write-holds.
+	// (GET /workreg/holds)
+	WorkregListHolds(w http.ResponseWriter, r *http.Request)
+	// The task whose write scope contains a path (`workreg owner`).
+	// (GET /workreg/owners)
+	WorkregGetOwner(w http.ResponseWriter, r *http.Request, params WorkregGetOwnerParams)
+	// workreg's tasks (`workreg list`).
+	// (GET /workreg/tasks)
+	WorkregListTasks(w http.ResponseWriter, r *http.Request, params WorkregListTasksParams)
+	// Claim an issue as the owner (`workreg claim`).
+	// (POST /workreg/tasks)
+	WorkregClaimTask(w http.ResponseWriter, r *http.Request)
+	// Approve a task as the owner, which commits it (`workreg approve`).
+	// (POST /workreg/tasks/{id}/approve)
+	WorkregApproveTask(w http.ResponseWriter, r *http.Request, id TaskId)
+	// Unblock a task as the owner, answering its question (`workreg unblock`).
+	// (DELETE /workreg/tasks/{id}/blocker)
+	WorkregUnblock(w http.ResponseWriter, r *http.Request, id TaskId)
+	// One task's events, oldest first (`workreg history T`).
+	// (GET /workreg/tasks/{id}/history)
+	WorkregTaskHistory(w http.ResponseWriter, r *http.Request, id TaskId)
+	// Hand a task to another participant, or release it, as the owner (`workreg recover`).
+	// (POST /workreg/tasks/{id}/recover)
+	WorkregRecoverTask(w http.ResponseWriter, r *http.Request, id TaskId)
+	// Reject a task as the owner, with feedback (`workreg reject`).
+	// (POST /workreg/tasks/{id}/reject)
+	WorkregRejectTask(w http.ResponseWriter, r *http.Request, id TaskId)
+	// Release a task as the owner; reverts its changed files unless kept (`workreg release`).
+	// (POST /workreg/tasks/{id}/release)
+	WorkregReleaseTask(w http.ResponseWriter, r *http.Request, id TaskId)
+	// Add to or remove from a task's scope as the owner (`workreg scope add|remove`).
+	// (PATCH /workreg/tasks/{id}/scope)
+	WorkregChangeScope(w http.ResponseWriter, r *http.Request, id TaskId)
 	// The client WebSocket.
 	// (GET /ws)
 	Connect(w http.ResponseWriter, r *http.Request)
@@ -760,6 +874,311 @@ func (siw *ServerInterfaceWrapper) ListShells(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListShells(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregAudit operation middleware
+func (siw *ServerInterfaceWrapper) WorkregAudit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WorkregAuditParams
+
+	// ------------- Optional query parameter "task" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "task", r.URL.Query(), &params.Task)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregAudit(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregCheckConflicts operation middleware
+func (siw *ServerInterfaceWrapper) WorkregCheckConflicts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregCheckConflicts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregListHolds operation middleware
+func (siw *ServerInterfaceWrapper) WorkregListHolds(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregListHolds(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregGetOwner operation middleware
+func (siw *ServerInterfaceWrapper) WorkregGetOwner(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WorkregGetOwnerParams
+
+	// ------------- Required query parameter "path" -------------
+
+	if paramValue := r.URL.Query().Get("path"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "path", r.URL.Query(), &params.Path)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregGetOwner(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregListTasks operation middleware
+func (siw *ServerInterfaceWrapper) WorkregListTasks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WorkregListTasksParams
+
+	// ------------- Optional query parameter "active" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "active", r.URL.Query(), &params.Active)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "active", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregListTasks(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregClaimTask operation middleware
+func (siw *ServerInterfaceWrapper) WorkregClaimTask(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregClaimTask(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregApproveTask operation middleware
+func (siw *ServerInterfaceWrapper) WorkregApproveTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id TaskId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregApproveTask(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregUnblock operation middleware
+func (siw *ServerInterfaceWrapper) WorkregUnblock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id TaskId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregUnblock(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregTaskHistory operation middleware
+func (siw *ServerInterfaceWrapper) WorkregTaskHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id TaskId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregTaskHistory(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregRecoverTask operation middleware
+func (siw *ServerInterfaceWrapper) WorkregRecoverTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id TaskId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregRecoverTask(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregRejectTask operation middleware
+func (siw *ServerInterfaceWrapper) WorkregRejectTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id TaskId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregRejectTask(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregReleaseTask operation middleware
+func (siw *ServerInterfaceWrapper) WorkregReleaseTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id TaskId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregReleaseTask(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WorkregChangeScope operation middleware
+func (siw *ServerInterfaceWrapper) WorkregChangeScope(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id TaskId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WorkregChangeScope(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -911,6 +1330,19 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc("GET "+options.BaseURL+"/settings", wrapper.GetSettings)
 	m.HandleFunc("PATCH "+options.BaseURL+"/settings", wrapper.UpdateSettings)
 	m.HandleFunc("GET "+options.BaseURL+"/shells", wrapper.ListShells)
+	m.HandleFunc("GET "+options.BaseURL+"/workreg/audit", wrapper.WorkregAudit)
+	m.HandleFunc("POST "+options.BaseURL+"/workreg/conflicts/check", wrapper.WorkregCheckConflicts)
+	m.HandleFunc("GET "+options.BaseURL+"/workreg/holds", wrapper.WorkregListHolds)
+	m.HandleFunc("GET "+options.BaseURL+"/workreg/owners", wrapper.WorkregGetOwner)
+	m.HandleFunc("GET "+options.BaseURL+"/workreg/tasks", wrapper.WorkregListTasks)
+	m.HandleFunc("POST "+options.BaseURL+"/workreg/tasks", wrapper.WorkregClaimTask)
+	m.HandleFunc("POST "+options.BaseURL+"/workreg/tasks/{id}/approve", wrapper.WorkregApproveTask)
+	m.HandleFunc("DELETE "+options.BaseURL+"/workreg/tasks/{id}/blocker", wrapper.WorkregUnblock)
+	m.HandleFunc("GET "+options.BaseURL+"/workreg/tasks/{id}/history", wrapper.WorkregTaskHistory)
+	m.HandleFunc("POST "+options.BaseURL+"/workreg/tasks/{id}/recover", wrapper.WorkregRecoverTask)
+	m.HandleFunc("POST "+options.BaseURL+"/workreg/tasks/{id}/reject", wrapper.WorkregRejectTask)
+	m.HandleFunc("POST "+options.BaseURL+"/workreg/tasks/{id}/release", wrapper.WorkregReleaseTask)
+	m.HandleFunc("PATCH "+options.BaseURL+"/workreg/tasks/{id}/scope", wrapper.WorkregChangeScope)
 	m.HandleFunc("GET "+options.BaseURL+"/ws", wrapper.Connect)
 
 	return m

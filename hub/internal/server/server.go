@@ -18,6 +18,7 @@ import (
 
 	"github.com/evesfect/unity-orchestration/hub/internal/api"
 	"github.com/evesfect/unity-orchestration/hub/internal/store"
+	"github.com/evesfect/unity-orchestration/hub/internal/workreg"
 )
 
 const (
@@ -52,6 +53,7 @@ type Hub struct {
 	agents     map[api.AgentName][]string
 	env        []string
 	now        func() time.Time
+	workreg    *workreg.Client // nil when the hub follows no workreg
 
 	// Lock order: a session's lock, then listMu, then mu; smu is never held while taking another.
 	mu      sync.Mutex
@@ -77,7 +79,7 @@ func New(services []Service, opts Options) *Hub {
 	}
 	h := &Hub{
 		services: services, retryDelay: 2 * time.Second, http: &http.Client{},
-		store: opts.Store, repo: opts.Repo, agents: agents, env: opts.Env, now: time.Now,
+		store: opts.Store, repo: opts.Repo, agents: agents, env: opts.Env, now: time.Now, workreg: workregClient(services),
 		clients: map[*client]struct{}{}, running: map[int64]*running{},
 	}
 	for _, s := range services {
