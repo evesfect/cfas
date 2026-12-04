@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: >
     Use of the one Unity Editor: rounds with a barrier, one compile, setup
-    scripts and agent testing turns (PLAN.md §4.2–§4.3, §5.3–§5.6, §5.9, §6.2).
+    scripts and agent testing turns (PLAN.md §4.3, §5.3–§5.6, §5.9, §6.2).
 servers:
   - url: http://127.0.0.1:7420
 security: []
@@ -24,7 +24,9 @@ paths:
             schema: { $ref: "#/components/schemas/ReadyRequest" }
       responses:
         "200":
-          description: The task is awaiting-test; the round it belongs to.
+          description: >
+            The task is awaiting-test. The open round, which the task belongs
+            to unless it was claimed after the round opened; then the next round takes it.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Round" }
@@ -240,7 +242,7 @@ paths:
   /events:
     get:
       operationId: streamEvents
-      summary: Server-Sent Events stream, resumable by sequence number (§3.6).
+      summary: Server-Sent Events stream, resumable by sequence number (§3.5).
       description: >
         Each SSE message carries one Event as JSON in its data field.
         The event's data has the schema named after its type (for example
@@ -285,8 +287,8 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     StateError:
       description: >
-        Not allowed now: invalid_state, not_a_member, not_your_turn, no_round,
-        reason_required or editor_unreachable.
+        Not allowed now: invalid_state, not_your_turn, no_round,
+        reason_required, commit_info_required or editor_unreachable.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -294,7 +296,7 @@ components:
   schemas:
     ParticipantId:
       type: string
-      pattern: "^(human|claude|codex|service):[A-Za-z0-9._-]+$"
+      pattern: "^(human|claude|codex|agent|service):[A-Za-z0-9._-]+$"
 
     Priority:
       type: string
@@ -365,6 +367,10 @@ components:
           description: Members still to get a turn, in order.
           items: { type: string }
         openedAt: { type: string, format: date-time }
+        startsAt:
+          type: string
+          format: date-time
+          description: Under agents priority, when the round compiles, after the notice (§5.4).
         closedAt: { type: string, format: date-time }
 
     CompileError:
@@ -475,12 +481,12 @@ components:
           properties:
             code:
               type: string
-              enum: [not_found, bad_request, invalid_state, not_a_member, not_your_turn, no_round, reason_required, editor_unreachable]
+              enum: [not_found, bad_request, invalid_state, not_your_turn, no_round, reason_required, commit_info_required, editor_unreachable, not_built]
             message: { type: string }
 
     Event:
       type: object
-      description: Event envelope (§3.6).
+      description: Event envelope (§3.5).
       required: [seq, ts, type, project, attention, data]
       properties:
         seq: { type: integer, format: int64 }
@@ -489,6 +495,7 @@ components:
           type: string
           enum:
             - round.opened
+            - round.notice
             - round.state_changed
             - round.waiting
             - round.compile_failed
@@ -504,6 +511,7 @@ components:
           description: The schema named after the event type.
           oneOf:
             - $ref: "#/components/schemas/RoundOpenedData"
+            - $ref: "#/components/schemas/RoundNoticeData"
             - $ref: "#/components/schemas/RoundStateChangedData"
             - $ref: "#/components/schemas/RoundWaitingData"
             - $ref: "#/components/schemas/RoundCompileFailedData"
@@ -518,6 +526,13 @@ components:
       required: [round]
       properties:
         round: { $ref: "#/components/schemas/Round" }
+    RoundNoticeData:
+      type: object
+      required: [round, startsAt]
+      description: The heads-up before an agents-priority round takes the engine (§5.4).
+      properties:
+        round: { type: integer }
+        startsAt: { type: string, format: date-time }
     RoundStateChangedData:
       type: object
       required: [round, from, to]
@@ -567,7 +582,8 @@ components:
         passed: { type: boolean }
         endedBy:
           type: string
-          enum: [agent, timeout, human, emergency-stop]
+          description: released means the task was released during its turn, which leaves no result.
+          enum: [agent, timeout, human, emergency-stop, released]
     EditorAttentionData:
       type: object
       required: [kind]

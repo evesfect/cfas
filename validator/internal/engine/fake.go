@@ -1,0 +1,72 @@
+package engine
+
+import (
+	"context"
+	"sync"
+
+	"github.com/evesfect/cfas/validator/internal/api"
+)
+
+// Fake simulates an engine for tests and for `serve --engine fake`. Its zero value
+// passes every compile and setup.
+type Fake struct {
+	mu sync.Mutex
+	// Compiles are the results of the next compiles, in order; once used up, compiles pass.
+	Compiles []CompileResult
+	// SetupFailures maps a setup entry point to its error.
+	SetupFailures map[string]string
+	// Gate, when set, holds each compile until it receives a value.
+	Gate chan struct{}
+	// Calls records each operation: "compile", "setup <entry>", "cleanup".
+	Calls []string
+}
+
+func (f *Fake) record(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, call)
+}
+
+// Recorded returns the operations so far.
+func (f *Fake) Recorded() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.Calls...)
+}
+
+func (f *Fake) Check(context.Context) (api.EditorHealth, error) {
+	return api.EditorHealth{Reachable: true}, nil
+}
+
+func (f *Fake) Prepare(context.Context) error { return nil }
+
+func (f *Fake) Compile(ctx context.Context) (CompileResult, error) {
+	if f.Gate != nil {
+		select {
+		case <-f.Gate:
+		case <-ctx.Done():
+			return CompileResult{}, ctx.Err()
+		}
+	}
+	f.record("compile")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.Compiles) == 0 {
+		return CompileResult{}, nil
+	}
+	r := f.Compiles[0]
+	f.Compiles = f.Compiles[1:]
+	return r, nil
+}
+
+func (f *Fake) RunSetup(_ context.Context, _, entry string) (string, error) {
+	f.record("setup " + entry)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.SetupFailures[entry], nil
+}
+
+func (f *Fake) CleanupTurn(context.Context) error {
+	f.record("cleanup")
+	return nil
+}

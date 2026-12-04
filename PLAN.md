@@ -105,7 +105,7 @@ cfas/
 - **Launching:** `cfas up` finds the game repo (the nearest folder upwards with `cfas.yaml`, or `--repo`). It starts a detached supervisor that runs `workreg` and `validator`, logs to `logs/<service>.log`, and restarts a crashed service with a growing delay. On Windows a kill-on-close job object ensures nothing outlives it. `cfas down` stops it; `cfas status` shows the repo and each service's health. One CFAS runs per machine.
 - **Contracts:** OpenAPI files in `contracts/`. Go servers and clients are generated with `oapi-codegen` and the monitor's types with `openapi-typescript`. Generated code is committed, and CI fails if it differs.
 - **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3`; `bmatcuk/doublestar/v4` for globs; git through the `git` command. Domain rules are plain functions without I/O.
-- **`cfas.yaml`** (each service reads only its own section):
+- **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes):
 
 ```yaml
 project: mygame
@@ -164,6 +164,7 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 ### 4.3 Round and engine (`validator`)
 
 - **Round:** `open → [waiting-run] → compiling → setup → turns → closed`; any state can go to `aborted`. `waiting-run` happens only under user priority. One round at a time.
+- **Restart:** `validator` keeps rounds in its database and resumes the open round where it stopped: a compile or setup in progress runs again (both are idempotent), and a turn continues until its deadline. A hold it placed but did not record is lifted.
 - **Engine:** the priority is `user` or `agents` (persisted); the lock is `idle` or `round:<id>`.
 
 ## 5. Workflow and policies
@@ -196,14 +197,14 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 - Only `human:` participants may force a claim or scope change, answer, approve, reject or recover.
 - **Audit** (on `describe`, and `workreg audit`): changed files from `git status` are matched to scopes. Files in another task's scope are conflicts; unowned files are attributed through the edit records (§6.4) or reported as "unattributed".
 - **Owner of a path:** the task whose write scope contains it (`workreg owner <path>`).
-- **Write-holds:** a hold on paths with a reason, a time limit and exempt tasks. `workreg hold-check <path>` refuses a held write unless the path's owner is exempt.
+- **Write-holds:** a hold on paths with a reason, exempt tasks and an optional time limit; without one it lasts until lifted. `workreg hold-check <path>` refuses a held write unless the path's owner is exempt.
 - **Stale claims:** a claim is flagged after `staleAfterHours` with no change; a human runs `workreg recover`.
 - Releasing an unfinished task reverts its changed files unless kept.
 
 ### 5.3 Rounds and write-hold (`validator`)
 
 - A round opens when a task declares ready and none is open; after a round closes, the next opens if any task is `awaiting-test`.
-- **Membership is fixed at opening:** every task in `implementing`, `blocked`, `failed` or `awaiting-test` whose write scope touches `roots`. Released members leave.
+- **Membership is fixed at opening:** every task in `implementing`, `blocked`, `failed` or `awaiting-test` whose write scope touches `roots`, and every task in `awaiting-test`. Released members leave. A task that declares ready while it is not a member waits for the next round. After a compile failure the next round's members include the failed tasks, so its barrier waits for their fixes: every task is tested on a tree that compiles.
 - **Barrier:** the round compiles only when every member is `awaiting-test`. There is no timeout; after `attentionAfterMinutes`, an attention event names who it waits for.
 - **Write-hold:** on opening, `validator` holds `roots`, exempting the members, until setup is done. A task claimed later belongs to the next round.
 
@@ -211,7 +212,7 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 
 | | `user` | `agents` (default) |
 |---|---|---|
-| When the barrier is met | The round waits in `waiting-run` with one attention event until the user runs it | Starts after a `noticeSeconds` heads-up, even if you are using the engine |
+| When the barrier is met | The round waits in `waiting-run` with one attention event until the user runs it | Starts after a `noticeSeconds` heads-up (a `round.notice` event), even if you are using the engine; a member withdrawing during it stops it |
 | Your engine | Never touched by automation | Used by `validator` and by agents in their turns |
 
 - Switching to `user` mid-round stops at the next safe boundary; members without a turn go back to `awaiting-test`.
@@ -223,8 +224,8 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 1. Take the lock per §5.4.
 2. Compile, which picks up every changed file under `roots`.
 3. Read the errors (path, line, column, message).
-4. Attribute each error to the owner of its path through `workreg`. Unowned errors raise an attention event and go to all members.
-5. On failure: each owner gets only its own errors (at most `maxDiagnosticLinesPerTask`; the full output is saved) and moves to `failed`. Others stay `awaiting-test`. The round closes.
+4. Attribute each error to the owner of its path through `workreg`. Errors no member owns raise an attention event and go to all members, as does a failed compile with no error to attribute.
+5. On failure: each member that got errors gets only those (at most `maxDiagnosticLinesPerTask`; the full output is saved) and moves to `failed`. Others stay `awaiting-test`. The round closes.
 
 ### 5.6 Setup scripts and turns (`validator`)
 
@@ -268,7 +269,7 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 Issue: #<issue>
 Task: <task-id>
 Agent: <participant-id>
-Tested: <test reference from validator>
+Tested: <test reference from validator, "validator round <n>">
 Approved-by: <human-participant-id>
 ```
 
@@ -393,9 +394,9 @@ They are thin calls to the services' endpoints, made as the user (`--as human:<n
 
 One list, in order. Each step builds on the last and ends working, tested (fake engine, real git and SQLite in temporary folders) and checked live where it says so.
 
-**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`.
+**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`, step 1.
 
-**1 · Cut and validator core**
+**1 · Cut and validator core** (done)
 - Delete `hub/`, `hub-web/`, `contracts/hub.openapi.yaml`, the GitHub code and `docs/findings/herdr.md`. `cfas up` runs workreg and validator.
 - validator with the `fake` engine: `ready`, rounds with fixed membership, the barrier and the write-hold, compile with error attribution, setup scripts, turns in ready order with `done`, results, `agents` priority. Tasks move through workreg, so agents' `workreg wait` wakes them.
 - **Done when:** with the fake engine, three tasks go ready → one compile → setup → three turns → `awaiting-approval`; a compile error fails only its owner, whose wait alone returns; a task claimed mid-round is held until setup ends.
