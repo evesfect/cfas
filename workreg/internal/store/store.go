@@ -30,8 +30,10 @@ var (
 	schemaV2 string
 	//go:embed v3.sql
 	schemaV3 string
+	//go:embed v4.sql
+	schemaV4 string
 	// migrations[i] upgrades a database from user_version i to i+1.
-	migrations = []string{schemaV1, schemaV2, schemaV3}
+	migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4}
 )
 
 // ErrNotFound is returned for an unknown task or hold.
@@ -271,7 +273,7 @@ func (s *Store) ChangeState(ctx context.Context, id string, to task.State, note,
 				return nil, err
 			}
 		}
-		// Reaching awaiting-approval is the one state change that needs a human (§3.6).
+		// Reaching awaiting-approval is the one state change that needs a human (§3.5).
 		return &event{"task.state_changed", to == task.AwaitingApproval, api.TaskStateChangedData{
 			From: t.State, To: api.TaskState(to), Note: optional(note), Ref: optional(ref),
 		}}, nil
@@ -528,8 +530,14 @@ func (s *Store) PlaceHold(ctx context.Context, project string, req api.HoldReque
 			exempt = *req.ExemptTasks
 		}
 		exemptRaw, _ := json.Marshal(exempt)
+		var expires *string
+		if req.ExpiresAt != nil {
+			at := stamp(*req.ExpiresAt)
+			expires = &at
+			*req.ExpiresAt = req.ExpiresAt.UTC()
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO holds(paths, reason, expires_at, exempt, placed_by) VALUES(?, ?, ?, ?, ?)`,
-			paths, req.Reason, stamp(req.ExpiresAt), exemptRaw, by)
+			paths, req.Reason, expires, exemptRaw, by)
 		if err != nil {
 			return err
 		}
@@ -537,7 +545,7 @@ func (s *Store) PlaceHold(ctx context.Context, project string, req api.HoldReque
 		if err != nil {
 			return err
 		}
-		h = api.Hold{Id: fmt.Sprintf("H%d", seq), Paths: req.Paths, Reason: req.Reason, ExpiresAt: req.ExpiresAt.UTC(),
+		h = api.Hold{Id: fmt.Sprintf("H%d", seq), Paths: req.Paths, Reason: req.Reason, ExpiresAt: req.ExpiresAt,
 			ExemptTasks: &exempt, PlacedBy: api.ParticipantId(by)}
 		return appendEvent(ctx, tx, now, "hold.placed", project, "", false, api.HoldPlacedData{Hold: h})
 	})
@@ -563,9 +571,9 @@ func (s *Store) LiftHold(ctx context.Context, project, id string, now time.Time)
 	})
 }
 
-// Holds lists the holds that have not expired.
+// Holds lists the holds that have not expired; a hold without an expiry lasts until lifted.
 func (s *Store) Holds(ctx context.Context, now time.Time) ([]api.Hold, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, paths, reason, expires_at, exempt, placed_by FROM holds WHERE expires_at > ? ORDER BY seq`, stamp(now))
+	rows, err := s.db.QueryContext(ctx, `SELECT seq, paths, reason, expires_at, exempt, placed_by FROM holds WHERE expires_at IS NULL OR expires_at > ? ORDER BY seq`, stamp(now))
 	if err != nil {
 		return nil, err
 	}
@@ -573,16 +581,21 @@ func (s *Store) Holds(ctx context.Context, now time.Time) ([]api.Hold, error) {
 	holds := []api.Hold{}
 	for rows.Next() {
 		var (
-			h                        api.Hold
-			seq                      int64
-			paths, exempt, expiresAt string
+			h             api.Hold
+			seq           int64
+			paths, exempt string
+			expiresAt     sql.NullString
 		)
 		if err := rows.Scan(&seq, &paths, &h.Reason, &expiresAt, &exempt, &h.PlacedBy); err != nil {
 			return nil, err
 		}
 		h.Id = fmt.Sprintf("H%d", seq)
-		if h.ExpiresAt, err = time.Parse(time.RFC3339Nano, expiresAt); err != nil {
-			return nil, err
+		if expiresAt.Valid {
+			at, err := time.Parse(time.RFC3339Nano, expiresAt.String)
+			if err != nil {
+				return nil, err
+			}
+			h.ExpiresAt = &at
 		}
 		var ex []string
 		if err := json.Unmarshal([]byte(paths), &h.Paths); err != nil {
@@ -773,7 +786,7 @@ func load(ctx context.Context, q querier, seq int64) (api.Task, error) {
 	return t, rows.Err()
 }
 
-// register records a participant the first time it is used (§3.6).
+// register records a participant the first time it is used (§3.5).
 func register(ctx context.Context, tx *sql.Tx, id string, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO participants(id, created_at) VALUES(?, ?) ON CONFLICT(id) DO NOTHING`, id, stamp(now))
 	return err

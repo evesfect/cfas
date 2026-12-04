@@ -2,7 +2,7 @@
 // working tree: claims, scopes, task state, waiting, approval and commits.
 //
 // `workreg serve` runs the service; every other command is a thin client of its
-// REST API. Exit codes: 0 ok, 1 error, 2 conflict, denied or held (PLAN.md §3.6).
+// REST API. Exit codes: 0 ok, 1 error, 2 conflict, denied or held (PLAN.md §3.5).
 package main
 
 import (
@@ -127,7 +127,7 @@ func (c cli) commands() map[string]func([]string) int {
 	}
 }
 
-// exitCode maps an HTTP status to the CLI exit code (§3.6).
+// exitCode maps an HTTP status to the CLI exit code (§3.5).
 func exitCode(status int) int {
 	switch {
 	case status >= 200 && status < 300:
@@ -141,7 +141,7 @@ func exitCode(status int) int {
 var errNotRegistered = errors.New("not registered: run cfas register")
 
 // identify finds the caller's participant ID, in order: --as, CFAS_ID, --session,
-// then the session of the Claude Code or Codex CLI the command runs in (§3.6).
+// then the session of the Claude Code or Codex CLI the command runs in (§3.5).
 // A session identifies only a participant registered and bound to it.
 func identify(ctx context.Context, client *api.ClientWithResponses, as, session string, getenv func(string) string) (api.Participant, error) {
 	if as != "" {
@@ -745,13 +745,19 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 		}
 	}()
 	// Request contexts derive from ctx, so open event streams and waits end on interrupt.
-	srv := &http.Server{Addr: *addr, Handler: svc.Handler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	srv := &http.Server{Handler: svc.Handler(), BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() {
 		<-ctx.Done()
 		srv.Shutdown(context.Background())
 	}()
-	log.Info("workreg serving", "project", cfg.Project, "addr", *addr, "data", *data)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	// The bound address, not *addr, so that a caller passing port 0 learns the port.
+	log.Info("workreg serving", "project", cfg.Project, "addr", ln.Addr().String(), "data", *data)
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -759,7 +765,7 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 }
 
 // dataDir is the per-user application data folder; each project's databases are
-// in a folder named after it (§3.6).
+// in a folder named after it (§3.5).
 func dataDir(getenv func(string) string) string {
 	base := or(getenv("LOCALAPPDATA"), getenv("XDG_DATA_HOME"))
 	if base == "" {

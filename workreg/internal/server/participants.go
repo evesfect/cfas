@@ -95,7 +95,7 @@ func (s *Server) registered(ctx context.Context, id string) error {
 }
 
 // refuseUnregistered answers 403 to a request made as an agent ID that is not
-// registered and bound, before any operation sees it (PLAN.md §3.6).
+// registered and bound, before any operation sees it (PLAN.md §3.5).
 func (s *Server) refuseUnregistered(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		err := s.registered(r.Context(), r.Header.Get("X-Cfas-Participant"))

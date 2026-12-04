@@ -111,7 +111,7 @@ func TestHoldCheckExitCodes(t *testing.T) {
 	cfg := config.Config{Project: "game", Workreg: config.Workreg{Systems: map[string][]string{"ui": {"Assets/UI/**"}}}}
 	srv := httptest.NewServer(server.New(s, cfg, git.New(t.TempDir()), time.Now).Handler())
 	t.Cleanup(func() { srv.Close(); s.Close() })
-	hold, _ := json.Marshal(api.HoldRequest{Paths: []string{"Assets/**"}, Reason: "round 1 is compiling", ExpiresAt: time.Now().Add(time.Hour)})
+	hold, _ := json.Marshal(api.HoldRequest{Paths: []string{"Assets/**"}, Reason: "round 1 is compiling"})
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/holds", bytes.NewReader(hold))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Cfas-Participant", "human:eve")

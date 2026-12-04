@@ -197,7 +197,7 @@ type Error struct {
 // ErrorErrorCode defines model for Error.Error.Code.
 type ErrorErrorCode string
 
-// Event Event envelope (§3.6).
+// Event Event envelope (§3.5).
 type Event struct {
 	Attention bool `json:"attention"`
 
@@ -220,12 +220,14 @@ type EventType string
 
 // Hold defines model for Hold.
 type Hold struct {
-	ExemptTasks *[]string     `json:"exemptTasks,omitempty"`
-	ExpiresAt   time.Time     `json:"expiresAt"`
-	Id          string        `json:"id"`
-	Paths       []string      `json:"paths"`
-	PlacedBy    ParticipantId `json:"placedBy"`
-	Reason      string        `json:"reason"`
+	ExemptTasks *[]string `json:"exemptTasks,omitempty"`
+
+	// ExpiresAt When the hold ends by itself; without it, the hold lasts until lifted.
+	ExpiresAt *time.Time    `json:"expiresAt,omitempty"`
+	Id        string        `json:"id"`
+	Paths     []string      `json:"paths"`
+	PlacedBy  ParticipantId `json:"placedBy"`
+	Reason    string        `json:"reason"`
 }
 
 // HoldCheck defines model for HoldCheck.
@@ -251,9 +253,11 @@ type HoldPlacedData struct {
 // HoldRequest defines model for HoldRequest.
 type HoldRequest struct {
 	ExemptTasks *[]string `json:"exemptTasks,omitempty"`
-	ExpiresAt   time.Time `json:"expiresAt"`
-	Paths       []string  `json:"paths"`
-	Reason      string    `json:"reason"`
+
+	// ExpiresAt When the hold ends by itself; without it, the hold lasts until lifted.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Paths     []string   `json:"paths"`
+	Reason    string     `json:"reason"`
 }
 
 // ParticipantData defines model for ParticipantData.
@@ -5290,7 +5294,7 @@ type ServerInterface interface {
 	// Record that the calling participant edited a path (PostToolUse hook).
 	// (POST /edits)
 	RecordEdit(w http.ResponseWriter, r *http.Request, params RecordEditParams)
-	// Server-Sent Events stream, resumable by sequence number (§3.6).
+	// Server-Sent Events stream, resumable by sequence number (§3.5).
 	// (GET /events)
 	StreamEvents(w http.ResponseWriter, r *http.Request, params StreamEventsParams)
 	// List active write-holds.
@@ -5311,7 +5315,7 @@ type ServerInterface interface {
 	// Every participant ever registered or seen, oldest first.
 	// (GET /participants)
 	ListParticipants(w http.ResponseWriter, r *http.Request)
-	// Register an agent session, a shell or a human (`cfas register`, §3.6).
+	// Register an agent session, a shell or a human (`cfas register`, §3.5).
 	// (POST /participants)
 	RegisterParticipant(w http.ResponseWriter, r *http.Request)
 	// The participant bound to an agent session.
@@ -7585,7 +7589,7 @@ type StrictServerInterface interface {
 	// Record that the calling participant edited a path (PostToolUse hook).
 	// (POST /edits)
 	RecordEdit(ctx context.Context, request RecordEditRequestObject) (RecordEditResponseObject, error)
-	// Server-Sent Events stream, resumable by sequence number (§3.6).
+	// Server-Sent Events stream, resumable by sequence number (§3.5).
 	// (GET /events)
 	StreamEvents(ctx context.Context, request StreamEventsRequestObject) (StreamEventsResponseObject, error)
 	// List active write-holds.
@@ -7606,7 +7610,7 @@ type StrictServerInterface interface {
 	// Every participant ever registered or seen, oldest first.
 	// (GET /participants)
 	ListParticipants(ctx context.Context, request ListParticipantsRequestObject) (ListParticipantsResponseObject, error)
-	// Register an agent session, a shell or a human (`cfas register`, §3.6).
+	// Register an agent session, a shell or a human (`cfas register`, §3.5).
 	// (POST /participants)
 	RegisterParticipant(ctx context.Context, request RegisterParticipantRequestObject) (RegisterParticipantResponseObject, error)
 	// The participant bound to an agent session.

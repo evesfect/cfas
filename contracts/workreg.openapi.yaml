@@ -38,7 +38,7 @@ paths:
                 items: { $ref: "#/components/schemas/ParticipantRecord" }
     post:
       operationId: registerParticipant
-      summary: Register an agent session, a shell or a human (`cfas register`, §3.6).
+      summary: Register an agent session, a shell or a human (`cfas register`, §3.5).
       description: >
         Registering an agent session that is already bound returns its
         participant again with 200; a new registration answers 201.
@@ -563,7 +563,7 @@ paths:
   /events:
     get:
       operationId: streamEvents
-      summary: Server-Sent Events stream, resumable by sequence number (§3.6).
+      summary: Server-Sent Events stream, resumable by sequence number (§3.5).
       description: >
         Each SSE message carries one Event as JSON in its data field.
         The event's data has the schema named after its type (for example
@@ -853,14 +853,17 @@ components:
 
     HoldRequest:
       type: object
-      required: [paths, reason, expiresAt]
+      required: [paths, reason]
       properties:
         paths:
           type: array
           minItems: 1
           items: { type: string }
         reason: { type: string, minLength: 1 }
-        expiresAt: { type: string, format: date-time }
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the hold ends by itself; without it, the hold lasts until lifted.
         exemptTasks:
           type: array
           items: { type: string }
@@ -910,7 +913,7 @@ components:
 
     Event:
       type: object
-      description: Event envelope (§3.6).
+      description: Event envelope (§3.5).
       required: [seq, ts, type, project, attention, data]
       properties:
         seq: { type: integer, format: int64 }

@@ -65,7 +65,7 @@ var participantID = regexp.MustCompile(`^(human|claude|codex|agent|service):[A-Z
 func ValidParticipant(id string) bool { return participantID.MatchString(id) }
 
 // NeedsBinding reports whether id is an agent ID, which takes part only while
-// registered and bound; humans and services need no registration (PLAN.md §3.6).
+// registered and bound; humans and services need no registration (PLAN.md §3.5).
 func NeedsBinding(id string) bool {
 	kind, _, _ := strings.Cut(id, ":")
 	return kind == "claude" || kind == "codex" || kind == "agent"

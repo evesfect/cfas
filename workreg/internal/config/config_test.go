@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// planExample is the cfas.yaml example from PLAN.md §3.6.
+// planExample is the cfas.yaml example from PLAN.md §3.5.
 const planExample = `
 project: mygame
 workreg:

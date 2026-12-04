@@ -194,7 +194,7 @@ type Error struct {
 // ErrorErrorCode defines model for Error.Error.Code.
 type ErrorErrorCode string
 
-// Event Event envelope (§3.6).
+// Event Event envelope (§3.5).
 type Event struct {
 	Attention bool `json:"attention"`
 
@@ -217,12 +217,14 @@ type EventType string
 
 // Hold defines model for Hold.
 type Hold struct {
-	ExemptTasks *[]string     `json:"exemptTasks,omitempty"`
-	ExpiresAt   time.Time     `json:"expiresAt"`
-	Id          string        `json:"id"`
-	Paths       []string      `json:"paths"`
-	PlacedBy    ParticipantId `json:"placedBy"`
-	Reason      string        `json:"reason"`
+	ExemptTasks *[]string `json:"exemptTasks,omitempty"`
+
+	// ExpiresAt When the hold ends by itself; without it, the hold lasts until lifted.
+	ExpiresAt *time.Time    `json:"expiresAt,omitempty"`
+	Id        string        `json:"id"`
+	Paths     []string      `json:"paths"`
+	PlacedBy  ParticipantId `json:"placedBy"`
+	Reason    string        `json:"reason"`
 }
 
 // HoldCheck defines model for HoldCheck.
@@ -248,9 +250,11 @@ type HoldPlacedData struct {
 // HoldRequest defines model for HoldRequest.
 type HoldRequest struct {
 	ExemptTasks *[]string `json:"exemptTasks,omitempty"`
-	ExpiresAt   time.Time `json:"expiresAt"`
-	Paths       []string  `json:"paths"`
-	Reason      string    `json:"reason"`
+
+	// ExpiresAt When the hold ends by itself; without it, the hold lasts until lifted.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Paths     []string   `json:"paths"`
+	Reason    string     `json:"reason"`
 }
 
 // ParticipantData defines model for ParticipantData.

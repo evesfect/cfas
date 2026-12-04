@@ -16,7 +16,7 @@ var ErrOwnsActiveTask = errors.New("the participant owns an active task")
 
 const participantColumns = `id, agent_session, bound, created_at, unbound_at`
 
-// Register binds a participant for an agent session, a shell or a human (PLAN.md §3.6).
+// Register binds a participant for an agent session, a shell or a human (PLAN.md §3.5).
 // An agent session or human already bound gets its participant back, with created false.
 // Agent IDs take a number never used before by any agent ID.
 func (s *Store) Register(ctx context.Context, project string, kind api.ParticipantKind, session, name string, now time.Time) (p api.ParticipantRecord, created bool, err error) {

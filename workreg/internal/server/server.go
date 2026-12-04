@@ -440,8 +440,8 @@ func (s *Server) ListHolds(ctx context.Context, _ api.ListHoldsRequestObject) (a
 
 func (s *Server) PlaceHold(ctx context.Context, r api.PlaceHoldRequestObject) (api.PlaceHoldResponseObject, error) {
 	by := string(r.Params.XCfasParticipant)
-	if err := participant(by, false, ""); err != nil || len(r.Body.Paths) == 0 || r.Body.Reason == "" || !r.Body.ExpiresAt.After(s.now()) {
-		return api.PlaceHold400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant, paths, a reason and a future expiry")}, nil
+	if err := participant(by, false, ""); err != nil || len(r.Body.Paths) == 0 || r.Body.Reason == "" || (r.Body.ExpiresAt != nil && !r.Body.ExpiresAt.After(s.now())) {
+		return api.PlaceHold400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant, paths, a reason, and an expiry in the future if any")}, nil
 	}
 	h, err := s.store.PlaceHold(ctx, s.cfg.Project, *r.Body, by, s.now())
 	if err != nil {

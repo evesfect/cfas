@@ -117,13 +117,13 @@ func TestWriteHolds(t *testing.T) {
 	claim(t, e, "claude:1", 1, "ui")
 	claim(t, e, "claude:2", 2, "combat")
 	expired, err := e.client.PlaceHoldWithResponse(ctx, &api.PlaceHoldParams{XCfasParticipant: as("human:eve")},
-		api.PlaceHoldJSONRequestBody{Paths: []string{"Assets/**"}, Reason: "too late", ExpiresAt: e.clock.Now()})
+		api.PlaceHoldJSONRequestBody{Paths: []string{"Assets/**"}, Reason: "too late", ExpiresAt: ptr(e.clock.Now())})
 	if err != nil || expired.StatusCode() != 400 {
 		t.Errorf("hold that has already expired: %v %d", err, expired.StatusCode())
 	}
 	expires := e.clock.Now().Add(time.Hour)
 	placed, err := e.client.PlaceHoldWithResponse(ctx, &api.PlaceHoldParams{XCfasParticipant: as("service:validator")},
-		api.PlaceHoldJSONRequestBody{Paths: []string{"Assets/**"}, Reason: "round 1 is compiling", ExpiresAt: expires, ExemptTasks: &[]string{"T1"}})
+		api.PlaceHoldJSONRequestBody{Paths: []string{"Assets/**"}, Reason: "round 1 is compiling", ExpiresAt: &expires, ExemptTasks: &[]string{"T1"}})
 	if err != nil || placed.JSON201 == nil {
 		t.Fatalf("place hold: %v %s", err, placed.Body)
 	}
@@ -160,11 +160,25 @@ func TestWriteHolds(t *testing.T) {
 	if !check("Assets/Game/Combat/Hit.cs").Allowed {
 		t.Error("an expired hold still refuses writes")
 	}
-	if r, _ := e.client.LiftHoldWithResponse(ctx, placed.JSON201.Id); r.StatusCode() != 204 {
-		t.Errorf("lift: %d", r.StatusCode())
+	untimed, err := e.client.PlaceHoldWithResponse(ctx, &api.PlaceHoldParams{XCfasParticipant: as("service:validator")},
+		api.PlaceHoldJSONRequestBody{Paths: []string{"Assets/**"}, Reason: "round 2 waits for its members"})
+	if err != nil || untimed.JSON201 == nil {
+		t.Fatalf("place a hold without expiry: %v %s", err, untimed.Body)
+	}
+	e.clock.Add(1000 * time.Hour)
+	if check("Assets/Game/Combat/Hit.cs").Allowed {
+		t.Error("a hold without expiry stopped refusing writes before it was lifted")
+	}
+	for _, id := range []string{placed.JSON201.Id, untimed.JSON201.Id} {
+		if r, _ := e.client.LiftHoldWithResponse(ctx, id); r.StatusCode() != 204 {
+			t.Errorf("lift %s: %d", id, r.StatusCode())
+		}
 	}
 	if r, _ := e.client.LiftHoldWithResponse(ctx, placed.JSON201.Id); r.StatusCode() != 404 {
 		t.Errorf("lift twice: %d", r.StatusCode())
+	}
+	if !check("Assets/Game/Combat/Hit.cs").Allowed {
+		t.Error("a lifted hold still refuses writes")
 	}
 }
 
@@ -353,7 +367,7 @@ func TestApproveCommitsExactlyTaskFiles(t *testing.T) {
 		}
 	}
 	if !attention["awaiting-approval"] || attention["approved"] || attention["testing"] {
-		t.Errorf("attention flags: %v; only reaching awaiting-approval needs a human (§3.6)", attention)
+		t.Errorf("attention flags: %v; only reaching awaiting-approval needs a human (§3.5)", attention)
 	}
 }
 
