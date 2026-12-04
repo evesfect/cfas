@@ -121,6 +121,10 @@ Next:
   3. Codex: start it with --sandbox danger-full-access (in its sandbox, unity and codex queue
      need approval), trust the folder, and trust the CFAS hooks with /hooks.
   4. cfas up, with the Unity Editor open on the project.
+
+Unity's auto-refresh stays off under CFAS, so the Editor does not see changes made on disk
+outside it. After pulling, checking out or reverting files, press Ctrl+R (Assets > Refresh)
+before saving or entering Play Mode, or the Editor can save stale settings over them.
 `)
 	if len(missing) > 0 {
 		fmt.Fprintf(c.stdout, `  Not on PATH yet: %s. Without cfas every hook silently does nothing. After adding
