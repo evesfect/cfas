@@ -30,6 +30,9 @@ commands:
                                         cfas.yaml, from the current folder (or --repo) upwards
   down                                  stop them
   status                                show the game repository and each service's health
+  init --owner <name> <game repo>       onboard a game repository: cfas.yaml, agent
+                                        instructions, skills, /approve and /reject, hooks
+  hook claude|codex <event>             run by the hooks cfas init installs
 
 CFAS keeps running after the terminal that ran cfas up is closed, until cfas down.
 register prints the participant ID; with --shell or --human it prints
@@ -40,10 +43,10 @@ workreg is found at WORKREG_URL, by default http://127.0.0.1:7410.
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Getenv))
+	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 1
@@ -68,6 +71,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return down(ctx, stdout, stderr)
 	case "status":
 		return status(ctx, stdout, getenv)
+	case "init":
+		return c.initRepo(args)
+	case "hook": // run by the agent CLIs' hooks that cfas init installs
+		return c.hook(args, stdin, or(getenv("VALIDATOR_URL"), "http://127.0.0.1:7420"))
 	case "supervise": // started by up
 		return supervise(ctx, args, stderr)
 	default:

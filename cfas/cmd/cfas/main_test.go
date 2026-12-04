@@ -84,7 +84,7 @@ func TestRegistration(t *testing.T) {
 				env[k] = v
 			}
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), tt.args, &stdout, &stderr, func(k string) string { return env[k] })
+			code := run(context.Background(), tt.args, nil, &stdout, &stderr, func(k string) string { return env[k] })
 			if code != tt.code || stdout.String() != tt.stdout {
 				t.Errorf("exit %d, stdout %q (stderr %q); want %d, %q", code, stdout.String(), stderr.String(), tt.code, tt.stdout)
 			}
