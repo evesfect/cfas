@@ -1,0 +1,3 @@
+# Written by CFAS: only the user invokes this skill.
+policy:
+  allow_implicit_invocation: false

@@ -2,13 +2,15 @@ SHELL := bash
 
 # Every Go module in the repository, e.g. workreg validator.
 MODULES := $(patsubst %/go.mod,%,$(wildcard */go.mod))
+# The modules with commands; agent-kit is a library.
+COMMANDS := $(patsubst %/cmd,%,$(wildcard */cmd))
 # Pinned test runner; `go run` downloads and caches it on first use.
 GOTESTSUM := go run gotest.tools/gotestsum@v1.13.0
 
 .PHONY: build
 # Builds every command into bin/, where `cfas up` finds the services.
 build:
-	for m in $(MODULES); do (cd $$m && go build -o ../bin/ ./cmd/...) || exit 1; done
+	for m in $(COMMANDS); do (cd $$m && go build -o ../bin/ ./cmd/...) || exit 1; done
 
 .PHONY: test
 # Runs every module's tests fresh, printing each test's result as it finishes.

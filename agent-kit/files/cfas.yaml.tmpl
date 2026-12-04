@@ -1,0 +1,19 @@
+project: {{.Project}}
+owner: {{.Owner}}                  # the human who approves, rejects and answers (human:{{.Owner}})
+workreg:
+  systems:                     # name → path globs; fill these in
+    # combat: ["Assets/Game/Combat/**"]
+    # ui:     ["Assets/Game/UI/**"]
+  exclusive: ["**/*.unity", "**/*.prefab", "**/*.asset", "ProjectSettings/**", "Packages/manifest.json"]
+  commit: { types: [feat, fix, refactor, perf, test, art, chore, docs] }
+  staleAfterHours: 6
+  notifyCommand: ""
+validator:
+  engine: unity                # unity | fake
+  roots: [Assets, Packages, ProjectSettings]
+  priority: agents
+  noticeSeconds: 10
+  round:   { attentionAfterMinutes: 45 }
+  turn:    { maxMinutes: 20 }
+  results: { maxDiagnosticLinesPerTask: 20 }
+  unity:   { projectPath: ., compileTimeoutMinutes: 10 }

@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "cfas hook codex prompt" }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash|apply_patch", "hooks": [{ "type": "command", "command": "cfas hook codex pre-tool" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "apply_patch", "hooks": [{ "type": "command", "command": "cfas hook codex post-tool" }] }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+---
+name: cfas
+description: Commands for working on a task under CFAS in this repository (claiming, scopes, readiness, waiting, turns in the Unity Editor, questions). Use whenever you claim, change, test or finish a task here.
+---
+
+# CFAS commands
+
+Follow the "Working with CFAS" steps in {{.Instructions}}. Every command prints JSON with `--json` and exits 0 ok, 1 error, 2 conflict, denied or held.
+
+## Taking part
+- `cfas register` binds this session; `cfas whoami` shows who you are.
+
+## Tasks (`workreg`)
+- `workreg list [--active] [--mine]`, `workreg show T`
+- `workreg claim --issue N [--systems a,b] [--paths p,q] [--mode write|exclusive|read]`. Systems are named in `cfas.yaml`.
+- `workreg conflicts --systems a,b` checks before claiming.
+- `workreg scope add T --paths p` before touching a path outside your scope; `workreg scope remove T <glob>`.
+- `workreg owner <path>` names the task that owns a path; `workreg audit [T]` lists changed files by owner.
+- `workreg describe T --type <type> --summary "<imperative, at most 72 characters>" --notes "- line\n- line"`. The types are in `cfas.yaml` (`workreg.commit.types`). This becomes the commit message.
+- `workreg blocker T --question "..."` when you need the user; `--reason "..."` when something outside your task stops you.
+- `workreg wait T`: {{.Wait}}
+
+## Rounds and turns (`validator`)
+- `validator ready T [--setup AgentScripts/<issue>/<File>.cs:Type.Method]` declares the task ready for the next round; `validator cancel T` withdraws it.
+- A round compiles every ready task together, runs setup scripts, then gives each task one turn in the Editor, in ready order.
+- `validator result T [--full]` shows compile errors, the setup error or the turn report.
+- `validator done T --passed|--failed --report "..." [--evidence file,file]` ends your turn.
+- `validator status` shows the round, who it waits for and whose turn it is.
+
+## The Unity Editor
+- Pass `--project-path` on every `unity` call.
+- Any time: `unity status`, `unity command editor status`, `unity command` (lists commands), `unity command script eval "<read-only C#>"`, `unity command console get`.
+- Only in your turn: everything else (Play Mode, scenes, tests, captures). Stop Play Mode before `validator done`.
+- Never: `recompile`, asset refresh, `unity test|run|build|open|close`. A hook refuses these.
