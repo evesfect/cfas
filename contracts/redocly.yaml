@@ -1,10 +1,8 @@
 extends:
   - recommended
 rules:
-  # Services bind to 127.0.0.1 and have no auth; remote access goes through the hub (§6.4).
+  # Services bind to 127.0.0.1 and have no auth (§2.8).
   security-defined: off
   info-license: off
   # Listing endpoints and the event stream have no client errors to describe.
   operation-4xx-response: off
-  # The hub's WebSocket answers 101 Switching Protocols, not a 2xx.
-  operation-2xx-response: off

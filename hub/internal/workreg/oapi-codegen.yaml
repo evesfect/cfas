@@ -1,5 +1,0 @@
-package: workreg
-output: workreg.gen.go
-generate:
-  models: true
-  client: true

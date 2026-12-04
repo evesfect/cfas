@@ -1,5 +1,5 @@
 // Command cfas is the CFAS entry point: `cfas up` starts and supervises the
-// services, and `cfas register` lets an agent or a shell take part (PLAN.md §3.6).
+// services, and `cfas register` lets an agent or a shell take part (PLAN.md §3.5).
 //
 // Exit codes: 0 ok, 1 error, 2 refused.
 package main
@@ -25,7 +25,7 @@ commands:
   register [--shell | --human <name>]   bind this agent session, or a new shell, to a participant
   unregister                            end the caller's binding
   whoami                                print the caller's participant ID
-  up [--repo <folder>]                  start workreg, validator and hub in the background for
+  up [--repo <folder>]                  start workreg and validator in the background for   
                                         the game repository: the nearest folder holding
                                         cfas.yaml, from the current folder (or --repo) upwards
   down                                  stop them

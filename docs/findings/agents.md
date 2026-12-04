@@ -40,12 +40,6 @@ Samples: [hooks/hold-check.js](hooks/hold-check.js) (works with both CLIs), [hoo
 
 **Session ID** (verified 2026-12-03). A hook's `session_id` is the thread ID: the same value commands see as `CODEX_THREAD_ID` and the ID in the rollout file's name. Hooks themselves do not get `CODEX_THREAD_ID` in their environment, so they must read `session_id` from the payload. `codex resume` keeps the thread ID: after a resume, commands see the same `CODEX_THREAD_ID`, and the hooks get the same `session_id` (SessionStart with `source: "resume"`). Resuming a thread that is still open elsewhere fails ("already has an active writer").
 
-## Terminals
-
-`github.com/aymanbagabas/go-pty` v0.2.3 (Go, ConPTY) runs both CLIs and `cmd.exe`: input, resize, colour (24-bit from the CLIs; ConPTY rewrites console colours as 256-colour codes, e.g. `ESC[38;5;9m`) and Ctrl+C work. Verified 2026-12-02.
-- Ctrl+C (byte `0x03`) reaches console programs such as `ping` only if the parent process does not ignore Ctrl+C, a setting children inherit. Call `SetConsoleCtrlHandler(NULL, FALSE)` before starting terminals. The CLIs read `0x03` as a key and work either way.
-- One-time prompts (folder trust, feature offers) take the first keystrokes. Send the first prompt only once the input box is showing, in a folder both CLIs already trust.
-
 ## Usage records
 
 - **Claude Code:** `transcript_path` (`~/.claude/projects/<cwd-slug>/<session>.jsonl`). Each assistant line has `message.model` and `message.usage` (input, output, cache read, cache creation).

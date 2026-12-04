@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	// controlAddr is where the supervisor answers cfas up, down and status (PLAN.md §3.6).
+	// controlAddr is where the supervisor answers cfas up, down and status (PLAN.md §3.5).
 	controlAddr = "127.0.0.1:7401"
 	firstDelay  = time.Second
 	maxDelay    = 30 * time.Second
@@ -108,7 +108,7 @@ type service struct {
 // find returns the services whose executables are in dir, and reports the missing ones.
 func find(dir, repo string, stderr io.Writer) []service {
 	var found []service
-	for _, name := range []string{"workreg", "validator", "hub"} {
+	for _, name := range []string{"workreg", "validator"} {
 		path := filepath.Join(dir, name)
 		if runtime.GOOS == "windows" {
 			path += ".exe"

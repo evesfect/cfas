@@ -34,7 +34,7 @@ func TestHelperProcess(t *testing.T) {
 			fmt.Println(err)
 			os.Exit(1)
 		}
-		svc := helper("hub", "block", io.Discard)
+		svc := helper("workreg", "block", io.Discard)
 		cmd := exec.Command(svc.path, svc.args...)
 		if err := cmd.Start(); err != nil {
 			fmt.Println(err)
@@ -88,7 +88,7 @@ func TestNextDelay(t *testing.T) {
 func TestFindReportsMissingServices(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for _, name := range []string{"workreg", "hub"} {
+	for _, name := range []string{"workreg"} {
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
@@ -101,7 +101,7 @@ func TestFindReportsMissingServices(t *testing.T) {
 	for _, s := range find(dir, "game", &stderr) {
 		names = append(names, s.name)
 	}
-	if !slices.Equal(names, []string{"workreg", "hub"}) || !strings.Contains(stderr.String(), "validator is not started") {
+	if !slices.Equal(names, []string{"workreg"}) || !strings.Contains(stderr.String(), "validator is not started") {
 		t.Errorf("found %v, reported %q", names, stderr.String())
 	}
 }
@@ -144,11 +144,11 @@ func TestDownStopsTheServicesBeforeAnswering(t *testing.T) {
 	}
 	url := "http://" + ln.Addr().String()
 	out := make(lines, 10)
-	st := state{Repo: "C:/game", Logs: "C:/logs", Services: []string{"hub"}}
+	st := state{Repo: "C:/game", Logs: "C:/logs", Services: []string{"workreg"}}
 	s := &supervisor{now: time.Now, after: time.After, grace: time.Millisecond}
 	stopped := make(chan struct{})
 	go func() {
-		serveControl(context.Background(), ln, st, s, []service{helper("hub", "block", out)})
+		serveControl(context.Background(), ln, st, s, []service{helper("workreg", "block", out)})
 		close(stopped)
 	}()
 	if line := <-out; strings.TrimSpace(line) != "started" {

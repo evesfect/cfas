@@ -18,7 +18,7 @@ import (
 )
 
 // up starts the supervisor in the background for the game repository around the
-// current folder, waits for the services to answer, and returns (PLAN.md §3.6).
+// current folder, waits for the services to answer, and returns (PLAN.md §3.5).
 func up(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -83,7 +83,7 @@ func up(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fun
 		case <-tick.C:
 			st, err := running(ctx)
 			if err == nil && allReachable(st.Services, getenv) {
-				fmt.Fprintf(stdout, "CFAS is running for %s\nhub-web: http://127.0.0.1:7400\nlogs: %s\nstop it with: cfas down\n", repo, logs)
+				fmt.Fprintf(stdout, "CFAS is running for %s\nlogs: %s\nstop it with: cfas down\n", repo, logs)
 				return 0
 			}
 		}
@@ -129,7 +129,7 @@ func status(ctx context.Context, stdout io.Writer, getenv func(string) string) i
 		fmt.Fprintln(stdout, "CFAS is not running")
 		code = 1
 	}
-	for _, name := range []string{"workreg", "validator", "hub"} {
+	for _, name := range []string{"workreg", "validator"} {
 		addr := serviceAddr(name, getenv)
 		state := "up"
 		if !reachable(addr) {
@@ -158,13 +158,10 @@ func running(ctx context.Context) (state, error) {
 }
 
 func serviceAddr(name string, getenv func(string) string) string {
-	switch name {
-	case "workreg":
+	if name == "workreg" {
 		return hostOf(or(getenv("WORKREG_URL"), "http://127.0.0.1:7410"))
-	case "validator":
-		return "127.0.0.1:7420"
 	}
-	return "127.0.0.1:7400"
+	return hostOf(or(getenv("VALIDATOR_URL"), "http://127.0.0.1:7420"))
 }
 
 func allReachable(services []string, getenv func(string) string) bool {
@@ -230,7 +227,7 @@ func project(repo string) (string, error) {
 }
 
 // dataDir is the per-user application data folder; each project's data is in a
-// folder named after it (PLAN.md §3.6).
+// folder named after it (PLAN.md §3.5).
 func dataDir(getenv func(string) string) string {
 	base := or(getenv("LOCALAPPDATA"), getenv("XDG_DATA_HOME"))
 	if base == "" {
