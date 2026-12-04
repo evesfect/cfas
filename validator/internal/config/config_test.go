@@ -30,6 +30,10 @@ validator:
 		{"no attention time", "attentionAfterMinutes: 45", "attentionAfterMinutes: 0", "attentionAfterMinutes"},
 		{"no turn length", "maxMinutes: 20", "maxMinutes: 0", "maxMinutes"},
 		{"no diagnostics cap", "maxDiagnosticLinesPerTask: 20", "maxDiagnosticLinesPerTask: 0", "maxDiagnosticLinesPerTask"},
+		{"unity needs its section", "engine: fake", "engine: unity", "projectPath"},
+		{"unity", "engine: fake", "engine: unity\n  unity: { projectPath: Game, compileTimeoutMinutes: 10 }", ""},
+		{"an absolute project path", "engine: fake", "engine: unity\n  unity: { projectPath: /game, compileTimeoutMinutes: 10 }", "projectPath"},
+		{"no compile timeout", "engine: fake", "engine: unity\n  unity: { projectPath: ., compileTimeoutMinutes: 0 }", "compileTimeoutMinutes"},
 	} {
 		_, err := Parse([]byte(strings.Replace(valid, tc.from, tc.to, 1)))
 		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {

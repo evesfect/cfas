@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/evesfect/cfas/validator/internal/api"
+	"github.com/evesfect/cfas/validator/internal/engine"
 	"github.com/evesfect/cfas/validator/internal/store"
 	"github.com/evesfect/cfas/validator/internal/workreg"
 )
@@ -442,8 +443,23 @@ func (s *Scheduler) AbortRound(context.Context, api.AbortRoundRequestObject) (ap
 	return nil, fmt.Errorf("aborting a round is %w (PLAN.md §7 step 4)", errNotBuilt)
 }
 
-func (s *Scheduler) CheckTurn(context.Context, api.CheckTurnRequestObject) (api.CheckTurnResponseObject, error) {
-	return nil, fmt.Errorf("the turn check is %w (PLAN.md §7 step 2)", errNotBuilt)
+// CheckTurn decides whether an agent may run an engine command now (§5.6): read-only
+// commands always, compile and refresh never, anything else only in its task's turn.
+func (s *Scheduler) CheckTurn(_ context.Context, r api.CheckTurnRequestObject) (api.CheckTurnResponseObject, error) {
+	switch s.engine.Classify(r.Params.Command) {
+	case engine.ReadOnly:
+		return api.CheckTurn200JSONResponse{Allowed: true, Reason: "the command only reads the Editor"}, nil
+	case engine.Forbidden:
+		return api.CheckTurn200JSONResponse{Reason: "validator alone compiles, refreshes assets and runs the Editor; agents never do"}, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rd := s.round; rd != nil && rd.State == api.Turns && rd.Turn != nil && rd.Turn.EndedBy == "" {
+		if m := member(rd, rd.Turn.Task); m != nil && m.Owner == r.Params.Participant {
+			return api.CheckTurn200JSONResponse{Allowed: true, Reason: "it is " + m.Task + "'s turn"}, nil
+		}
+	}
+	return api.CheckTurn200JSONResponse{Reason: "the command drives the Editor, which only the task whose turn it is may do; wait for your task to reach testing"}, nil
 }
 
 // member returns the round's member for a task, or nil.

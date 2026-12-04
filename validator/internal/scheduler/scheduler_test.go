@@ -25,6 +25,9 @@ import (
 	"github.com/evesfect/cfas/validator/internal/workreg"
 )
 
+// main is the fake engine's cleanup back to the scene a turn started in.
+const main = "cleanup Assets/Scenes/Main.unity"
+
 // workregBin is the real workreg, built once for every test.
 var workregBin string
 
@@ -377,7 +380,7 @@ func TestThreeTasksShareOneCompileAndTakeTurnsInReadyOrder(t *testing.T) {
 		}
 	}
 	e.until("the round to close", noRound)
-	if got, want := e.engine.Recorded(), []string{"compile", "setup Setup.Run", "cleanup", "cleanup", "cleanup"}; !slices.Equal(got, want) {
+	if got, want := e.engine.Recorded(), []string{"compile", "setup Setup.Run", "begin", main, "begin", main, "begin", main}; !slices.Equal(got, want) {
 		t.Errorf("engine calls %v, want %v", got, want)
 	}
 	if !e.holdCheck("Assets/Other/New.cs") {
@@ -651,7 +654,7 @@ func TestRestartResumesTheRound(t *testing.T) {
 	e.until(t2+"'s turn", turnOf(t2))
 	e.done(o2, t2, true)
 	e.until("the round to close", noRound)
-	if got := e.engine.Recorded(); !slices.Equal(got, []string{"compile", "cleanup", "cleanup"}) {
+	if got := e.engine.Recorded(); !slices.Equal(got, []string{"compile", "begin", main, "begin", main}) {
 		t.Errorf("engine calls %v", got)
 	}
 }
@@ -675,5 +678,32 @@ func TestStrayHoldIsLifted(t *testing.T) {
 	}
 	if e.holdCheck("Assets/Other/New.cs") {
 		t.Error("the open round's own hold was lifted")
+	}
+}
+
+// §5.6: read-only engine commands are always allowed, compile and refresh never,
+// and a driving command only for the owner of the task whose turn it is.
+func TestCheckTurn(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, &engine.Fake{Classes: map[string]engine.Class{"play": engine.Driving, "recompile": engine.Forbidden}})
+	o1, t1 := e.agent(1, "combat")
+	o2, t2 := e.agent(2, "ui")
+	check := func(who, command string) bool {
+		t.Helper()
+		r, err := e.client.CheckTurnWithResponse(ctx, &api.CheckTurnParams{Participant: who, Command: command})
+		if err != nil || r.JSON200 == nil {
+			t.Fatalf("check %q: %v %s", command, err, r.Body)
+		}
+		return r.JSON200.Allowed
+	}
+	if !check(o1, "status") || check(o1, "play") || check(o1, "recompile") {
+		t.Error("outside a turn: read-only allowed, driving and forbidden refused")
+	}
+	e.ready(o1, t1, nil)
+	e.ready(o2, t2, nil)
+	e.startsCompiling()
+	e.until(t1+"'s turn", turnOf(t1))
+	if !check(o1, "play") || check(o2, "play") || check(o1, "recompile") {
+		t.Error("in T1's turn only T1's owner may drive, and nobody may recompile")
 	}
 }

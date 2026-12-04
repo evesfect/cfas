@@ -17,7 +17,9 @@ type Fake struct {
 	SetupFailures map[string]string
 	// Gate, when set, holds each compile until it receives a value.
 	Gate chan struct{}
-	// Calls records each operation: "compile", "setup <entry>", "cleanup".
+	// Classes classifies commands; a command not in it is read-only.
+	Classes map[string]Class
+	// Calls records each operation: "compile", "setup <entry>", "begin", "cleanup <state>".
 	Calls []string
 }
 
@@ -66,7 +68,20 @@ func (f *Fake) RunSetup(_ context.Context, _, entry string) (string, error) {
 	return f.SetupFailures[entry], nil
 }
 
-func (f *Fake) CleanupTurn(context.Context) error {
-	f.record("cleanup")
+// BeginTurn records "begin" and returns the scene a turn starts in.
+func (f *Fake) BeginTurn(context.Context) (string, error) {
+	f.record("begin")
+	return "Assets/Scenes/Main.unity", nil
+}
+
+func (f *Fake) CleanupTurn(_ context.Context, state string) error {
+	f.record("cleanup " + state)
 	return nil
+}
+
+func (f *Fake) Classify(command string) Class {
+	if c, ok := f.Classes[command]; ok {
+		return c
+	}
+	return ReadOnly
 }

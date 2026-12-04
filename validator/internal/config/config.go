@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"go.yaml.in/yaml/v3"
@@ -31,6 +32,11 @@ type Validator struct {
 	Results struct {
 		MaxDiagnosticLinesPerTask int `yaml:"maxDiagnosticLinesPerTask"`
 	} `yaml:"results"`
+	// Unity is required only with engine: unity.
+	Unity struct {
+		ProjectPath           string `yaml:"projectPath"`
+		CompileTimeoutMinutes int    `yaml:"compileTimeoutMinutes"`
+	} `yaml:"unity"`
 }
 
 // Load reads and validates a cfas.yaml file.
@@ -67,6 +73,10 @@ func Parse(data []byte) (Config, error) {
 		return Config{}, errors.New("cfas.yaml: validator.turn.maxMinutes must be positive")
 	case v.Results.MaxDiagnosticLinesPerTask <= 0:
 		return Config{}, errors.New("cfas.yaml: validator.results.maxDiagnosticLinesPerTask must be positive")
+	case v.Engine == "unity" && !filepath.IsLocal(v.Unity.ProjectPath):
+		return Config{}, errors.New("cfas.yaml: validator.unity.projectPath must be a folder inside the repo, relative to it")
+	case v.Engine == "unity" && v.Unity.CompileTimeoutMinutes <= 0:
+		return Config{}, errors.New("cfas.yaml: validator.unity.compileTimeoutMinutes must be positive")
 	}
 	return c, nil
 }

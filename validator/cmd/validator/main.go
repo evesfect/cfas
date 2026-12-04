@@ -339,8 +339,16 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 	case "fake":
 		eng = &engine.Fake{}
 	case "unity":
-		fmt.Fprintln(stderr, "the unity engine is not built yet (PLAN.md §7 step 2); run with --engine fake")
-		return 1
+		if !filepath.IsLocal(v.Unity.ProjectPath) || v.Unity.CompileTimeoutMinutes <= 0 {
+			fmt.Fprintln(stderr, "cfas.yaml: --engine unity needs validator.unity")
+			return 1
+		}
+		root, err := filepath.Abs(*repo)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		eng = &engine.Unity{Repo: root, Project: v.Unity.ProjectPath, CompileTimeout: time.Duration(v.Unity.CompileTimeoutMinutes) * time.Minute}
 	default:
 		fmt.Fprintln(stderr, "--engine must be unity or fake")
 		return 1

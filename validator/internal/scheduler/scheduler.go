@@ -95,6 +95,8 @@ type Turn struct {
 	Report    string                `json:"report,omitempty"`
 	Evidence  []string              `json:"evidence,omitempty"`
 	Applied   bool                  `json:"applied,omitempty"`
+	// EngineState is what the engine restores after the turn (engine.BeginTurn).
+	EngineState string `json:"engineState,omitempty"`
 }
 
 // Readiness is a task that declared ready and has not been compiled in a round since.
@@ -660,12 +662,18 @@ func (s *Scheduler) turns(ctx context.Context, r *Round, tasks map[string]workre
 				}
 				continue
 			}
+			s.mu.Unlock()
+			scene, err := s.engine.BeginTurn(ctx)
+			s.mu.Lock()
+			if err != nil {
+				return false, nil, err
+			}
 			if err := s.changeState(ctx, next, workreg.TaskStateTesting, "", ""); err != nil {
 				return false, nil, err
 			}
 			now := s.clock.Now()
 			r.Queue = r.Queue[1:]
-			r.Turn = &Turn{Task: next, StartedAt: now, Deadline: now.Add(s.set.TurnMax)}
+			r.Turn = &Turn{Task: next, StartedAt: now, Deadline: now.Add(s.set.TurnMax), EngineState: scene}
 			if err := s.save(ctx, r, func(tx *store.Tx) error {
 				return tx.Event(now, api.EventTypeTurnStarted, next, false, api.TurnStartedData{Round: r.ID, Turn: *s.view(r).CurrentTurn})
 			}); err != nil {
@@ -690,8 +698,9 @@ func (s *Scheduler) turns(ctx context.Context, r *Round, tasks map[string]workre
 			return false, nil, err
 		}
 	}
+	state := t.EngineState
 	s.mu.Unlock()
-	err := s.engine.CleanupTurn(ctx)
+	err := s.engine.CleanupTurn(ctx, state)
 	s.mu.Lock()
 	if err != nil {
 		return false, nil, err
