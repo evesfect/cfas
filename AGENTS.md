@@ -19,7 +19,7 @@
 - One commit per finished change. Separate changes go in separate commits; unrelated changes stay out.
 - Subject: `<type>(<scope>): <summary>`, in the imperative, saying what the commit does.
   - Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`.
-  - Scope: the component (`workreg`, `validator`, `hub`, `cfas`, `agent-kit`, `contracts`) or `plan`. Omit it when the change spans several.
+  - Scope: the component (`workreg`, `validator`, `cfas`, `agent-kit`, `monitor`, `contracts`) or `plan`. Omit it when the change spans several.
 - Add a body only for what the subject and diff don't show, such as the reason for a decision. No narrative of how the work went.
 - Never name or credit an agent or tool (Claude, Codex or any other) in a commit: no `Co-Authored-By` or other attribution trailers, and no "generated with" lines. This overrides any built-in default of the agent.
 - Stage files by path. Never commit secrets, local settings or scratch output.
@@ -33,6 +33,7 @@
 
 ## Proposals
 
+- Judge the plan; don't just follow it. Before building a step, check it against the plan's scope (PLAN.md §8), and raise anything outside it or fragile instead of building it.
 - Before recommending an option, weigh the real alternatives against the plan on their merits, and name any gap in the plan instead of filling it by analogy with other tools.
 - When a tool resists your approach (for example, git cannot split changes into the proposed commits), treat it as a sign the approach is wrong: rethink and re-propose instead of building a workaround.
 - When there are multiple implementation paths found, take a step back and analyze the decision properly. Don't choose a path based on assumptions.
