@@ -1,358 +1,264 @@
-# CFAS — Completely Fair Agent Scheduler — Implementation Plan
+# CFAS — Completely Fair Agent Scheduler — Plan
 
-Version 5.0 · 2026-12-03
+## 0. Rules for this document
 
----
-
-## 0. How to use this document
-
-- This is the single source of truth. Each fact is stated once; other sections refer to it by number (e.g. "see §5.3").
-- `AGENTS.md` at the repo root holds the rules every agent working on this repository must follow. It is separate from the game repo's AGENTS.md that agent-kit generates.
-- `HUB-UI-PLAN.md` is the source of truth for the hub's user interface: pages, states shown, shortcuts and theme. This plan does not repeat it.
-- Coding agents: read §1–§7 before any session, then only your session in §9.
-- **Respect the service boundaries in §3.2.** A change that puts one service's responsibility into another is a plan change: update this document first.
-- Anything not described here is out of scope (§11).
-- Ports, endpoints, file names and command names are defaults. When a session finds that something works differently, it updates the affected sections of this plan in the same session. The plan describes only the current design, with no history or superseded options.
-- A session writes a document only when its **Build** line asks for one.
-
----
+- Single source of truth. `AGENTS.md` holds the rules for agents working on this repository.
+- Anything not described here is out of scope (§8). Before building a step, check it against this scope and raise anything that falls outside it.
+- When a step finds that something works differently, it updates the affected section in the same step. The plan describes only the current design.
 
 ## 1. Goal
 
-Several coding agents (Claude Code, Codex CLI) and humans work at the same time in **one project, in one working tree, with one running engine instance, on one PC**. The first engine is Unity: one Unity project and one running Unity Editor. Each agent implements a whole task and then waits **without making model calls**. The changes are compiled together by the engine; each agent then tests its own work there in its turn. A human approves each finished task before it is committed. Humans assign, oversee, approve and analyse all of this from one web app, the hub.
+Several coding agents (Claude Code, Codex CLI) work at the same time in **one project, one git working tree and one running engine (Unity Editor), on one PC**. Each agent implements a whole task, then waits **without model calls**. Ready changes are compiled together, and each agent then tests its own work in the engine in its turn. A human approves each task before it is committed.
 
-CFAS needs no terminal manager: any agent or shell that runs `cfas register` takes part, wherever it runs. When Herdr runs the agents, the hub also starts, prompts and shows them through it (§6.6).
+CFAS is used by agents that are **already running** and have registered. How they were started is not CFAS's concern. The user keeps working with agents in their own terminals. CFAS makes that clearer: it shows who needs the user and why, and the user answers, approves or rejects by typing to that agent (§5.8).
 
-**Success criteria (measured in S22):**
-1. At least 3 agents work at the same time on separate issues, with no file conflicts that need fixing by hand.
+**CFAS is:**
+1. `workreg`, the work registry: participants, claims, scopes, conflicts, task state, agent activity, waiting and waking, approval, commits.
+2. `validator`, the engine scheduler: priority, rounds, the barrier, batched compiles, setup scripts, test turns.
+3. `cfas`, the CLI: runs the services, registers agents, onboards a game repo, and gives short commands for everything a human does (§6.6).
+4. `agent-kit`: the policy, the `cfas` skill, the CLAUDE.md/AGENTS.md templates, the `/approve` and `/reject` commands, the hooks and the permission rules that `cfas init` writes into a game repo.
+5. `monitor`, a small desktop app (Tauri) that shows what every agent and the engine are doing, with the engine controls.
+
+**Success criteria** (measured in the trial):
+1. At least 3 agents work at the same time on separate tasks, with no file conflicts that need fixing by hand.
 2. No model calls happen while a task waits for a turn, an answer or approval.
-3. There are fewer than 1 engine compilation per completed task, which shows that batching works.
+3. Fewer than 1 engine compilation per completed task.
 4. Automation follows the priority setting (§5.4) every time.
 5. Every commit follows the commit format (§5.8) and was approved by a human.
 
----
-
 ## 2. Principles
 
-1. **One workspace.** One git working tree, one project, one running engine instance. No worktrees, copies or second Editor instances.
-2. **Clear service boundaries.** Each service owns one concern and its own data, and talks to the others only through their public APIs (§3.2).
-3. **The hub manages; the services orchestrate.** The hub is where humans assign tasks, watch work, approve and analyse. Coordination mechanics (participants, claims, conflicts, rounds, turns, waiting and waking agents) live entirely in `workreg` and `validator`, and no service calls the hub.
-4. **Opt-in participation.** Only agents and shells that ran `cfas register` take part. Every other process is invisible to CFAS: its CLI calls are refused and its hooks do nothing (§3.6).
-5. **No required terminal manager.** CFAS works with agents started in any terminal. A runtime adapter (Herdr first, §6.6) adds starting, prompting and showing agents; it never decides anything.
-6. **Engines behind one interface.** `validator`'s rounds, barrier and turns are engine-independent; an engine adapter (Unity first, §6.3) does the compiling, setup and cleanup.
-7. **Unity access goes through Unity CLI.** The Unity adapter talks to the running Editor only through the official Unity CLI (`unity`) and the project's Unity Pipeline package (`com.unity.pipeline`).
-8. **Local execution.** Agents, services and the engine run on the development PC. Remote access only connects to that PC.
-9. **Deterministic coordination.** No supervisor LLM, no LLM conflict checks, and no agent polling loops.
-10. **Implement fully, then test in your turn.** Agents implement the whole task, declare ready, and drive the engine only during their own turn. They never recompile.
-11. **Humans decide.** A task is done and committed only after a human approves it. The human chooses who has priority in the engine (§5.4).
-12. **Reuse before building.** Use Unity CLI + Pipeline, the native agent CLIs and their hooks, GitHub Projects, and Herdr when it is installed.
-13. **Visible from day one.** Each service is built together with its hub view, so it can be tested and watched in the browser.
-14. **Accepted risks.** Ready changes from different tasks can still break the combined compile. Semantic conflicts cannot always be detected, and participants have to cooperate. Unregistered agents are not held back by write-holds.
-
----
+1. **One workspace:** one working tree, one project, one engine instance. No worktrees, copies or second Editors.
+2. **Two services, clear boundaries:** each owns its concern and data, and talks to the other only through its public API (§3.2).
+3. **Opt-in:** only processes that ran `cfas register` take part. Others are refused by the CLIs and ignored by the hooks.
+4. **Deterministic:** no LLM in coordination, and no polling loops. Agents wait on a long-poll that returns when they are needed.
+5. **Humans decide:** a human approves every commit and sets the engine priority. Decisions about a task are made in that agent's own session (§5.8) or with `cfas`.
+6. **The monitor shows, it doesn't manage:** it shows state and offers only the engine controls (priority, run, abort, end turn). It never approves, rejects or answers, and never shows commands to copy.
+7. **Engines behind one interface:** rounds, barrier and turns are engine-independent; an adapter (Unity first) does compile, setup and cleanup. The Unity adapter uses only the Unity CLI (`unity`) and the project's `com.unity.pipeline`.
+8. **Local only:** everything runs on the development PC and binds to `127.0.0.1`.
+9. **Working core first:** the steps in §7 get the core loop working end to end before anything else, and the trial comes last.
 
 ## 3. Architecture
 
 ### 3.1 Components
 
-| Component | Kind | Language | One-line concern |
-|---|---|---|---|
-| `workreg` | Service + CLI, single executable | Go | **Work coordination:** who takes part, who works on what, task state, waiting, approval, commits |
-| `validator` | Service + CLI, single executable | Go | **Engine use:** when the one engine compiles, and whose turn it is to use it; engine adapters (Unity, fake) |
-| `hub` | Service, single executable | Go | **Management:** task assignment, GitHub, agent activity, dashboards, approvals, engine controls, metrics, remote access; runtime adapters (Herdr) |
-| `hub-web` | Web client of the hub, served by the hub | TypeScript (React) | **Presentation only:** shows the hub's state and sends human actions through the hub API |
-| `cfas` | CLI, single executable | Go | **Entry point:** `cfas up` launches the three services; `cfas register` lets an agent or shell take part |
-| `agent-kit` | Configuration files | Markdown / JSON / scripts | Shared policy, the `cfas` skill, CLAUDE.md / AGENTS.md templates, hooks, permission rules, game repo onboarding |
-
-The three services stay separate processes, so that a hub restart or a validator crash never interrupts an agent's wait or the registry (§3.6), and `cfas up` starts them with one command.
+| Component | Kind | Concern |
+|---|---|---|
+| `workreg` | Go service + CLI | Who takes part, who works on what, task state, agent activity, waiting, approval, commits |
+| `validator` | Go service + CLI | When the engine compiles and whose turn it is; engine adapters (`unity`, `fake`) |
+| `cfas` | Go CLI | Run the services, register agents, onboard a repo, human commands (§6.6) |
+| `agent-kit` | Markdown, JSON, scripts | Policy, skill, templates, commands, hooks, permission rules |
+| `monitor` | Tauri desktop app (React + TypeScript) | What every agent and the engine are doing; engine controls |
 
 ### 3.2 Service boundaries
 
-| | `workreg` | `validator` | `hub` |
-|---|---|---|---|
-| **Owns** | Participants and their agent-session bindings, tasks, scopes, conflicts, task state, write-holds, questions, commit info, approvals, commits, **waiting for agents** | Priority, engine lock, rounds, turns, compile and setup results, turn reports, evidence | Issue→agent assignment, GitHub sync, UI, observed agent activity, runtime adapters, metrics, remote auth |
-| **Depends on** | git, file system | `workreg` API, an engine (Unity CLI) | `workreg` API, `validator` API, GitHub API, a runtime (Herdr), if configured |
-| **Called by** | agents, humans, `cfas`, `validator`, `hub` | agents, humans, `hub` | hub clients (`hub-web` now; a native client may follow), agent hooks (activity only) |
-| **Knows nothing about** | engines, rounds, turns, GitHub, the hub, runtimes | git, GitHub, the hub, runtimes, commit format | How coordination decisions are made; it only shows state and sends human actions |
-| **Never does** | Talk to the engine; decide whether work passes | Write to git; store task state itself; wake agents | Wake agents for coordination; change service state except through the same API calls a human could make with the CLI; store coordination data |
+| | `workreg` | `validator` |
+|---|---|---|
+| **Owns** | Participants (with optional names) and their agent-session bindings, agent activity (display only), tasks, scopes, task state, write-holds, questions, commit info, approvals, commits, waiting | Priority, engine lock, rounds, turns, compile and setup results, turn reports, evidence |
+| **Depends on** | git, file system | `workreg` API, an engine |
+| **Called by** | agents, humans, hooks, `cfas`, `validator`, `monitor` (reads) | agents, humans, hooks, `cfas`, `monitor` (reads and engine controls) |
+| **Knows nothing about** | engines, rounds, turns | git, commit format |
+| **Never does** | Talk to the engine; decide whether work passes | Write to git; store task state itself; contact agents |
 
-Consequences:
-- Every hub action is one call to a public `workreg` or `validator` endpoint, and every such action also exists in the CLI. The hub adds no hidden mechanics. Starting or prompting an agent for an assigned issue (§6.4) is not coordination: it only types the first prompt a human would type.
-- `workreg` is general-purpose. Its concepts (participant, task, scope, hold, approval) contain nothing engine-specific.
-- `validator` is the only engine-aware service, and only its engine adapters know a specific engine. It uses `workreg` to resolve participants, read members, set holds and move task state.
-- Services keep working when the hub is restarted. The hub catches up by replaying event streams.
+`workreg` is engine-agnostic. `validator` is the only engine-aware part, and only its adapters know a specific engine. It resolves participants, reads round members, sets holds and moves task state through `workreg`'s API.
 
 ### 3.3 Repository layout
 
-There is one monorepo, `cfas`, containing separate, independently built and run deliverables. Code is not shared between Go modules. They share only `contracts/`.
-
 ```
 cfas/
-  contracts/          OpenAPI specs + event schemas (the only shared code surface)
-  workreg/            Go module → workreg.exe
-  validator/          Go module → validator.exe (engine adapters in internal/engine/)
-  hub/                Go module → hub.exe (runtime adapters in internal/runtime/; embeds hub-web's build)
-  hub-web/            web client of the hub (React)
-  cfas/               Go module → cfas.exe (launcher and registration)
-  agent-kit/          policy, skills, CLAUDE.md/AGENTS.md templates, hooks, install script
-  docs/findings/      verified Unity CLI, agent CLI and Herdr behaviour (reference for §5–§6)
-  AGENTS.md           rules for agents working on this repository
-  HUB-UI-PLAN.md      the hub's user interface design
-  PLAN.md             this document
+  contracts/     OpenAPI specs (the only shared surface between modules)
+  workreg/       Go module → workreg.exe
+  validator/     Go module → validator.exe (engine adapters in internal/engine/)
+  cfas/          Go module → cfas.exe
+  agent-kit/     policy, skill, templates, commands, hooks, init templates
+  monitor/       Tauri app (web UI in src/, Tauri shell in src-tauri/)
+  docs/          development.md; findings/ (verified Unity and agent-CLI behaviour)
 ```
 
-agent-kit's install script writes these files into a game repository (S13):
-
-```
-<game>/
-  cfas.yaml                    systems map and policies (§3.6)
-  CLAUDE.md, AGENTS.md         generated from agent-kit
-  .claude/settings.json        Claude Code hooks + permission rules
-  .codex/hooks.json            Codex hooks
-  .claude/skills/, .agents/skills/   the cfas skill for Claude Code and Codex
-  .github/ISSUE_TEMPLATE/task.yml
-```
+`cfas init` writes into a game repo: `cfas.yaml`, `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` (hooks and permission rules), `.codex/hooks.json`, the `/approve` and `/reject` commands, and the `cfas` skill in `.claude/skills/` and `.agents/skills/`.
 
 ### 3.4 Topology
 
 ```
- hub clients: hub-web in a browser (local, or remote via Tailscale); a native client later
-        │ hub API: REST + one WebSocket for pushed events (contracts/hub.openapi.yaml)
- ┌──────▼────────────────────────────────┐  socket API   ┌─────────────────────┐
- │ hub :7400  (management)               │──────────────►│ Herdr (optional)     │
- │ runtime adapter, GitHub sync          │──── GitHub    │ panes running agents │
- └──┬──────────────┬─────────────▲───────┘               └─────────────────────┘
-    │ REST + SSE   │ REST + SSE  │ activity hooks         (hub → services only; never the reverse)
- ┌──▼───────┐   ┌──▼────────┐    │      engine adapter   ┌──────────────────────────┐
- │ workreg  │◄──┤ validator ├────┼──────────────────────►│ Unity Editor (one)       │
- │ :7410    │   │ :7420     │    │      (Unity CLI)      │  + com.unity.pipeline    │
- └──▲───────┘   └──▲────────┘    │                       └────────────┬─────────────┘
-    │ CLI          │ CLI         │                                    │ imports on recompile
- ┌──┴──────────────┴─────────────┴┐                                   │
- │ registered agents + humans     │── edit files ──► shared game working tree (git)
- └────────────────────────────────┘
- cfas up: starts and supervises workreg, validator and hub in the background until cfas down
+ monitor (desktop app) ── REST + SSE ──┬───────────────┐
+                                       ▼               ▼
+ registered agents + humans ── CLI ──► workreg :7410 ◄── validator :7420 ── Unity CLI ──► Unity Editor
+   │  (hooks: holds, edits, activity,      │
+   │   /approve, /reject)                  │
+   └── edit files ──► shared git working tree ◄── commits on approval
+ cfas up: starts and supervises workreg and validator until cfas down
 ```
 
-**Engine access path (Unity):** `validator` runs `unity command <name> --project-path <game> --format json`, which reaches the Pipeline Editor server (ports 7800–7849). Only `validator` drives the engine, except an agent during its own turn (§5.6).
+### 3.5 Conventions
 
-### 3.5 Data ownership
-
-Each fact has exactly one owner (see §3.2). Everyone else reads it through the owner's API or events.
-
-| Data | Owner |
-|---|---|
-| Issues, backlog, priorities, Project fields, discussion | GitHub |
-| Participants, agent-session bindings, tasks, scopes, task state, commit info, approvals, questions, write-holds, history | `workreg` |
-| Priority, engine lock, rounds, turns, compile and setup results, turn reports, evidence files | `validator` |
-| Issue→agent assignments, added GitHub Projects and their column mappings, GitHub sync position, settings (owner, runtime), observed agent activity, metric rollups | `hub` |
-| Panes, layout, agent screen state | Herdr, when used |
-| Systems map, budgets, round and turn policy, commit types, engine choice | `cfas.yaml` in the game repo |
-| Code and assets | git working tree |
-
-### 3.6 Shared conventions
-
-- **Network:** every service binds to `127.0.0.1`. Ports are hub 7400, the `cfas` supervisor 7401, workreg 7410 and validator 7420, which avoids Pipeline's 7800–7949.
-- **REST:** JSON. Errors use the form `{"error":{"code":"...","message":"..."}}`.
-- **Events:** each service exposes `GET /events?since=<seq>` as Server-Sent Events, with the envelope `{seq, ts, type, project, task?, data}`. `seq` is persisted, so consumers resume after a restart without losing events.
-- **Human-attention events** (e.g. a round is waiting for "Run now", a question was asked, a task is awaiting approval) are marked `attention: true`. The hub shows them. A service can also run an optional `notifyCommand` from `cfas.yaml` for them, for example to show a desktop notification.
-- **CLI:** every command supports `--json` (compact, single line). Exit codes are `0` ok, `1` error and `2` conflict/denied/held. The CLI is a thin REST client, and `serve` runs the service. The CLI finds its service with `--url` or the env `WORKREG_URL` / `VALIDATOR_URL`, defaulting to the local port.
-- **Identity and registration:**
-  - Participant IDs are `human:<name>`, `claude:<n>`, `codex:<n>` and `agent:<n>` (a registered shell); `n` is allocated by `workreg` and never reused. Services call other services as `service:<name>`.
-  - **Agents:** `cfas register`, run by the agent itself (the `cfas` skill tells it to), binds the agent's own session ID to a participant in `workreg` and prints the participant ID. The session ID is what the agent CLI gives every command it runs: Claude Code `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`. Registering again from the same session returns the same ID, so it is safe at the start of every task.
-  - **Shells and other agents:** `eval "$(cfas register --shell)"` registers an `agent:<n>` and exports `CFAS_ID` into that shell, so the shell and everything started from it take part, including an agent CLI that has no known session ID. `--human <name>` does the same for `human:<name>`.
-  - **Humans** need no registration: `workreg` accepts any `human:` ID, so the hub's owner and `--as human:<name>` work at once. Registering a human only lists them as a participant. Only agent IDs (`claude:`, `codex:`, `agent:`) must be registered and bound.
-  - **Resolving identity:** the CLIs take `--as`, then `CFAS_ID`, then the agent session ID, which `workreg` resolves to its participant. With none of these, or an unregistered session, a command that needs a participant fails with "not registered: run cfas register". `validator` resolves through `workreg` the same way.
-  - **Hooks** pass the session ID from their payload (`session_id`) as `--session <kind>/<id>`, which the CLIs resolve the same way. For an unregistered session they allow everything and record nothing.
-  - `cfas unregister` ends a binding; it is refused while the participant owns an active task.
-- **Persistence:** SQLite in WAL mode (Go: `modernc.org/sqlite`, no cgo). Every service has its own database and an append-only `events` table. No service reads another service's database. Each service keeps its database in the project's folder in the per-user application data folder (`%LOCALAPPDATA%\cfas\<project>\` on Windows, named after `project` in `cfas.yaml`), overridable with `--data`, so game repos never share tasks, participants or settings; the game repo holds only configuration. A service finds the game repo with `serve --repo <path>`.
-- **Launching:** `cfas up`, run anywhere in the game repo, finds it as the nearest folder upwards holding `cfas.yaml` (`--repo <folder>` searches from another folder), and starts a supervisor in the background, detached from the terminal, so closing the terminal stops nothing. The supervisor starts `workreg`, `validator` and `hub` (found next to `cfas.exe`; one that is missing is reported and left out), writes each one's output to `logs/<service>.log` in the project's data folder, and restarts one that exits with a growing delay (1 s up to 30 s). The services end with the supervisor however it ends, even in a crash (on Windows a kill-on-close job object), so none is left holding a port. `cfas up` returns once the services answer. Only `cfas down` stops them: it asks the supervisor, through its port, to stop the services (interrupted, or killed where a detached process cannot be interrupted, as on Windows; SQLite keeps every committed write) and then to exit. One CFAS runs per machine, since the ports are fixed: `cfas up` while it runs is a no-op for the same game repo and refused for another. `cfas status` shows the game repo it serves and the three services' health. Each service still runs alone with `serve`.
-- **Contracts:** OpenAPI files in `contracts/`. The Go services generate their server types and interfaces, and the client their CLI uses, from them with `oapi-codegen` (generated code is committed; CI fails if it differs from the contract). The hub and `cfas` generate their `workreg` and `validator` clients the same way, and `hub-web` generates its TypeScript types from `contracts/hub.openapi.yaml`.
-- **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3` for `cfas.yaml`; `github.com/bmatcuk/doublestar/v4` for scope globs; git through the `git` command. Domain rules (state machines, conflicts, the barrier, turns, error attribution, activity mapping) are plain functions without I/O.
-- **`cfas.yaml`** (each service reads only its own sections):
+- **Network:** services bind to `127.0.0.1`. Ports: `cfas` supervisor 7401, workreg 7410, validator 7420 (Pipeline uses 7800–7949). Services answer CORS only for the monitor's own origins.
+- **REST:** JSON. Errors are `{"error":{"code":"...","message":"..."}}`. The caller is named in the `X-Cfas-Participant` header.
+- **Events:** each service serves `GET /events?since=<seq>` as Server-Sent Events, with envelope `{seq, ts, type, project, task?, data}`. `seq` is persisted. Events that need a human (an approval, a question, a round waiting to run, an engine dialog, a stale claim) carry `attention: true`.
+- **CLI:** every command supports `--json`. Exit codes: `0` ok, `1` error, `2` conflict, denied or held. The CLI is a thin REST client; `serve` runs the service. The service address comes from `--url` or `WORKREG_URL`/`VALIDATOR_URL`.
+- **Identity:**
+  - IDs are `human:<name>`, `claude:<n>`, `codex:<n>` and `agent:<n>` (a registered shell); `n` is never reused. Services call as `service:<name>`.
+  - `cfas register [-n <name>]`, run by the agent, binds its session ID (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`) to a participant and prints the ID. The optional name (e.g. `Joshy`, unique among bound participants) is what the monitor and `cfas` show, and is accepted wherever a participant ID is. Registering again returns the same ID.
+  - `eval "$(cfas register --shell)"` registers an `agent:<n>` and exports `CFAS_ID`. Humans need no registration.
+  - The CLIs resolve the caller from `--as`, then `CFAS_ID`, then the session ID. Hooks pass `--session <kind>/<id>`. An unregistered caller is refused; for an unregistered session, hooks allow everything and record nothing.
+  - `cfas unregister` ends a binding, and is refused while the participant owns an active task.
+- **Persistence:** SQLite in WAL mode (`modernc.org/sqlite`), one database per service, with an append-only `events` table, in `%LOCALAPPDATA%\cfas\<project>\` (`--data` overrides). The game repo holds only configuration.
+- **Launching:** `cfas up` finds the game repo (the nearest folder upwards with `cfas.yaml`, or `--repo`). It starts a detached supervisor that runs `workreg` and `validator`, logs to `logs/<service>.log`, and restarts a crashed service with a growing delay. On Windows a kill-on-close job object ensures nothing outlives it. `cfas down` stops it; `cfas status` shows the repo and each service's health. One CFAS runs per machine.
+- **Contracts:** OpenAPI files in `contracts/`. Go servers and clients are generated with `oapi-codegen` and the monitor's types with `openapi-typescript`. Generated code is committed, and CI fails if it differs.
+- **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3`; `bmatcuk/doublestar/v4` for globs; git through the `git` command. Domain rules are plain functions without I/O.
+- **`cfas.yaml`** (each service reads only its own section):
 
 ```yaml
-project: mygame                # names the services' data folder: letters, digits, . _ -
+project: mygame
 workreg:
   systems:                     # name → path globs
-    player-movement: ["Assets/Game/Player/Movement/**"]
-    combat:          ["Assets/Game/Combat/**"]
-    ui:              ["Assets/Game/UI/**"]
-  exclusive:                   # always exclusive-write
-    - "**/*.unity"
-    - "**/*.prefab"
-    - "**/*.asset"
-    - "ProjectSettings/**"
-    - "Packages/manifest.json"
-  commit:
-    types: [feat, fix, refactor, perf, test, art, chore, docs]
+    combat: ["Assets/Game/Combat/**"]
+    ui:     ["Assets/Game/UI/**"]
+  exclusive: ["**/*.unity", "**/*.prefab", "**/*.asset", "ProjectSettings/**", "Packages/manifest.json"]
+  commit: { types: [feat, fix, refactor, perf, test, art, chore, docs] }
   staleAfterHours: 6
-  notifyCommand: ""            # optional
+  notifyCommand: ""
 validator:
   engine: unity                # unity | fake
-  roots: [Assets, Packages, ProjectSettings]   # paths the engine compiles or imports
+  roots: [Assets, Packages, ProjectSettings]
   priority: agents             # default; changed at runtime (§5.4)
-  noticeSeconds: 10            # heads-up before an automatic round in agent priority
+  noticeSeconds: 10
   round:   { attentionAfterMinutes: 45 }
   turn:    { maxMinutes: 20 }
   budget:  { maxFailedRoundsPerTask: 3 }
   results: { maxDiagnosticLinesPerTask: 20 }
-  notifyCommand: ""            # optional
-  unity:
-    projectPath: .
+  notifyCommand: ""
+  unity: { projectPath: . }
 ```
-
----
 
 ## 4. State machines
 
-### 4.1 Task (owned by `workreg`)
+### 4.1 Task (`workreg`)
 
-| State | Meaning |
+| State | What the agent is doing |
 |---|---|
-| `implementing` | Claimed, being implemented |
-| `blocked` | Waiting for a person or another task (includes agent questions) |
-| `awaiting-test` | Implementation complete; waiting for a round and its turn |
-| `testing` | Its agent is testing in its turn |
-| `failed` | Compile, setup, the agent's own test or the human requires fixes |
-| `awaiting-approval` | The agent's test passed; waiting for a human |
+| `implementing` | Writing the code |
+| `blocked` | Waiting for a person: a question, or a reason it can't continue |
+| `awaiting-test` | Done coding, waiting for the round to compile |
+| `testing` | Its turn: testing its work in the engine |
+| `failed` | Compile, setup or test failed, or the user rejected it; it has to fix it |
+| `awaiting-approval` | Tested, waiting for the user's approval |
 | `done` | Approved, committed, scope released |
-| `released` | Scope released without completion (abandoned or recovered) |
+| `released` | Scope released without completion |
 
-On GitHub, the hub labels a `blocked` task's issue `blocked`, and moves the issue to the column each added Project maps the task's state to (§6.4).
+IDs are `T<n>`. Transitions:
+- `implementing ⇄ blocked`
+- `implementing → awaiting-test → testing → {failed | awaiting-approval}`
+- `awaiting-test → failed` (compile or setup errors)
+- `awaiting-test → implementing` (readiness withdrawn)
+- `testing → awaiting-test` (emergency stop)
+- `failed → implementing`
+- `awaiting-approval → {done | failed}`
+- anything except `done` and `released` → `released`
 
-Task IDs are `T` followed by a number (`T1`, `T2`, …).
+Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope until `done` or `released`.
 
-Transitions: `implementing ⇄ blocked`, `implementing → awaiting-test → testing → {failed | awaiting-approval}`, `awaiting-test → failed` (compile or setup errors), `awaiting-test → implementing` (readiness withdrawn), `testing → awaiting-test` (emergency stop, §5.4), `failed → implementing`, `awaiting-approval → {done | failed}`, and any state except `done` and `released` `→ released`. Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope until `done` or `released`.
+### 4.2 Agent activity (`workreg`, display only)
 
-### 4.2 Round (owned by `validator`)
+`working`, `idle`, `needs-input` (a permission prompt or question in the agent's own UI), `gone` (the session ended), or `unknown`. It comes from the activity hooks (§6.4) and never drives coordination. What CFAS says an agent is doing combines its task state with its activity, so an agent that asks, waits on a prompt or has ended is never shown as just `implementing`.
 
-`open → [waiting-run] → compiling → setup → turns → closed`. Any state can move to `aborted`. `waiting-run` happens only under user priority (§5.4). Only one round is active at a time.
+### 4.3 Round and engine (`validator`)
 
-### 4.3 Engine (owned by `validator`)
-
-- **Priority setting:** `user` | `agents`. It is persisted and changed with `validator priority` or from the hub.
-- **Lock:** `idle` | `round:<id>`. Only `validator` takes it. The current turn is part of the round.
-
-### 4.4 Agent activity (observed by `hub`, display only)
-
-`working`, `idle`, `needs-input` (a permission prompt or question in the agent's UI), `unknown` or `gone` (the agent ended). It comes from activity hooks, and from the runtime for agents it hosts (§6.6). It is used only for dashboards and metrics and never drives coordination.
-
----
+- **Round:** `open → [waiting-run] → compiling → setup → turns → closed`; any state can go to `aborted`. `waiting-run` happens only under user priority. One round at a time.
+- **Engine:** the priority is `user` or `agents` (persisted); the lock is `idle` or `round:<id>`.
 
 ## 5. Workflow and policies
 
-### 5.1 Agent workflow
+### 5.1 Agent workflow (the policy; the skill and templates are generated from it)
 
-This is the shared policy. CLAUDE.md, AGENTS.md and the `cfas` skill are generated from it.
-
-0. **At the start of every turn on a task,** run `cfas register` (it returns your existing ID if you have one) and `workreg list --mine` to pick up any rejection or answer that arrived while you were not waiting.
-1. **Read the issue**: `gh issue view <N>`, including the acceptance criteria and "How to test".
-2. **Claim it**: `workreg claim --issue N --systems ... [--paths ...]`. Exit code 2 means a conflict: stop, report it with `workreg blocker`, and do not work around it.
-3. **Implement the whole task.** Run `workreg scope add` before touching any path outside your scope.
-   - Code: edit source files on disk.
-   - Scenes, prefabs, ScriptableObjects and other assets: never hand-edit their YAML. Write an idempotent setup script instead (§5.6).
-   - Outside your turn, engine commands are **read-only** (for Unity: `unity status`, `unity command editor status`, `unity command` (listing), and `unity command script eval` for read-only inspection).
-   - Never switch, rebase, stash, reset, commit or push in git.
-4. **Self-check statically.** Read every API you call, check references, leave no TODOs and cover every acceptance criterion. Write tests only when the acceptance criteria ask for them.
-5. **Describe and declare ready:**
-   ```
-   workreg describe T --type feat --summary "Add dash ability" --notes "- Dash on Shift\n- 0.5s cooldown"
-   validator ready T [--setup AgentScripts/<issue>/Setup.cs:Setup.Run]
-   ```
-6. **Wait** with `workreg wait T` (§5.7).
-7. **When the wait returns,** act on its `reason`:
-   - `testing`: it is your turn; test your own behaviour (§5.6), then end the turn with `validator done T --passed|--failed --report "..." [--evidence <files>]`. After a failed turn, fix and declare ready again; after a passed turn, wait again for approval.
-   - `failed`: read `validator result T` (compile or setup errors) or the rejection feedback, fix only what is reported, and declare ready again. Once the retry budget is used up, add `--reason` to `ready` (§5.9).
-   - `answered`: continue. `done` or `released`: stop.
-8. **Questions** go through `workreg blocker T --question "..."`, then wait the same way.
-9. **Never commit or release yourself.** A human approves the task, and approval commits it (§5.8).
+0. At the start of every turn on a task: `cfas register`, then `workreg list --mine` to pick up any rejection or answer.
+1. Read the issue the user gave you (`gh issue view <N>`, or the task text).
+2. Claim: `workreg claim --issue N --systems ... [--paths ...]`. Exit code 2 is a conflict: report it with `workreg blocker` and don't work around it.
+3. Implement the whole task. Run `workreg scope add` before touching paths outside the scope.
+   - Never hand-edit scene, prefab or asset YAML: write an idempotent setup script (§5.6).
+   - Outside your turn, engine commands are read-only (`unity status`, `editor status`, listing, read-only `script eval`).
+   - Never switch, rebase, stash, reset, commit or push.
+4. Self-check statically, and cover every acceptance criterion.
+5. Describe and declare ready: `workreg describe T --type --summary --notes`, then `validator ready T [--setup <file>:<entry>]`.
+6. Wait: `workreg wait T` (§5.7).
+7. Act on the wait's `reason`:
+   - `testing`: test your own behaviour, then `validator done T --passed|--failed --report "..." [--evidence ...]`. After a passed turn, tell the user in one short message what was done and tested, the diff size, and that they can run `/approve` or `/reject <what to fix>`; then wait again.
+   - `failed`: read `validator result T` or the feedback, fix only that, and declare ready again.
+   - `answered`: continue.
+   - `done` or `released`: stop.
+8. Questions: run `workreg blocker T --question "..."`, ask the question in your conversation, and end your turn. The user's reply continues you.
+9. Never commit or release yourself.
 
 ### 5.2 Scopes and conflicts (`workreg`)
 
-- A scope is a set of path globs, each with a mode: `write`, `exclusive` or `read`. Systems expand to globs through `cfas.yaml`. `.meta` files follow their asset, paths that match `exclusive` patterns are always exclusive, and paths compare case-insensitively.
-- **Conflict rules:** two `write` globs that overlap conflict. `exclusive` conflicts with any write. `read` never conflicts; overlapping holders are only shown as watchers. Globs are treated as overlapping if the literal prefix of one is a prefix of the other's. This is conservative, and false positives are acceptable.
-- Claims and scope additions are atomic (one SQLite transaction). A conflict returns exit code 2 with the holders and their issues. A human resolves it by overriding (`--force`), waiting or re-splitting the issue.
-- **Human-only actions:** only `human:` participants may force a claim or scope change, answer a question, approve, reject or recover a task; `workreg` refuses these from agents and services.
-- **Scope audit**, which runs on `describe` and is also available as `workreg audit`: changed files from `git status` are matched against active scopes. Files changed in another task's scope are reported as conflicts. Unowned changed files are attributed using the PostToolUse edit records (§6.5) where they exist; otherwise they are reported as "unattributed".
-- **Owner of a path:** the task whose write scope contains it. Write scopes cannot overlap, so a path has at most one owner (`workreg owner <path>`).
-- **Write-holds** are generic: any client can place a hold on a set of paths with a reason, a time limit and a list of exempt tasks. `workreg hold-check <path>`, which agent hooks call, refuses a write to a held path unless the path's owner is exempt; a path no task owns is refused while held. `validator` is the client that uses holds (§5.3).
-- **Stale claims:** a claim is flagged when nothing has changed in its scope for `staleAfterHours` (no state change and no file mtime change). A human recovers stale claims with `workreg recover`.
-- **Releasing an unfinished task** reverts its changed files by default; the human can choose to keep them.
+- A scope is path globs, each with a mode `write`, `exclusive` or `read`. Systems expand through `cfas.yaml`. `.meta` files follow their asset; `exclusive` patterns are always exclusive; paths compare case-insensitively.
+- Two `write` globs that overlap conflict, and `exclusive` conflicts with any write. Globs overlap when the literal prefix of one is a prefix of the other's, which is conservative.
+- Claims and scope changes are atomic. A conflict returns exit code 2 with the holders.
+- Only `human:` participants may force a claim or scope change, answer, approve, reject or recover.
+- **Audit** (on `describe`, and `workreg audit`): changed files from `git status` are matched to scopes. Files in another task's scope are conflicts; unowned files are attributed through the edit records (§6.4) or reported as "unattributed".
+- **Owner of a path:** the task whose write scope contains it (`workreg owner <path>`).
+- **Write-holds:** a hold on paths with a reason, a time limit and exempt tasks. `workreg hold-check <path>` refuses a held write unless the path's owner is exempt.
+- **Stale claims:** a claim is flagged after `staleAfterHours` with no change; a human runs `workreg recover`.
+- Releasing an unfinished task reverts its changed files unless kept.
 
 ### 5.3 Rounds and write-hold (`validator`)
 
-When the engine compiles, it sees every file on disk. So a round compiles only when no member has unfinished work.
+- A round opens when a task declares ready and none is open; after a round closes, the next opens if any task is `awaiting-test`.
+- **Membership is fixed at opening:** every task in `implementing`, `blocked`, `failed` or `awaiting-test` whose write scope touches `roots`. Released members leave.
+- **Barrier:** the round compiles only when every member is `awaiting-test`. There is no timeout; after `attentionAfterMinutes`, an attention event names who it waits for.
+- **Write-hold:** on opening, `validator` holds `roots`, exempting the members, until setup is done. A task claimed later belongs to the next round.
 
-- A round **opens** when a task declares ready and no round is open. When a round closes, the next one opens at once if any task is `awaiting-test`.
-- **Membership is fixed when the round opens.** Members are every `workreg` task in `implementing`, `blocked`, `failed` or `awaiting-test` whose write scope touches `roots`. Members that release leave the round.
-- **Barrier:** the round compiles only when every member is `awaiting-test`. There is no timeout. After `attentionAfterMinutes`, an attention event names the members still being waited for; a human may wait, answer a question or release a task.
-- **Write-hold:** when the round opens, `validator` places a hold on `roots` that exempts the round's members. A task claimed after that may read and plan, but may not write there until the round has compiled and run its setup scripts. It belongs to the next round. The hold is enforced by a PreToolUse hook in both Claude Code and Codex (§6.5).
+### 5.4 Priority (`validator`)
 
-### 5.4 Priority and engine access (`validator`)
-
-There is a single setting, `priority`. Change it with `validator priority user|agents` or with the switch in the hub.
-
-| | **`user` priority** | **`agents` priority** (default) |
+| | `user` | `agents` (default) |
 |---|---|---|
-| Use when | You are doing something in the engine that must not be interrupted | You are working on other things (art, sound, design) or are away |
-| When the barrier is met | The round waits in `waiting-run` and emits **one** attention event ("Round 12: 3 tasks ready"). Nothing runs until a human runs `validator round run` or clicks "Run now" in the hub | It starts after a `noticeSeconds` heads-up event, even if you are using the engine (for Unity: recompile, Play Mode and domain reload will happen) |
-| Your engine | Never touched by automation | Used by `validator` and by agents in their turns while the round runs |
+| When the barrier is met | The round waits in `waiting-run` with one attention event until the user runs it | Starts after a `noticeSeconds` heads-up, even if you are using the engine |
+| Your engine | Never touched by automation | Used by `validator` and by agents in their turns |
 
-Applies to both modes:
-- **Switching to `user` during a round:** the round stops at the next safe boundary (after setup or between turns). Members that have not had their turn go back to `awaiting-test`.
-- **Emergency stop** (`validator round abort --now`): ends the current turn, has the engine stop what the turn started (§6.3), releases the lock and returns members that have not finished a turn to `awaiting-test`.
-- **Before each round:** the engine's pre-round check runs (§6.3). A problem it reports (unreachable, a modal dialog, a setting that would import unfinished work) makes the round wait or abort with an attention event naming it.
-- **Engine not reachable:** the round is aborted with an attention event; a human fixes it. Rule: never restart the engine while a round is open.
-- `validator` never kills or restarts the engine.
+- Switching to `user` mid-round stops at the next safe boundary; members without a turn go back to `awaiting-test`.
+- **Emergency stop:** ends the turn, stops what it started, releases the lock, and returns the unfinished members to `awaiting-test`.
+- **Before each round** the engine check runs; a problem (unreachable, dialog, auto-refresh on) makes the round wait or abort with an attention event. `validator` never kills or restarts the engine.
 
 ### 5.5 Compilation (`validator`)
 
-1. Take the lock (`round:R`) according to §5.4.
-2. Ask the engine to compile (§6.3). The engine picks up every changed file under `roots`, including scenes and assets.
-3. Read the result: failed or not, and each error with its file path, line, column and message.
-4. Attribute each error by its file path to the owner of that scope, which `validator` looks up in `workreg`. Errors with no owner emit an attention event and go to all members.
-5. On failure: each owner gets only its own errors (at most `maxDiagnosticLinesPerTask` lines, with the full output saved to disk), and its task is moved to `failed` in `workreg`. The other members stay `awaiting-test` and are not woken. The round closes (§5.3).
-
-Known consequence: if a human compiles by hand in the engine, it also imports agents' unfinished code. This is accepted.
+1. Take the lock per §5.4.
+2. Compile, which picks up every changed file under `roots`.
+3. Read the errors (path, line, column, message).
+4. Attribute each error to the owner of its path through `workreg`. Unowned errors raise an attention event and go to all members.
+5. On failure: each owner gets only its own errors (at most `maxDiagnosticLinesPerTask`; the full output is saved) and moves to `failed`. Others stay `awaiting-test`. The round closes.
 
 ### 5.6 Setup scripts and turns (`validator`)
 
-- **Setup scripts** are how agents change scenes, prefabs and assets persistently without touching their files by hand. For Unity, a script is a static C# entry point in `AgentScripts/<issue>/` (outside `Assets/`, so writing it triggers no import). After the compile, `validator` runs each member's script through the engine, one at a time. A script may use the newly compiled types and must save what it changes. Scripts must be **idempotent**, because a round can rerun them. The assets they modify must be in the task's exclusive scope. A failing script fails only its own task. Scripts are committed together with their task.
-- After setup, `validator` lifts the round's write-hold in `workreg`.
-- **Turns** go one at a time, in the order the members declared ready. `validator` moves the task to `testing` in `workreg`, which wakes its agent with `testing`.
-- **During its turn** an agent tests only its own task's behaviour. It may use any engine command and change anything live (for Unity: `script eval`, method reload, inspector values, Play Mode, MPPM scenarios, profiling, screenshots), but it never recompiles or refreshes assets. It starts and stops Play Mode itself. Unsaved changes are discarded when the turn ends; anything meant to persist goes into code or a setup script.
-- **A turn ends** with `validator done T --passed|--failed --report "..." [--evidence <files>]`. `validator` stores the report and evidence and moves the task to `awaiting-approval` or `failed`. A turn that exceeds `turn.maxMinutes` ends as failed.
-- **Between turns** the engine cleans up (§6.3): for Unity it stops Play Mode and any MPPM scenario, discards unsaved scene changes and reopens the scene that was open before the turn.
-- **After its turn** an agent may keep working. Its edits are not compiled until the next round.
+- **Setup scripts** change scenes, prefabs and assets persistently. For Unity, a script is a static C# entry point in `AgentScripts/<issue>/`, outside `Assets/`. They run one at a time after compiling, must be idempotent, may only touch the task's exclusive scope, and are committed with the task. A failing script fails only its task. Afterwards the write-hold is lifted.
+- **Turns** go one at a time in ready order. `validator` moves the task to `testing`, which wakes its agent.
+- In its turn, the agent tests only its own task. It may use any engine command except recompile and asset refresh, and starts and stops Play Mode itself. Unsaved changes are discarded afterwards.
+- A turn ends with `validator done`, or as failed after `turn.maxMinutes`.
+- Between turns the engine cleans up: stop Play Mode and scenarios, discard unsaved scene changes, reopen the prior scene.
 - The round closes after the last turn.
 
 ### 5.7 Waiting (`workreg`)
 
-An agent uses credits only while it is taking a turn of its CLI. After declaring ready or asking a question, it waits with **`workreg wait T`**. That command holds a long-poll connection to `workreg` (`GET /tasks/:id/wait`) and reconnects on its own if the service restarts. It returns compact JSON `{reason, next}` as soon as the task needs its agent:
+`workreg wait T` holds a long-poll (`GET /tasks/:id/wait`), reconnects if the service restarts, and returns `{reason, next}` when the task needs its agent:
 
 | `reason` | Trigger | `next` |
 |---|---|---|
-| `testing` | The task moved to `testing` (set by `validator`) | What to test: the issue's "How to test" |
-| `failed` | Compile or setup errors (set by `validator`), or a human rejected the task | `validator result T` or the feedback text |
-| `answered` | Someone other than the owner unblocked the task, usually answering its question | The answer text, or that it may continue |
-| `done` / `released` | Approved and committed, or released | Stop |
+| `testing` | Moved to `testing` | What to test |
+| `failed` | Compile or setup errors, or a rejection | `validator result T`, or the feedback |
+| `answered` | Unblocked by someone else | The answer |
+| `done` / `released` | Approved, or released | Stop |
 
-The agent starts `workreg wait T` and ends its turn while it runs, so waiting costs nothing; the agent takes one short turn when the wait returns. This covers the whole task lifetime, including turns, approval and rejection.
-- **Claude Code:** the agent starts the wait as a background command (`run_in_background`). Claude Code wakes the agent when the command exits.
-- **Codex:** a command keeps running after the turn ends, but its exit does not wake the agent. So when `CODEX_THREAD_ID` is set, `workreg wait` itself wakes the agent on return with `codex queue --thread <id> --message <result>`.
+- **Claude Code:** the agent runs the wait as a background command and ends its turn; Claude Code wakes it when the command exits.
+- **Codex:** when `CODEX_THREAD_ID` is set, `workreg wait` wakes the agent on return with `codex queue --thread <id> --message <result>`.
 
-`validator` never contacts agents: it only changes task state in `workreg`, and `workreg wait` returns because of that change. Waking never goes through a runtime, so it works the same with or without Herdr.
+`validator` never contacts agents: it changes task state, and the wait returns.
 
 ### 5.8 Approval and commits (`workreg`)
 
-- In `awaiting-approval`, a human reviews the task: the diff of its files, the agent's summary and notes, and its turn report and evidence (in the hub's review view, by asking the agent, or with `workreg show T` + `validator result T` in a shell), then approves or rejects from the hub or a shell. Several tasks can be approved at once from a shell.
-- **Approve** (`workreg approve T`, or the hub button that calls it): `workreg` stages exactly the task's changed files (pathspec from the scope audit), commits with the standard message below, and releases the scope (`done`). Commits run one at a time.
-- **Reject** (`workreg reject T --feedback "..."`): the task becomes `failed`, and the agent's `workreg wait` returns with the feedback.
-- Human-owned tasks may use the same flow, or the human commits by hand.
-- **Push** is done by a human at any time. **Pull** happens only when no round is compiling or in turns (`validator status`). Git refuses changes that would overwrite dirty files, and the next round compiles what was pulled.
-
-**Commit message format**, built by `workreg` from `describe` and approval data, so that no model call is needed:
+- The agent tells the user its task passed its test (§5.1 step 7). The user reviews it in the conversation, or with `cfas review <agent>` (diff, summary, turn report).
+- **In the agent's session** the user runs the `/approve` or `/reject <feedback>` command. These are real commands that agent-kit installs in Claude Code and Codex. Submitting one fires the agent-kit `UserPromptSubmit` hook, which calls workreg as the human owner and stops the command from reaching the model, so the model never approves its own work.
+- From any terminal: `cfas approve <agent|task>…`, `cfas reject <agent|task> "<feedback>"`.
+- **Approve** stages exactly the task's changed files, commits with the message below, and releases the scope (`done`). Commits run one at a time.
+- **Reject** makes the task `failed`, and its wait returns with the feedback.
+- The user pushes and pulls; pulling happens only when no round is compiling or in turns.
 
 ```
 <type>(<system>): <summary> (#<issue>)
@@ -362,318 +268,166 @@ The agent starts `workreg wait T` and ends its turn while it runs, so waiting co
 Issue: #<issue>
 Task: <task-id>
 Agent: <participant-id>
-Tested: <test reference passed by validator>
+Tested: <test reference from validator>
 Approved-by: <human-participant-id>
 ```
 
-- `type` is one of `workreg.commit.types`.
-- `system` is the task's primary system; a task claimed only by paths has none, and its subject omits `(<system>)`.
-- `summary` is imperative and at most 72 characters (`describe` rejects longer ones).
-- The test reference is an opaque string that `validator` attaches when it moves the task to `awaiting-approval` (e.g. `round 12, turn 2`). `workreg` does not interpret it.
+`type` comes from `workreg.commit.types`. `(<system>)` is omitted for a task without one. The summary is imperative and at most 72 characters.
 
-### 5.9 Retry budget and credit rules (`validator`)
+### 5.9 Retry budget (`validator`)
 
-- Failed compiles, setup scripts and turns count against a task. After `maxFailedRoundsPerTask` failures, `ready` requires `--reason` (what changed and why it should pass now). At twice the budget, `validator` moves the task to `blocked` with a question for a human.
-- Agents receive compact, task-specific diagnostics only. Full logs stay on disk.
-- No LLM is used anywhere in coordination, and there are no polling loops.
+Failed compiles, setups and turns count against a task. After `maxFailedRoundsPerTask` failures, `ready` needs `--reason`; at twice that, the task moves to `blocked` with a question for the user. Agents get compact, task-specific diagnostics; full logs stay on disk.
 
 ### 5.10 Questions (`workreg`)
 
-`workreg blocker T --question "..."` moves the task to `blocked` and emits an attention event. `workreg unblock T --answer "..."` (CLI or hub) returns it to `implementing`, and the agent's wait returns with `answered`.
+- `workreg blocker T --question` moves the task to `blocked` with an attention event, so CFAS shows that the agent asked.
+- The agent asks in its own conversation and ends its turn.
+- The user replies there as usual. The `UserPromptSubmit` hook sees a user reply to a blocked task and unblocks it (`implementing`), and the reply itself continues the agent.
+- From any terminal: `cfas answer <agent|task> "<answer>"`, which unblocks the task and makes its wait return `answered`.
 
----
+## 6. Interfaces
 
-## 6. Component specifications
-
-Behaviour is defined in §4–§5. This section lists only the interfaces.
-
-### 6.1 `workreg`
+### 6.1 `workreg` (built, except names and activity)
 
 | CLI | REST |
 |---|---|
 | `serve` | — |
-| — (called by `cfas register` / `unregister`) | `POST /participants` (kind + agent session or shell), `DELETE /participants/:id/binding`, `GET /participants`, `GET /participants/resolve?agentSession=` |
-| `list [--active] [--mine]` / `show T` | `GET /projects`, `GET /tasks?active=1`, `GET /tasks/:id` |
+| (`cfas register`/`unregister`) | `POST /participants`, `DELETE /participants/:id/binding`, `GET /participants`, `GET /participants/resolve?agentSession=` |
+| `activity <event>` (hooks) | `POST /participants/:id/activity` |
+| `list [--active] [--mine]`, `show T` | `GET /tasks`, `GET /tasks/:id` |
 | `claim --issue N --systems/--paths [--mode] [--force]` | `POST /tasks` |
-| `conflicts --systems/--paths` (dry run) | `POST /conflicts/check` |
-| `scope add T --systems/--paths [--force]` / `scope remove T <glob>...` | `PATCH /tasks/:id/scope` |
-| `status T <state> [--note] [--ref]` | `PATCH /tasks/:id/state` |
-| `describe T --type --summary --notes` | `PUT /tasks/:id/commit-info` |
-| `wait T` | `GET /tasks/:id/wait` (long-poll) |
-| `blocker T --reason\|--question` / `unblock T [--answer]` | `POST /tasks/:id/blocker`, `DELETE /tasks/:id/blocker` |
-| `audit [T]` | `GET /audit` |
-| `owner <path>` | `GET /owners?path=` |
-| `record-edit <path>` (PostToolUse hook) | `POST /edits` |
-| `hold-check <path>` | `GET /holds/check?path=`; `GET /holds`, `POST /holds`, `DELETE /holds/:id` |
-| `approve T…` / `reject T --feedback` | `POST /tasks/:id/approve`, `POST /tasks/:id/reject` |
-| `release T [--keep-files]` / `recover T --to <id>\|--release` | `POST /tasks/:id/release`, `POST /tasks/:id/recover` |
+| `conflicts` | `POST /conflicts/check` |
+| `scope add\|remove` | `PATCH /tasks/:id/scope` |
+| `status T <state>` | `PATCH /tasks/:id/state` |
+| `describe T` | `PUT /tasks/:id/commit-info` |
+| `wait T` | `GET /tasks/:id/wait` |
+| `blocker` / `unblock` | `POST` / `DELETE /tasks/:id/blocker` |
+| `audit`, `owner <path>` | `GET /audit`, `GET /owners?path=` |
+| `record-edit <path>` (hook) | `POST /edits` |
+| `hold-check <path>` | `GET /holds/check`; `GET`/`POST /holds`, `DELETE /holds/:id` |
+| `approve`, `reject`, `release`, `recover` | `POST /tasks/:id/{approve,reject,release,recover}` |
 | `history [T]` | `GET /tasks/:id/history`, `GET /events` |
-
-An agent session is stored as `<kind>/<session-id>` (e.g. `claude/246d…`). Participant registration and unbinding emit events, so the hub sees agents join and leave.
 
 ### 6.2 `validator`
 
 | CLI | REST |
 |---|---|
 | `serve [--engine unity\|fake]` | — |
-| `ready T [--setup] [--reason]` / `cancel T` | `POST /tasks/:task/ready`, `DELETE /tasks/:task/ready` |
+| `ready T [--setup] [--reason]`, `cancel T` | `POST` / `DELETE /tasks/:task/ready` |
 | `done T --passed\|--failed --report [--evidence]` | `POST /turns/current/done` |
-| `turn end` (human; ends the current turn as failed) | `POST /turns/current/end` |
-| `result T [--full]` | `GET /tasks/:task/result` (compile and setup errors, turn report) |
-| `turn-check <command>` | `GET /turns/check?participant=&command=` (for hooks) |
-| `status` | `GET /status` (round, members and readiness, who the barrier waits for, current turn and queue, lock, priority, engine health) |
+| `turn end` (human) | `POST /turns/current/end` |
+| `result T [--full]` | `GET /tasks/:task/result` |
+| `turn-check <command>` (hook) | `GET /turns/check?participant=&command=` |
+| `status` | `GET /status`: round, members and readiness, who the barrier waits for, current turn and queue, lock, priority, engine health |
 | `priority user\|agents` | `PUT /priority` |
 | `round show\|run\|abort [--now]` | `GET /rounds/current`, `POST /rounds/current/{run,abort}` |
 | `history` | `GET /rounds`, `GET /events` |
 | — | `GET /evidence/:file` |
 
-`--engine` overrides `validator.engine` in `cfas.yaml`.
-
-### 6.3 Engines (`validator` adapters)
-
-An engine adapter is a Go package in `validator/internal/engine/` implementing one interface; `validator.engine` picks it. Adding an engine (Godot, Unreal, a plain `dotnet build`) means adding an adapter and its `cfas.yaml` subsection; the round, barrier and turn logic does not change.
+### 6.3 Engine adapters (`validator/internal/engine/`)
 
 | Operation | Used by | Returns |
 |---|---|---|
-| `Check` | Pre-round check (§5.4) | reachable or not; a blocking dialog (title, message, buttons); settings that break batching |
+| `Check` | Pre-round check | Reachable or not; a blocking dialog; settings that break batching |
 | `Prepare` | Before each round | error |
-| `Compile` | §5.5 | failed or not; errors with path, line, column, message; full output |
-| `RunSetup(file, entry)` | §5.6 | error with message |
-| `CleanupTurn` | Between turns (§5.6) | error |
-| `Stop` | Emergency stop (§5.4) | error |
-| `Classify(command)` | `turn-check` (§6.5) | `read-only` \| `driving` \| `forbidden` |
+| `Compile` | §5.5 | Failed or not; errors with path, line, column, message; full output |
+| `RunSetup(file, entry)` | §5.6 | error |
+| `CleanupTurn` | Between turns | error |
+| `Stop` | Emergency stop | error |
+| `Classify(command)` | `turn-check` | `read-only` \| `driving` \| `forbidden` |
 
-**`fake`:** a simulator with configurable compile errors, setup results, cleanup, dialogs and delays, so that `validator` and the hub can be developed and tested without an engine.
+**`fake`:** a simulator with configurable errors, setup results, dialogs and delays, for tests.
 
-**`unity`:** verified with Unity CLI 1.1.0 and Pipeline 1.0.1; details and timings in `docs/findings/unity.md`.
+**`unity`** (verified in `docs/findings/unity.md`):
 
-| Operation | Command | Behaviour |
-|---|---|---|
-| `Check` | `editor status`, `unity status` | Dialog: exit 18 with title, message and buttons; the CLI cannot click dialogs. Safe Mode: only seen as "running, server unreachable" (`STATUS_PIPELINE_LOAD_PENDING`). `autoRefresh` not `disabled` is reported, since auto-refresh would import unfinished work |
-| `Prepare` | `editor set_auto_tick --enabled true` | Needed when the Editor is not focused; survives domain reloads, not restarts |
-| `Compile` | `script recompile`, then poll `script recompile_status` until `completed` or `up_to_date` | Connection errors during the domain reload are expected. Read `failed` and the `errors` array (`path(line,col): error ...`), not `compilationFailed`, which can lag. Refreshes the whole Asset Database, so changed scenes and assets are imported too; 10–16 s for a change |
-| Auto-refresh off | Auto Refresh preference (`kAutoRefreshMode` = 0), read as `editor status` `autoRefresh` | Holds across reloads and restarts |
-| `RunSetup` | `script run --file --entry` | Sees newly compiled types; saves scenes and prefabs |
-| `CleanupTurn` | `editor.playmode stop`, `editor.playmode stop_scenario`, reopen the scene with `script eval` | Unsaved scene changes stay in memory until the scene is reopened from disk |
-| `Stop` | as `CleanupTurn` | Leaves the Editor usable |
-| `Classify` | `unity status`, `editor status`, listing and `script eval` are read-only; `script recompile` and asset refresh are forbidden; everything else drives the Editor | — |
-| Concurrency | — | Commands run one at a time; read-only calls answer during rounds; an agent's `test run` in its own turn is allowed |
-
-### 6.4 `hub`
-
-- **The hub server holds all behaviour; clients are presentation only.** Every human action in a client is one hub API call. The hub serves the built `hub-web`, so `cfas up` gives one URL. A native client (Tauri) can be added later without changing the server.
-- **Server stack:** Go (§3.6), `go-github` for issues and Projects (GitHub's REST API covers Projects v2), SQLite, a WebSocket library for pushed events.
-- **Web client stack (`hub-web`):** React + Vite + Blueprint.js, TanStack Query. Its interface follows `HUB-UI-PLAN.md`; page and view choices are client state and never reach the server.
-- **Features:**
-  - **Agents:** every registered participant (from `workreg`), with its activity (§4.4), its current task and, where a runtime hosts it, its place there. Activity comes from the activity hooks (§6.5) for every agent, and from the runtime for agents it hosts, which wins.
-  - **Settings:** stored in the hub's database and changed from the Settings page: the owner's `human:` ID (also `hub serve --owner`) and the runtime (`none` or `herdr`, with Herdr's session name).
-  - **Work tab:** the hub's `/workreg/...` operations, one per human `workreg` CLI command. Each makes one call to the `workreg` endpoint at the same path, as the signed-in user where `workreg` needs a participant, and returns its answer unchanged. Agent and hook endpoints (`wait`, `record-edit`, `hold-check`, placing and lifting holds, registration) have no hub operation.
-  - **Approval:** Approve and Reject call `workreg` as the signed-in user, from the Agents page, the Work tab and the review view.
-  - **Task assignment:** assign an issue to a new agent (Claude Code or Codex) or to an idle one. The first prompt is one line: *"Work on issue #N following CLAUDE.md/AGENTS.md."* This and nothing else is the text the hub ever sends an agent.
-    - **With a runtime that can start agents** (Herdr), the hub starts the agent in the game repo through it, Codex with `--sandbox danger-full-access` (inside its sandbox neither `unity` nor `codex queue` works without an approval prompt), with the prompt as the CLI's first-prompt argument, since one-time prompts take the first keystrokes typed (`docs/findings/agents.md`). An idle agent gets the prompt through the runtime.
-    - **Without one,** the hub shows the command line to run in a terminal (`claude "Work on issue #N following CLAUDE.md"`, or the Codex equivalent) and, for an idle agent, the prompt to paste.
-    - The hub records the assignment (issue, agent kind, runtime place) and links it to the participant once that agent registers. An agent is idle when it is registered, the task for the issue the hub last assigned it (same issue, owned by its participant) is `done` or `released`, and its activity is `idle`. Agents the hub never assigned an issue are never reused.
-  - **GitHub:** the game repo's `origin` repository, and the GitHub Projects added to the hub, chosen from those GitHub lists for the user and their organizations. The hub works with none. It authenticates with the `gh` token (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, with the `project` scope), so its GitHub changes appear as that user. It reads, creates and edits issues and their column in a Project.
-    - **Columns:** each added Project has its own settings in the hub's database: the single-select field that holds its columns, and for each task state the column (option ID) its issues move to. A state not mapped leaves the column alone; nothing is matched by name.
-    - **Sync:** the hub follows `workreg` events from a cursor it saves after each applied batch, reads each changed task, sets or clears its issue's `blocked` label, and moves the issue to the mapped column in every added Project that holds it; it never adds an issue to a Project. Writes set the current state, so replaying events is harmless; after a restart it resumes from the cursor. A column edited on GitHub is overwritten at the task's next event; of two tasks on one issue, the one changed last decides. A mapping changed in the hub applies from each task's next event. A mapped field or column deleted on GitHub stops the sync, with an error naming the Project, until the mapping is fixed.
-    - **Completion comment:** when a task is `done`, the hub comments once on its issue (owner, task, short commit hash, summary), marked so a replay does not repeat it. It does not close the issue; a Project workflow can.
-  - **Interface:** the pages defined in `HUB-UI-PLAN.md`.
-  - **Remote access.**
-- **Server modules:** `runtime` (interface, `none`, `herdr`), `activity`, `github`, `services` (typed clients + SSE fan-in), `metrics`, `auth`.
-- **Client transport:** REST for queries and commands, plus one WebSocket for pushed events, both described in `contracts/hub.openapi.yaml`.
-- **Auth:** in local mode the hub binds to localhost and needs no login; the signed-in user is the owner, whose `human:` participant ID is a hub setting. In remote mode, Tailscale Serve proxies the hub and the user comes from the `Tailscale-User-Login` header, checked against an allowlist. Roles are `owner`, `collaborator` (issues, assignment, approvals) and `viewer`. Assigning, approvals and engine controls need `owner` or `collaborator`.
-
-### 6.5 `agent-kit`
-
-- `policy.md` holds the §5.1 text and is the single source.
-- The CLAUDE.md/AGENTS.md templates and the `cfas` skill (registration, `workreg`, later `validator`) are generated from it, with the waiting method per CLI (§5.7).
-- Coordination hooks, in both Claude Code and Codex (the human trusts each Codex hook once with `/hooks`). Each resolves the payload's `session_id` (§3.6) and does nothing for an unregistered session:
-  - PreToolUse on file writes (Claude Code `Write|Edit|MultiEdit|NotebookEdit`, Codex `apply_patch`) → `workreg hold-check`. Writes made through shell commands are not caught; the scope audit (§5.2) reports them.
-  - PreToolUse on shell commands that call the engine → `validator turn-check`: read-only commands are always allowed, engine-driving commands only during the agent's own turn, and forbidden commands never (§6.3 `Classify`).
-  - PostToolUse → `workreg record-edit`, which records edited paths with the participant.
-- Activity hooks (to the hub, display only): Claude Code `UserPromptSubmit`/`PreToolUse` → working, `Stop` → idle, `Notification` → needs-input, `SessionEnd` → gone; Codex the same events it has (no `Notification`). They post to `POST hub /api/agent-events` and do nothing if the hub is not reachable or the session is unregistered.
-- Claude Code permission rules deny the forbidden git commands from §5.1 and `unity` recompile commands with infix wildcards (`Bash(unity *script recompile*)`), and deny the PowerShell tool, so Bash is the only shell.
-- **Install script** (`cfas init <game repo>`): onboards a game repo by writing the files in §3.3 (`cfas.yaml` from a template, leaving only the systems map to fill in) and creating the GitHub labels and Project fields (§7). It lists what only the human can do: trusting the folder in Claude Code and Codex, trusting the Codex hooks, and, with Herdr, `herdr integration install claude` and `codex`, trusting Herdr's Codex hook with `/hooks`, and having `claude` and `codex` on the Windows `PATH`, since Herdr starts them from Windows PowerShell.
-
-### 6.6 Runtimes (`hub` adapters)
-
-A runtime hosts agents in terminals. The hub uses at most one, chosen in Settings; `none` is the default and needs nothing installed. An adapter is a Go package in `hub/internal/runtime/` implementing:
-
-| Operation | Returns | `none` | `herdr` |
-|---|---|---|---|
-| `Agents` | the agents it hosts: agent session, place, activity | empty | `agent.list` |
-| `Watch` | activity changes | — | `events.subscribe` |
-| `Start(kind, cwd, prompt)` | place | unsupported | below |
-| `Prompt(agent, text)` | — | unsupported | `agent.prompt` |
-| `Show(agent)` | — | unsupported | `agent.focus` |
-| `Label(agent, text)` | — | — | `pane.report_metadata` |
-
-**Herdr** (TUI server 0.9.5, Apache-2.0; reference in `docs/findings/herdr.md`):
-- **Connection:** one newline-delimited JSON request `{id, method, params}` per connection to the Herdr session's socket, a named pipe on Windows named by the socket path; `events.subscribe` keeps its connection. The socket is found as Herdr's own CLI finds it: `HERDR_SOCKET_PATH`, else the session named in Settings, else the default session. `herdr-core` (`hc`) is a separate runtime that does not share agents with the TUI and is not supported.
-- **Mapping:** `agent.list` and `agent.get` carry `agent_session.value`, the agent CLI's own session ID, reported by Herdr's integrations (`herdr integration install claude`, `codex`). The hub matches it to the participant bound to the same session (§3.6). Herdr agents that never registered are ignored.
-- **Activity:** Herdr's `working` → working, `blocked` → needs-input, `idle` and `done` → idle, `unknown` → unknown; a closed or exited pane → gone.
-- **Keeping in sync:** on connect, and after `events_lost` or a reconnect, the adapter reads `agent.list` and then subscribes to `pane.agent_detected`, `pane.exited` and `pane.closed`, and to `pane.agent_status_changed` for each pane hosting a registered agent (Herdr requires a pane ID for it), subscribing again when that set of panes changes. Events are not durable, so the snapshot is the truth. Herdr not running shows as an unreachable runtime; the hub keeps working without it.
-- **Start:** reuse the Herdr workspace labelled `cfas` (`workspace.list`), or create it with the game repo as cwd (`workspace.create`); open a tab (`tab.create`) and start the agent in its root pane with `agent.start --kind claude|codex`, passing the CLI's arguments and the first prompt after `--`.
-- **Prompt:** `agent.prompt` with the one-line assignment prompt. `agent_blocked` (the agent shows a prompt or question) is returned to the user, never answered.
-- **Label:** when a hosted participant's task changes, the hub sets the pane's `summary` token (`T12 · awaiting-test`, source `cfas`), so Herdr's sidebar shows it.
-- The adapter never sends other input and never answers an agent's prompts.
-
----
-
-## 7. GitHub configuration
-
-- **Columns:** the team's own, in any single-select field; each Project's settings in the hub map task states to them (§6.4).
-- **Fields:** Priority (P0–P3), Execution owner (Human / Claude / Codex / Any), Complexity (S / M / L).
-- **Systems:** labels `sys:<name>` (multi-valued). They seed `workreg claim --systems`.
-- **Dependencies:** GitHub's built-in "blocked by" relationships and sub-issues.
-- **Issue form** `task.yml`: Objective · Scope (systems/paths) · Requirements · Acceptance criteria (checklist) · How to test (what the agent checks in its turn) · Dependencies · Context.
-- Agent processes and runtime state stay out of GitHub.
-
----
-
-## 8. Milestones and parallel work
-
-| Milestone | Sessions | Definition of done |
-|---|---|---|
-| **M0 Ground truth** | S01–S03 | Unity CLI and agent-CLI behaviour verified; repository skeleton and contracts written. |
-| **M1 Coordinated agents** | S04–S13 | `cfas up` starts the services. A game repo is onboarded by the install script. From the hub: assign 3 issues to 3 agents, with Herdr and with no runtime; the agents register, claim, detect a deliberate overlap, report it, and wait without model calls; active work is visible live; an unregistered agent is refused. |
-| **M2 Batched testing with approval** | S14–S19 | 3 agents declare ready and wait without model calls; their changes compile together once; each agent tests its own behaviour in its turn, under both priority modes; only owners of compile or setup errors are woken with `failed`; approved tasks are committed in the standard format; everything is visible and controllable in the hub. |
-| **M3 Remote and measured** | S20–S22 | Metrics show the §1 criteria; a collaborator works remotely; one week-long trial is completed on the real game. |
-
-**Parallel work.** Each session's **Depends** line is authoritative; any sessions whose dependencies are met can run at the same time. The hub's tests use fake services and a fake Herdr, and the hub shows a missing service or runtime as unreachable, so the service and hub tracks don't block each other. Typical groups:
-- S11 ‖ S14 (after S10)
-- S12 ‖ S15
-- S16 ‖ S13
-- S17 ‖ S18
-- S20 ‖ S21
-
----
-
-## 9. Sessions
-
-Format: **Depends** · **Build** · **Done when**.
-
-### M0 — Ground truth
-
-**S01 · Unity CLI verification** — done. Results are in §5.4–§5.6 and §6.3; reference in `docs/findings/unity.md`.
-
-**S02 · Agent CLI verification** — done. Results are in §5.7 and §6.4–§6.5; reference and sample hooks in `docs/findings/`.
-
-**S03 · Contracts and Go skeletons** — done.
-
-### M1 — Coordinated agents
-
-**S04 · workreg core** — done.
-
-**S05 · workreg scopes, holds, waiting and commits** — done.
-
-**S06 · Hub foundation and UI design** — done.
-
-**S07 · Sessions and windows** — done; removed in S10.
-
-**S08 · Work tab** — done.
-
-**S09 · GitHub integration and task assignment** — done; assignment moves to runtimes in S12.
-
-**S10 · CFAS rename and hub strip** — done.
-
-**S11 · Registration and launcher** — done.
-
-**S12 · Agents page and runtimes**
-- **Depends:** S11
-- **Build:**
-  - First verify what `docs/findings/herdr.md` leaves open, and record it there: with Herdr's Codex hook trusted and `--sandbox danger-full-access`, Codex gets an `agent_session` equal to `CODEX_THREAD_ID`, and its commands see the pane's env.
-  - The runtime interface with `none` and `herdr` (§6.6), and a fake Herdr server (JSON lines over a pipe) for tests.
-  - `/api/agent-events` ingest from the activity hooks; activity per participant (§4.4).
-  - The Agents page (`HUB-UI-PLAN.md` §4); assignment from the Issues page through the runtime, or the command to run without one (§6.4); the runtime setting.
-  - The top bar's health indicators for GitHub and the runtime (`HUB-UI-PLAN.md` §2), through the hub's health.
-- **Done when:** with Herdr, assigning an issue starts Claude in a new Herdr tab, it registers and claims, its Herdr sidebar shows the task state, and the Agents page shows working, needs-input and idle within 1 s; an idle agent takes a second issue through `agent.prompt`; with runtime `none`, the same works from the shown command, with activity from hooks; stopping the hub or Herdr has no effect on any agent's work or waiting.
-
-**S13 · Agent kit v1, onboarding and coordination trial**
-- **Depends:** S05, S11, S12
-- **Build:** `policy.md`, the `cfas` skill (registration and `workreg`), CLAUDE.md/AGENTS.md templates, the coordination and activity hooks, permission rules, the waiting method per CLI, and `cfas init` (§6.5).
-- **Done when:** onboarding a game repo needs no hand edits besides its systems map and the trust steps `cfas init` lists, and M1 DoD is met with at least one Claude and one Codex agent, including one question answered while the agent waited without model calls. Registry tool calls per task are counted and recorded.
-
-### M2 — Batched testing with approval
-
-**S14 · validator core, engines and priority**
-- **Depends:** S10
-- **Build:** Go service and CLI (§6.2), with identity resolution through `workreg` (§3.6); SQLite; the engine interface with the `unity` and `fake` adapters (§6.3); engine lock, priority setting and the pre-round checks (§5.4); attention events and `notifyCommand`; `ready`/`result` with a stubbed pipeline.
-- **Done when:** against the fake engine, user priority never runs without `round run`, agent priority runs after the notice, and dialog and unreachable states produce attention events; state survives restarts; the Unity adapter's operations are each checked once against a real Editor by hand, never in automated tests.
-
-**S15 · Rounds, compilation and setup**
-- **Depends:** S05, S14
-- **Build:** round lifecycle, fixed membership read from `workreg` and the barrier (§5.3); write-holds through `workreg`; run and abort; compilation, error attribution and failure handling (§5.5); setup scripts (§5.6); task state changes through the `workreg` API only.
-- **Done when:**
-  - Fake-engine scenarios pass: the barrier waits for the last member; a task claimed after the round opens is write-held until setup ends; a compile failure attributed to one of three tasks; an unattributed error; a failing setup script fails only its task; switching to user priority mid-round.
-  - A failing task's `workreg wait` returns, and the others' do not.
-  - Against the real Editor, two tasks compile together in one round.
-
-**S16 · Turns**
-- **Depends:** S15
-- **Build:** the turn queue, waking through `workreg` state, `done` with reports and evidence, `turn-check` through the engine's `Classify`, the turn time limit, cleanup between turns, emergency stop and the retry budget (§5.6, §5.9).
-- **Done when:** three members get their turns in ready order; a scene change left unsaved in one turn is gone in the next; a turn that exceeds `turn.maxMinutes` ends as failed and the next turn starts; `turn-check` refuses engine-driving commands outside the agent's turn and recompile always; an emergency stop during Play Mode leaves the Editor usable.
-
-**S17 · Testing tab**
-- **Depends:** S08, S16
-- **Build:** the Testing page (`HUB-UI-PLAN.md` §3): the current round with members, readiness and who the barrier waits for; the current turn and queue; "end turn" and the emergency stop; compile and setup results; turn reports and the evidence viewer; history. The priority switch in the top bar and the "Run now" notification.
-- **Done when:** every human-facing `validator` action is also available in the UI, and each one maps to exactly one API call.
-
-**S18 · Review view**
-- **Depends:** S16
-- **Build:** the review view (`HUB-UI-PLAN.md` §5) for an `awaiting-approval` task: the diff of its files, summary and notes, turn report and evidence; approve (single and batch) and reject with feedback through `workreg`; grouping of attention events into a digest.
-- **Done when:** a task goes from declaring ready through its turn and approval to a correctly formatted commit and Done on GitHub, and a rejection resumes the waiting agent, with every action taken in the hub.
-
-**S19 · Agent kit v2 and testing trial**
-- **Depends:** S13, S17, S18
-- **Build:** the `validator` part of the `cfas` skill (ready, turns, `done`), the turn-check hook, setup-script guidance, policy updates.
-- **Done when:** M2 DoD is met on real issues, with at least one failed and one passed turn in each priority mode, with both Claude Code and Codex agents, and including one turn that uses an MPPM scenario.
-
-### M3 — Remote and measured
-
-**S20 · Metrics**
-- **Depends:** S19
-- **Build:** rollups from service events and agent activity, plus token and model usage per agent session from the native CLI logs. Measured:
-  - Agent active and idle time; tasks per day; task duration.
-  - Compile count and duration; round size; turn duration; engine lock time.
-  - Barrier wait, write-hold and approval wait time.
-  - Human interruptions; failure and retry rates; token usage.
-- **Done when:** each §1 success criterion is a number on the Stats page.
-
-**S21 · Remote access**
-- **Depends:** S19
-- **Build:** a Tailscale Serve setup document, identity from the header, an allowlist and roles (§6.4), and an audit log of assignments, approvals and engine controls.
-- **Done when:** a collaborator on another machine can assign an issue and approve a task, and a viewer can do neither.
-
-**S22 · End-to-end trial**
-- **Depends:** S20, S21
-- **Build:** one week of real development on the game with at least 3 agents and 2 humans, followed by tuning of `cfas.yaml` defaults and the policy text.
-- **Done when:** M3 DoD is met, and a short retrospective lists what to change next.
-
----
-
-## 10. Open questions and where they are resolved
-
-| Question | Resolved in |
+| Operation | Command |
 |---|---|
-| How are changes and compile errors attributed in a shared tree? | §5.2, tested in S05 and S15 |
-| Are barrier wait and write-hold time acceptable costs? | Measured in S20 and S22 |
-| Do MPPM clones stay free of unfinished files during a turn? | Checked in S19 |
-| Does a Codex session ID survive a resume, and does its hook see the same ID? | Yes for both CLIs (`docs/findings/agents.md`, `docs/findings/herdr.md`) |
-| Does Herdr report Codex's session ID and pass the pane's env to Codex? | Verified in S12 (Claude Code: yes, `docs/findings/herdr.md`) |
+| `Check` | `editor status`, `unity status`. A dialog exits with code 18 and its title and buttons. Auto-refresh not `disabled` is reported |
+| `Prepare` | `editor set_auto_tick --enabled true` |
+| `Compile` | `script recompile`, then poll `script recompile_status` until `completed` or `up_to_date`. Read `failed` and `errors` (`path(line,col): error ...`). Connection errors during the domain reload are expected |
+| `RunSetup` | `script run --file --entry` |
+| `CleanupTurn`, `Stop` | `editor.playmode stop`, `editor.playmode stop_scenario`, reopen the scene with `script eval` |
+| `Classify` | Read-only: `unity status`, `editor status`, listing, `script eval`. Forbidden: `script recompile`, asset refresh. Everything else drives the Editor |
 
----
+Commands run one at a time; read-only calls answer during rounds.
 
-## 11. Out of scope
+### 6.4 `agent-kit`
 
-Do not build any of these unless a demonstrated requirement is recorded in this document first:
+- `policy.md` holds §5.1. The `cfas` skill and the CLAUDE.md/AGENTS.md templates are generated from it, with the waiting method per CLI.
+- **Commands:** `/approve` and `/reject <feedback>`, installed as real commands in each CLI (Claude Code `.claude/commands/`, the Codex equivalent).
+- **Hooks** (Claude Code and Codex). Each resolves the payload's `session_id` and does nothing for an unregistered session:
+  - UserPromptSubmit → the `/approve` and `/reject` commands approve or reject the session's task, and are not passed to the model. Any other user reply to a `blocked` task unblocks it. CFAS's own wake-up messages are told apart by their form (§5.7).
+  - PreToolUse on file writes (`Write|Edit|MultiEdit|NotebookEdit`; Codex `apply_patch`) → `workreg hold-check`.
+  - PreToolUse on shell commands that call the engine → `validator turn-check`.
+  - PostToolUse on writes → `workreg record-edit`.
+  - Activity → `workreg activity`: UserPromptSubmit, PreToolUse and PostToolUse → working; Stop → idle; PermissionRequest and Notification → needs-input (Notification `idle_prompt` → idle); SessionEnd → gone.
+- **Permission rules:** deny the forbidden git commands (§5.1) and `unity` recompile (`Bash(unity *script recompile*)`), and deny the PowerShell tool.
+- **`cfas init <game repo>`** writes the files in §3.3, with `cfas.yaml` from a template so only the systems map needs filling in. It lists the human steps: trust the folder in Claude Code and Codex, trust the Codex hooks with `/hooks`, and start Codex with `--sandbox danger-full-access` (inside its sandbox, `unity` and `codex queue` need approval).
 
-- A custom coding agent, terminal emulator, terminal multiplexer, issue tracker or supervisor LLM.
-- Terminals in the hub; embedding Herdr or `herdr-core`; requiring any runtime.
-- Coordination logic in the hub (waking agents, deciding rounds or conflicts), or services calling the hub.
-- Shared code or a shared database between Go modules.
-- Separate workspaces, worktrees or engine instances; Unity CLI batch commands (`unity test`/`run`/`build`) for rounds; cloud execution; microservice or container deployment.
-- A custom Unity communication layer or MCP server (Unity CLI + Pipeline covers this), or mandatory MCP of any kind.
-- A separate UI for `workreg` or `validator` (the hub is the UI); behaviour in a hub client instead of the hub server; a native wrapper of `hub-web` (Tauri) before M3 is done.
-- Automatic commits without human approval.
-- A custom test or scenario format (agents test interactively), video recording (until a task needs it), and a custom auth system (Tailscale identity first).
+### 6.5 `monitor`
+
+A small desktop window (Tauri v2; React, TypeScript, Blueprint.js, dark, compact). It reads `workreg` and `validator` directly (REST, plus `/events` over SSE), and calls validator only for the engine controls, as the owner (`X-Cfas-Participant`). One screen:
+- **Services:** workreg, validator and engine health; the priority switch; the lock; Run now, Abort, End turn.
+- **Agents:** each registered participant by name, with one plain line of what it is doing from task state and activity ("Joshy is implementing T3", "Joshy needs input", "Joshy awaits your approval", "Joshy asked a question", "Joshy has ended"), and its task (ID, issue, scope systems).
+- **Round:** state, members and their readiness, who the barrier waits for, compile and setup results.
+- **Turns:** the current turn (agent, task, time left) and the queue.
+- **Needs you:** who needs the user and why (an approval, a question, needs input, a round waiting to run, an engine dialog, a stale claim), with a desktop notification. Task decisions are made in that agent's session, so the monitor only says who and why.
+- **Holds and conflicts:** active write-holds, and foreign or unattributed files from the audit.
+
+### 6.6 `cfas` commands
+
+| Command | Does |
+|---|---|
+| `up [--repo]`, `down`, `status` | Run, stop and check the services |
+| `register [-n <name>] [--shell\|--human <name>]`, `unregister`, `whoami` | Take part |
+| `init <game repo>` | Onboard a game repo (§6.4) |
+| `agents` | Every agent: name, what it is doing, its task |
+| `priority agents\|user` | Set the engine priority |
+| `round run\|abort [--now]`, `turn end` | Engine controls |
+| `approve <agent\|task>…`, `reject <agent\|task> "<feedback>"`, `answer <agent\|task> "<answer>"` | Task decisions, as the user |
+| `review <agent\|task>` | The task's diff, summary and turn report |
+
+They are thin calls to the services' endpoints, made as the user (`--as human:<name>` or `CFAS_ID`).
+
+## 7. Build order
+
+One list, in order. Each step builds on the last and ends working, tested (fake engine, real git and SQLite in temporary folders) and checked live where it says so.
+
+**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`.
+
+**1 · Cut and validator core**
+- Delete `hub/`, `hub-web/`, `contracts/hub.openapi.yaml`, the GitHub code and `docs/findings/herdr.md`. `cfas up` runs workreg and validator.
+- validator with the `fake` engine: `ready`, rounds with fixed membership, the barrier and the write-hold, compile with error attribution, setup scripts, turns in ready order with `done`, results, `agents` priority. Tasks move through workreg, so agents' `workreg wait` wakes them.
+- **Done when:** with the fake engine, three tasks go ready → one compile → setup → three turns → `awaiting-approval`; a compile error fails only its owner, whose wait alone returns; a task claimed mid-round is held until setup ends.
+
+**2 · Unity and agent kit**
+- The `unity` adapter (§6.3).
+- agent-kit (§6.4): policy, skill, templates, `/approve` and `/reject`, the hold, turn and edit hooks, permission rules, and `cfas init`.
+- **Done when:** `cfas init` onboards the game with only the systems map to fill in, and on the real Editor two agents (one Claude, one Codex) claim, implement, compile together in one round, test in their turns, and are approved with `/approve` into correctly formatted commits.
+
+**3 · Visibility**
+- Activity hooks and `workreg activity`; participant names (`cfas register -n`); `cfas agents`; the monitor (§6.5) as a Tauri app with desktop notifications.
+- **Done when:** the monitor shows each agent by name with what it is doing (never just `implementing` when it asked, needs input or has ended), the round and the turns, live, and notifies when the user is needed.
+
+**4 · Control**
+- `user` priority with run now, the emergency stop, `turn end`, and the `cfas` human commands (`priority`, `round`, `turn`, `approve`, `reject`, `answer`, `review`); the monitor's engine controls.
+- **Done when:** under `user` priority no round runs until the user starts it; the emergency stop returns unfinished members to `awaiting-test`; every `cfas` command and monitor control works against the fake engine.
+
+**5 · Robustness**
+- Retry budget, stale claims, the pre-round engine check's attention events, `notifyCommand`.
+- **Done when:** fake-engine tests cover each.
+
+**6 · Trial**
+- A week of real work on the game with at least 3 agents, using everything above; fix what blocks it.
+- **Done when:** the five success criteria hold, measured from the services' event history.
+
+## 8. Out of scope
+
+Not built unless this document is changed first:
+- Starting, hosting, prompting or showing agents or terminals (runtimes such as Herdr); issue assignment.
+- GitHub integration of any kind in CFAS (agents may use `gh` themselves).
+- A web hub or hub server; task decisions (approve, reject, answer) or commands to copy in the monitor; remote access, logins, roles, multiple users.
+- Metrics beyond the five success criteria; dashboards and statistics pages.
+- A supervisor LLM or LLM-based checks; polling loops.
+- Worktrees, copies or second engine instances; Unity batch commands (`unity test`/`run`/`build`) for rounds; cloud execution; containers.
+- A custom Unity communication layer or MCP server; a custom test format; automatic commits without approval.
