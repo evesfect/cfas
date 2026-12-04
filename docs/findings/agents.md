@@ -9,6 +9,7 @@ Claude Code 2.1.334 and Codex CLI 0.172.0 on Windows 11, verified 2026-12-02.
 | Write-hold | PreToolUse hook on `Write\|Edit\|MultiEdit\|NotebookEdit` | PreToolUse hook on `apply_patch` |
 | Blocking commands | `permissions.deny` rules (PowerShell tool must be denied too) or a PreToolUse hook on `Bash` | PreToolUse hook on `Bash`; no deny rules |
 | Skills | `.claude/skills/` | `~/.agents/skills/`, `<repo>/.agents/skills/` |
+| User commands | `.claude/commands/<name>.md`, typed `/<name>`; the UserPromptSubmit hook gets the typed text | Custom prompts were removed (0.117); a skill typed `$<name>` takes their place |
 | Shell | Git Bash | Windows PowerShell 5.1 (`curl` is `Invoke-WebRequest`; use `curl.exe`) |
 
 Samples: [hooks/hold-check.js](hooks/hold-check.js) (works with both CLIs), [hooks/claude-settings.json](hooks/claude-settings.json), [hooks/codex-hooks.json](hooks/codex-hooks.json).
@@ -33,6 +34,8 @@ Samples: [hooks/hold-check.js](hooks/hold-check.js) (works with both CLIs), [hoo
 **Deny rules.** Put the wildcard inside the rule: `Bash(unity *test run*)` also catches `--project-path` before the subcommand, `cd . && …`, `echo …; …` and `VAR=1 …`. A prefix rule (`Bash(unity command test run*)`) misses the `--project-path` form. Bash rules do not apply to the PowerShell tool, which is on by default on Windows, so deny that tool. `bash -c "…"` asks the human.
 
 ## Codex CLI
+
+**Daemon** (verified 2026-12-04, Codex 0.173). The TUI runs sessions through a shared background app server (`codex app-server daemon`, state in `~/.codex/app-server-daemon/`). The daemon runs the session's shell commands and hooks with the environment it started with, not the terminal's. After a PATH change (such as adding `cfas` on first setup), commands and hooks still fail with "not recognized" until the daemon is restarted (`codex app-server daemon restart`) from a terminal with the new PATH. Restarting the terminal or Herdr alone does not help.
 
 **Wake.** A command's exit does not wake an idle session. `codex queue --thread <id> --message <text>` does: the text arrives as a `UserPromptSubmit` and starts a turn within seconds. Commands see their thread id as `CODEX_THREAD_ID`. Inside the `workspace-write` sandbox `codex queue` fails ("Access is denied" on `~/.codex`), and `unity` cannot find the Editor.
 

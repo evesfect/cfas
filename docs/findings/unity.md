@@ -1,6 +1,6 @@
 # Unity CLI reference
 
-Verified 2026-12-01 against the game `abitphysical` (Unity 6000.7.0b10), Unity CLI 1.1.0, `com.unity.pipeline` 1.0.1, Windows 11. All commands are `unity command <group> <name> --project-path <game>`.
+Verified 2026-12-01 (output formats 2026-12-04, below) against the game `abitphysical` (Unity 6000.7.0b10), Unity CLI 1.1.0, `com.unity.pipeline` 1.0.1, Windows 11. All commands are `unity command <group> <name> --project-path <game>`.
 
 ## Verdicts
 
@@ -32,3 +32,12 @@ Verified 2026-12-01 against the game `abitphysical` (Unity 6000.7.0b10), Unity C
 | `script run` setup script | 0.4–1 s (compile 30–60 ms) |
 | Enter Play Mode until frames advance | 3–6 s |
 | Editor restart with compile errors until Safe Mode prompt | 26 s |
+
+## Output formats (verified 2026-12-04, Unity CLI 1.1.0, same Editor)
+
+- **`unity command <group> <name> --format json`** prints the command's bare result, not the CLI envelope: an object (`editor status`), a JSON value (`script eval` returning a string or `false`), or nothing (`editor.playmode stop` with nothing playing, exit 0). `editor.playmode stop_scenario` with nothing running prints `{"state":"Idle"}`, exit 0.
+- **A failed `unity command`** (a script that throws, an entry point that throws) exits **6** and prints `error: <message>` with the stack trace (`file:line`) on stderr.
+- **`unity status` and `unity recompile`** keep the envelope `{success, command, data, errors, warnings}`.
+- **`unity recompile --format json`** waits for the compile. Clean: exit 0, `data.status` `up_to_date` or `completed`, `failed: false`. With errors: exit 6, `failed: true`, `compilationFailed: true`, and `data.errors[]` = `{type, raw, file, line, column, code, message}`, `file` relative to the project with backslashes. Warnings come in `data.warnings[]` in the same form (hundreds in a large project).
+- **The first `script eval`** after the Editor starts can take over the default 30 s (exit 14, timed out); the next ones answer in ~0.2 s.
+- A full CFAS round (prepare, recompile, setup-free turn, cleanup) ran against this Editor with the `unity` engine.

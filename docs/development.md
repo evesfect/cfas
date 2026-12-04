@@ -85,7 +85,7 @@ go build -o validator.exe ./cmd/validator
 ./validator.exe serve --repo <game repository>
 ```
 
-It reads the `validator` section of `cfas.yaml`, which must set every value (PLAN.md §3.5). Only the `fake` engine and `agents` priority are built so far; with `engine: unity` or `priority: user` it refuses to start (`--engine fake` overrides the engine). The database and turn evidence go to `%LOCALAPPDATA%\cfas\<project>\` unless `--data` names another folder; it listens on `127.0.0.1:7420` unless `--addr` says otherwise, and finds workreg at `WORKREG_URL` (default `http://127.0.0.1:7410`).
+It reads the `validator` section of `cfas.yaml`, which must set every value (PLAN.md §3.5). With `engine: unity` it drives the Unity Editor open on `validator.unity.projectPath` through the `unity` CLI, which must be on PATH, with the Editor's Pipeline package installed; `--engine fake` uses a simulator instead. Only `agents` priority is built so far; with `priority: user` it refuses to start. The database and turn evidence go to `%LOCALAPPDATA%\cfas\<project>\` unless `--data` names another folder; it listens on `127.0.0.1:7420` unless `--addr` says otherwise, and finds workreg at `WORKREG_URL` (default `http://127.0.0.1:7410`).
 
 Every other command is a client of that service:
 
@@ -97,3 +97,11 @@ Every other command is a client of that service:
 ```
 
 The participant comes from `--as`, `CFAS_ID`, `--session` or the agent session, as for workreg; the service address from `--url` or `VALIDATOR_URL`. validator's tests build workreg from `../workreg` and run it, so they need the whole repository.
+
+## Onboarding a game repository
+
+```bash
+cfas init --owner <your name> <game repository>
+```
+
+It writes `cfas.yaml` (only if absent), the CFAS section of `CLAUDE.md` and `AGENTS.md`, the `cfas` skill, `/approve` and `/reject` (Codex: `$approve`, `$reject`), and merges its hooks and deny rules into `.claude/settings.json` and `.codex/hooks.json`. The hooks run `cfas hook`, so `cfas`, `workreg` and `validator` must be on PATH (`make build` puts them in `bin/`). Rerunning it updates only CFAS's parts. It prints the remaining steps, such as trusting the folder and the Codex hooks.

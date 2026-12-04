@@ -99,7 +99,7 @@ cfas/
   - IDs are `human:<name>`, `claude:<n>`, `codex:<n>` and `agent:<n>` (a registered shell); `n` is never reused. Services call as `service:<name>`.
   - `cfas register [-n <name>]`, run by the agent, binds its session ID (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`) to a participant and prints the ID. The optional name (e.g. `Joshy`, unique among bound participants) is what the monitor and `cfas` show, and is accepted wherever a participant ID is. Registering again returns the same ID.
   - `eval "$(cfas register --shell)"` registers an `agent:<n>` and exports `CFAS_ID`. Humans need no registration.
-  - The CLIs resolve the caller from `--as`, then `CFAS_ID`, then the session ID. Hooks pass `--session <kind>/<id>`. An unregistered caller is refused; for an unregistered session, hooks allow everything and record nothing.
+  - The CLIs resolve the caller from `--as`, then `CFAS_ID`, then the session ID. Hooks (`cfas hook`) resolve the payload's `<kind>/<session_id>` through workreg. An unregistered caller is refused; for an unregistered session, hooks allow everything and record nothing.
   - `cfas unregister` ends a binding, and is refused while the participant owns an active task.
 - **Persistence:** SQLite in WAL mode (`modernc.org/sqlite`), one database per service, with an append-only `events` table, in `%LOCALAPPDATA%\cfas\<project>\` (`--data` overrides). The game repo holds only configuration.
 - **Launching:** `cfas up` finds the game repo (the nearest folder upwards with `cfas.yaml`, or `--repo`). It starts a detached supervisor that runs `workreg` and `validator`, logs to `logs/<service>.log`, and restarts a crashed service with a growing delay. On Windows a kill-on-close job object ensures nothing outlives it. `cfas down` stops it; `cfas status` shows the repo and each service's health. One CFAS runs per machine.
@@ -109,6 +109,7 @@ cfas/
 
 ```yaml
 project: mygame
+owner: eve                     # the human who approves, rejects and answers in agent sessions
 workreg:
   systems:                     # name → path globs
     combat: ["Assets/Game/Combat/**"]
@@ -127,7 +128,7 @@ validator:
   budget:  { maxFailedRoundsPerTask: 3 }
   results: { maxDiagnosticLinesPerTask: 20 }
   notifyCommand: ""
-  unity: { projectPath: . }
+  unity: { projectPath: ., compileTimeoutMinutes: 10 }
 ```
 
 ## 4. State machines
@@ -248,14 +249,14 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 | `done` / `released` | Approved, or released | Stop |
 
 - **Claude Code:** the agent runs the wait as a background command and ends its turn; Claude Code wakes it when the command exits.
-- **Codex:** when `CODEX_THREAD_ID` is set, `workreg wait` wakes the agent on return with `codex queue --thread <id> --message <result>`.
+- **Codex:** when `CODEX_THREAD_ID` is set, `workreg wait` wakes the agent on return with `codex queue --thread <id> --message "[cfas wake] <result>"`. The prefix tells the wake-up from a user reply (§5.10).
 
 `validator` never contacts agents: it changes task state, and the wait returns.
 
 ### 5.8 Approval and commits (`workreg`)
 
 - The agent tells the user its task passed its test (§5.1 step 7). The user reviews it in the conversation, or with `cfas review <agent>` (diff, summary, turn report).
-- **In the agent's session** the user runs the `/approve` or `/reject <feedback>` command. These are real commands that agent-kit installs in Claude Code and Codex. Submitting one fires the agent-kit `UserPromptSubmit` hook, which calls workreg as the human owner and stops the command from reaching the model, so the model never approves its own work.
+- **In the agent's session** the user runs `/approve` or `/reject <feedback>` (in Codex `$approve`, `$reject <feedback>`). These are real commands that agent-kit installs: Claude Code commands, Codex skills only the user can invoke. Submitting one fires the agent-kit `UserPromptSubmit` hook, which calls workreg as the human owner and stops the command from reaching the model, so the model never approves its own work.
 - From any terminal: `cfas approve <agent|task>…`, `cfas reject <agent|task> "<feedback>"`.
 - **Approve** stages exactly the task's changed files, commits with the message below, and releases the scope (`done`). Commits run one at a time.
 - **Reject** makes the task `failed`, and its wait returns with the feedback.
@@ -333,7 +334,8 @@ Failed compiles, setups and turns count against a task. After `maxFailedRoundsPe
 | `Prepare` | Before each round | error |
 | `Compile` | §5.5 | Failed or not; errors with path, line, column, message; full output |
 | `RunSetup(file, entry)` | §5.6 | error |
-| `CleanupTurn` | Between turns | error |
+| `BeginTurn` | Before a turn | What `CleanupTurn` restores (the open scene), stored with the turn |
+| `CleanupTurn(state)` | Between turns | error |
 | `Stop` | Emergency stop | error |
 | `Classify(command)` | `turn-check` | `read-only` \| `driving` \| `forbidden` |
 
@@ -343,27 +345,28 @@ Failed compiles, setups and turns count against a task. After `maxFailedRoundsPe
 
 | Operation | Command |
 |---|---|
-| `Check` | `editor status`, `unity status`. A dialog exits with code 18 and its title and buttons. Auto-refresh not `disabled` is reported |
+| `Check` | `unity status --format json` (`blockedBy.dialogs`, also on exit 18), then `editor status` for `autoRefresh` |
 | `Prepare` | `editor set_auto_tick --enabled true` |
-| `Compile` | `script recompile`, then poll `script recompile_status` until `completed` or `up_to_date`. Read `failed` and `errors` (`path(line,col): error ...`). Connection errors during the domain reload are expected |
-| `RunSetup` | `script run --file --entry` |
-| `CleanupTurn`, `Stop` | `editor.playmode stop`, `editor.playmode stop_scenario`, reopen the scene with `script eval` |
-| `Classify` | Read-only: `unity status`, `editor status`, listing, `script eval`. Forbidden: `script recompile`, asset refresh. Everything else drives the Editor |
+| `Compile` | `unity recompile --timeout <compileTimeoutMinutes>`, which refreshes, recompiles and waits through the domain reload itself. Exit 0 compiled; 6 with `failed` or `errors` is a failed compile; any other failure is an engine error and the compile is retried. Error paths are made relative to the repo |
+| `RunSetup` | `script run --file <absolute> --entry`. Exit 1 or 6 with an error is the script's failure; the CLI's retryable exits are engine errors |
+| `BeginTurn` | `script eval` reads the active scene's path |
+| `CleanupTurn`, `Stop` | `editor.playmode stop`, `editor.playmode stop_scenario`, then `script eval` reopens the stored scene (`OpenScene`, discarding changes; a new scene if it was untitled), refusing while Play Mode is still exiting |
+| `Classify` | Each `unity` call in the command line; the strictest wins. Read-only: `unity status`, `editor status`, listings, `script eval`, `--help`. Forbidden: any recompile or refresh, `unity test\|run\|build\|open\|close`. Everything else drives the Editor |
 
 Commands run one at a time; read-only calls answer during rounds.
 
 ### 6.4 `agent-kit`
 
 - `policy.md` holds §5.1. The `cfas` skill and the CLAUDE.md/AGENTS.md templates are generated from it, with the waiting method per CLI.
-- **Commands:** `/approve` and `/reject <feedback>`, installed as real commands in each CLI (Claude Code `.claude/commands/`, the Codex equivalent).
-- **Hooks** (Claude Code and Codex). Each resolves the payload's `session_id` and does nothing for an unregistered session:
-  - UserPromptSubmit → the `/approve` and `/reject` commands approve or reject the session's task, and are not passed to the model. Any other user reply to a `blocked` task unblocks it. CFAS's own wake-up messages are told apart by their form (§5.7).
+- **Commands:** `/approve` and `/reject <feedback>` as Claude Code commands (`.claude/commands/`, not model-invocable), `$approve` and `$reject <feedback>` as Codex skills (`.agents/skills/`, implicit invocation off; Codex has no custom commands). Their text only says the hooks are not active, so they never approve by themselves.
+- **Hooks** (Claude Code and Codex) all run `cfas hook claude|codex <event>`, which reads the payload on stdin and calls the services' REST APIs. Each resolves the payload's `session_id` and does nothing for an unregistered session, or when workreg is not running (then `/approve` and `/reject` are blocked with that reason):
+  - UserPromptSubmit → the `/approve` and `/reject` commands approve or reject the session's one task awaiting approval as `human:<owner>` (cfas.yaml `owner`), and are not passed to the model. Any other user reply unblocks the session's `blocked` tasks. CFAS's own wake-ups (`<task-notification>`, `[cfas wake]`) are not replies.
   - PreToolUse on file writes (`Write|Edit|MultiEdit|NotebookEdit`; Codex `apply_patch`) → `workreg hold-check`.
-  - PreToolUse on shell commands that call the engine → `validator turn-check`.
+  - PreToolUse on shell commands → refuse the forbidden git commands (§5.1) and anything acting as a human or as CFAS (`workreg approve|reject|release|recover`, `cfas approve|reject|answer`, `--as human:`, `cfas hook`, `codex queue`); a command that calls `unity` → `validator` turn check (refused if validator is down). Text matching guards well-meaning agents; it is not a sandbox.
   - PostToolUse on writes → `workreg record-edit`.
   - Activity → `workreg activity`: UserPromptSubmit, PreToolUse and PostToolUse → working; Stop → idle; PermissionRequest and Notification → needs-input (Notification `idle_prompt` → idle); SessionEnd → gone.
-- **Permission rules:** deny the forbidden git commands (§5.1) and `unity` recompile (`Bash(unity *script recompile*)`), and deny the PowerShell tool.
-- **`cfas init <game repo>`** writes the files in §3.3, with `cfas.yaml` from a template so only the systems map needs filling in. It lists the human steps: trust the folder in Claude Code and Codex, trust the Codex hooks with `/hooks`, and start Codex with `--sandbox danger-full-access` (inside its sandbox, `unity` and `codex queue` need approval).
+- **Permission rules** (Claude Code): deny the forbidden git commands (§5.1), `Bash(unity *recompile*)`, `Bash(unity *refresh*)` and the PowerShell tool. Codex has no deny rules; its hook does the same.
+- **`cfas init --owner <name> <game repo>`** writes the files in §3.3, with `cfas.yaml` from a template (only if absent) so only the systems map needs filling in. A rerun updates only CFAS's parts: the marked block in CLAUDE.md and AGENTS.md, its own commands and skills, and its hook entries and deny rules merged into the settings files. It lists the human steps: trust the folder in Claude Code and Codex, trust the Codex hooks with `/hooks`, and start Codex with `--sandbox danger-full-access` (inside its sandbox, `unity` and `codex queue` need approval).
 
 ### 6.5 `monitor`
 
@@ -394,14 +397,14 @@ They are thin calls to the services' endpoints, made as the user (`--as human:<n
 
 One list, in order. Each step builds on the last and ends working, tested (fake engine, real git and SQLite in temporary folders) and checked live where it says so.
 
-**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`, step 1.
+**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`, steps 1 and 2.
 
 **1 · Cut and validator core** (done)
 - Delete `hub/`, `hub-web/`, `contracts/hub.openapi.yaml`, the GitHub code and `docs/findings/herdr.md`. `cfas up` runs workreg and validator.
 - validator with the `fake` engine: `ready`, rounds with fixed membership, the barrier and the write-hold, compile with error attribution, setup scripts, turns in ready order with `done`, results, `agents` priority. Tasks move through workreg, so agents' `workreg wait` wakes them.
 - **Done when:** with the fake engine, three tasks go ready → one compile → setup → three turns → `awaiting-approval`; a compile error fails only its owner, whose wait alone returns; a task claimed mid-round is held until setup ends.
 
-**2 · Unity and agent kit**
+**2 · Unity and agent kit** (done)
 - The `unity` adapter (§6.3).
 - agent-kit (§6.4): policy, skill, templates, `/approve` and `/reject`, the hold, turn and edit hooks, permission rules, and `cfas init`.
 - **Done when:** `cfas init` onboards the game with only the systems map to fill in, and on the real Editor two agents (one Claude, one Codex) claim, implement, compile together in one round, test in their turns, and are approved with `/approve` into correctly formatted commits.
