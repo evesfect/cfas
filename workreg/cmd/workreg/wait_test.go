@@ -75,7 +75,7 @@ func TestWaitRetriesThenWakesCodex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("codex was not run: %v", err)
 	}
-	if got := strings.Split(string(args), "\n"); !slices.Equal(got, []string{"queue", "--thread", "thread-1", "--message", want}) {
+	if got := strings.Split(string(args), "\n"); !slices.Equal(got, []string{"queue", "--thread", "thread-1", "--message", "[cfas wake] " + want}) {
 		t.Errorf("codex args = %q", got)
 	}
 }

@@ -60,6 +60,9 @@ commands:
 var (
 	// codexCommand runs `codex queue` to wake a Codex agent (§5.7).
 	codexCommand = []string{"codex"}
+	// wakePrefix starts every message that wakes a Codex agent, so that the
+	// UserPromptSubmit hook can tell it from the user's own reply (§5.10).
+	wakePrefix = "[cfas wake] "
 	// retryDelay is the pause before wait reconnects after an error, e.g. while the service restarts.
 	retryDelay = 2 * time.Second
 	// sweepInterval is how often serve checks for stale tasks; staleness is measured in hours.
@@ -467,7 +470,8 @@ func (c cli) wait(args []string) int {
 		if thread == "" {
 			return 0
 		}
-		args := append(append([]string{}, codexCommand[1:]...), "queue", "--thread", thread, "--message", result.String())
+		message := wakePrefix + result.String()
+		args := append(append([]string{}, codexCommand[1:]...), "queue", "--thread", thread, "--message", message)
 		cmd := exec.CommandContext(c.ctx, codexCommand[0], args...)
 		cmd.Stdout, cmd.Stderr = c.stderr, c.stderr
 		if err := cmd.Run(); err != nil {
