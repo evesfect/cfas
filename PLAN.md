@@ -381,7 +381,7 @@ Commands run one at a time; read-only calls answer during rounds.
 | Command | Does |
 |---|---|
 | `cfas` (no subcommand) | Start the services if needed, then open the monitor. Closing the monitor leaves the services running. |
-| `up [--repo]`, `down`, `status` | Run, stop and check the services |
+| `up [--repo]`, `down`, `restart [--repo]`, `status` | Run, stop, restart and check the services |
 | `register [-n <name>] [--shell\|--human <name>]`, `unregister`, `whoami` | Take part |
 | `init <game repo>` | Onboard a game repo (§6.4) |
 | `agents` | Every agent: name, what it is doing, its task |

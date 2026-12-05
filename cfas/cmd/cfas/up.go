@@ -90,6 +90,42 @@ func up(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fun
 	}
 }
 
+func restart(args []string, stderr io.Writer, lookup func() (state, error), stop func() int, start func(string) int) int {
+	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	from := fs.String("repo", "", "a folder in the game repository")
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return 0
+	} else if err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage: cfas restart [--repo <folder>]")
+		return 1
+	}
+	st, err := lookup()
+	active := err == nil
+	repo := st.Repo
+	if !active || *from != "" {
+		repo, err = findRepo(or(*from, "."))
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	if active && !sameDir(st.Repo, repo) {
+		fmt.Fprintf(stderr, "CFAS is running for %s; refusing to restart it for %s\n", st.Repo, repo)
+		return 1
+	}
+	if _, err := project(repo); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if active {
+		if code := stop(); code != 0 {
+			return code
+		}
+	}
+	return start(repo)
+}
+
 // down asks the supervisor to stop the services and exit, and waits until it has.
 func down(ctx context.Context, stdout, stderr io.Writer) int {
 	if _, err := running(ctx); err != nil {
@@ -110,13 +146,19 @@ func down(ctx context.Context, stdout, stderr io.Writer) int {
 	// The supervisor exits right after answering; wait for its port to close so
 	// that an immediate cfas up can take it.
 	for range 50 {
-		if _, err := running(ctx); err != nil {
-			break
+		if !reachable(controlAddr) && ctx.Err() == nil {
+			fmt.Fprintln(stdout, "CFAS stopped")
+			return 0
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			fmt.Fprintln(stderr, ctx.Err())
+			return 1
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	fmt.Fprintln(stdout, "CFAS stopped")
-	return 0
+	fmt.Fprintln(stderr, "the supervisor did not stop")
+	return 1
 }
 
 // status shows the game repository CFAS runs for and whether each service accepts

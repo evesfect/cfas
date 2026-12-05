@@ -32,6 +32,7 @@ commands:
                                         the game repository: the nearest folder holding
                                         cfas.yaml, from the current folder (or --repo) upwards
   down                                  stop them
+  restart [--repo <folder>]             restart CFAS for the running game repository
   status                                show the game repository and each service's health
   tui [--view <view>] [--no-color]      open the read-only terminal monitor
   init --owner <name> <game repo>       onboard a game repository: cfas.yaml, agent
@@ -77,6 +78,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return up(ctx, args, stdout, stderr, getenv)
 	case "down":
 		return down(ctx, stdout, stderr)
+	case "restart":
+		return restart(args, stderr, func() (state, error) { return running(ctx) },
+			func() int { return down(ctx, stdout, stderr) },
+			func(repo string) int { return up(ctx, []string{"--repo", repo}, stdout, stderr, getenv) })
 	case "status":
 		return status(ctx, stdout, getenv)
 	case "tui":
