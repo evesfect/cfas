@@ -428,11 +428,13 @@ func TestCompileErrorsFailOnlyTheirOwners(t *testing.T) {
 				e.ready(owners[i], tasks[i], nil)
 			}
 			e.startsCompiling()
-			// Round 1 closes. If a task still awaits its test, round 2 opens at once, and
-			// its barrier waits for the failed tasks.
-			st := e.until("round 1 to close", func(st api.Status) bool { return st.Round == nil || st.Round.Id == 2 })
-			if passing := len(tasks) - len(tc.failed); passing > 0 && (st.Round == nil || len(st.Round.WaitingFor) != len(tc.failed)) {
-				t.Errorf("round 2: %+v", st.Round)
+			if len(tasks) > len(tc.failed) {
+				st := e.until("round 2 to open", func(st api.Status) bool { return st.Round != nil && st.Round.Id == 2 })
+				if len(st.Round.WaitingFor) != len(tc.failed) {
+					t.Errorf("round 2: %+v", st.Round)
+				}
+			} else {
+				e.until("round 1 to close", func(st api.Status) bool { return st.Round == nil })
 			}
 			for i, task := range tasks {
 				fails := slices.Contains(tc.failed, i)
