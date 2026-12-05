@@ -57,6 +57,10 @@ cd <game repository>
 
 An agent takes part once it runs `cfas register` in its own session (it prints `claude:<n>` or `codex:<n>`); a shell takes part after `eval "$(./bin/cfas.exe register --shell)"`, which exports `CFAS_ID`. `cfas whoami` prints the caller's ID and `cfas unregister` ends the binding. Humans need no registration.
 
+Use `cfas register -n <name>` to set an agent's display name, and `cfas agents` to see agents, activity, and tasks without opening the monitor. Rerun `cfas init` on an existing game repository to install the activity hooks and review the updated hooks in Codex with `/hooks`.
+
+Run `cfas` in a terminal to start the services if needed and open the monitor. `cfas up` starts only the services; `cfas tui` opens only the monitor. Click Overview or Timeline, or cycle them with Tab. Click `/ commands` or press `/` to open the command picker. On Timeline, ↑/↓ changes the time window and ←/→ inspects spans. The monitor keeps the terminal's background; use `cfas tui --no-color` to also disable text colors or `cfas tui --view timeline` to open directly to Timeline. `/quit` and Ctrl+C close only the monitor; use `cfas down` to stop the services.
+
 ## Running workreg
 
 ```bash

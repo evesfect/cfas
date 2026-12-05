@@ -4,10 +4,22 @@
       { "hooks": [{ "type": "command", "command": "cfas hook claude prompt" }] }
     ],
     "PreToolUse": [
-      { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "cfas hook claude pre-tool" }] }
+      { "hooks": [{ "type": "command", "command": "cfas hook claude pre-tool" }] }
     ],
     "PostToolUse": [
-      { "matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "cfas hook claude post-tool" }] }
+      { "hooks": [{ "type": "command", "command": "cfas hook claude post-tool" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "cfas hook claude stop" }] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "cfas hook claude permission-request" }] }
+    ],
+    "Notification": [
+      { "hooks": [{ "type": "command", "command": "cfas hook claude notification" }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "cfas hook claude session-end" }] }
     ]
   },
   "permissions": {

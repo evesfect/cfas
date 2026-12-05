@@ -333,7 +333,7 @@ func (s *Server) RecordEdit(ctx context.Context, r api.RecordEditRequestObject) 
 	if err := participant(by, false, ""); err != nil || r.Body.Path == "" {
 		return api.RecordEdit400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant and a path")}, nil
 	}
-	if err := s.store.RecordEdit(ctx, s.rel(r.Body.Path), by, s.now()); err != nil {
+	if err := s.store.RecordEdit(ctx, s.cfg.Project, s.rel(r.Body.Path), by, s.now()); err != nil {
 		return nil, err
 	}
 	return api.RecordEdit204Response{}, nil
@@ -615,6 +615,9 @@ func (s *Server) RecoverTask(ctx context.Context, r api.RecoverTaskRequestObject
 	case (to == "") == !release:
 		err = errors.New("give exactly one of to or release")
 	case to != "":
+		if to, err = s.participantID(ctx, to); err != nil {
+			return nil, err
+		}
 		if err = participant(to, false, ""); err == nil {
 			err = s.registered(ctx, to)
 		}

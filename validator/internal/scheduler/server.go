@@ -77,6 +77,23 @@ func (s *Scheduler) view(r *Round) api.Round {
 	return v
 }
 
+func (s *Scheduler) participantID(ctx context.Context, by string) (string, error) {
+	if by == "" || strings.Contains(by, ":") {
+		return by, nil
+	}
+	r, err := s.wr.FindParticipantByNameWithResponse(ctx, &workreg.FindParticipantByNameParams{Name: by})
+	if err != nil {
+		return "", fmt.Errorf("look up participant %q: %w", by, err)
+	}
+	if r.JSON200 != nil {
+		return r.JSON200.Id, nil
+	}
+	if r.StatusCode() == http.StatusNotFound {
+		return "", nil
+	}
+	return "", fmt.Errorf("look up participant %q: workreg returned %s", by, r.Status())
+}
+
 // task reads a task from workreg and checks that by may act on it: its owner or a human.
 func (s *Scheduler) task(ctx context.Context, id, by string) (workreg.Task, *api.Error, error) {
 	resp, err := s.wr.GetTaskWithResponse(ctx, id)
@@ -88,7 +105,11 @@ func (s *Scheduler) task(ctx context.Context, id, by string) (workreg.Task, *api
 		return workreg.Task{}, &e, nil
 	}
 	t := *resp.JSON200
-	if t.Owner != by && !strings.HasPrefix(by, "human:") {
+	caller, err := s.participantID(ctx, by)
+	if err != nil {
+		return t, nil, err
+	}
+	if t.Owner != caller && !strings.HasPrefix(caller, "human:") {
 		e := apiError(api.ErrorErrorCodeInvalidState, fmt.Sprintf("%s belongs to %s, not %s", id, t.Owner, by))
 		return t, &e, nil
 	}
@@ -213,7 +234,11 @@ func (s *Scheduler) EndTurn(ctx context.Context, r api.EndTurnRequestObject) (ap
 	if rd == nil || rd.State != api.Turns || rd.Turn == nil || rd.Turn.EndedBy != "" || rd.Turn.Task != r.Body.Task {
 		return api.EndTurn409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeNotYourTurn, "it is not %s's turn", r.Body.Task)}, nil
 	}
-	if m := member(rd, r.Body.Task); m.Owner != by && !strings.HasPrefix(by, "human:") {
+	caller, err := s.participantID(ctx, by)
+	if err != nil {
+		return nil, err
+	}
+	if m := member(rd, r.Body.Task); m.Owner != caller && !strings.HasPrefix(caller, "human:") {
 		return api.EndTurn409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeNotYourTurn, "%s belongs to %s, not %s", m.Task, m.Owner, by)}, nil
 	}
 	if strings.TrimSpace(r.Body.Report) == "" {
@@ -227,8 +252,9 @@ func (s *Scheduler) EndTurn(ctx context.Context, r api.EndTurnRequestObject) (ap
 		}
 	}
 	t := rd.Turn
-	t.EndedBy, t.Passed, t.Report, t.Evidence = api.TurnReportEndedByAgent, r.Body.Passed, r.Body.Report, evidence
-	if err := s.save(ctx, rd, nil); err != nil {
+	ended := *t
+	ended.EndedBy, ended.Passed, ended.Report, ended.Evidence = api.TurnReportEndedByAgent, r.Body.Passed, r.Body.Report, evidence
+	if err := s.recordTurnEnd(ctx, rd, ended); err != nil {
 		return nil, err
 	}
 	s.Kick()
@@ -445,7 +471,7 @@ func (s *Scheduler) AbortRound(context.Context, api.AbortRoundRequestObject) (ap
 
 // CheckTurn decides whether an agent may run an engine command now (§5.6): read-only
 // commands always, compile and refresh never, anything else only in its task's turn.
-func (s *Scheduler) CheckTurn(_ context.Context, r api.CheckTurnRequestObject) (api.CheckTurnResponseObject, error) {
+func (s *Scheduler) CheckTurn(ctx context.Context, r api.CheckTurnRequestObject) (api.CheckTurnResponseObject, error) {
 	switch s.engine.Classify(r.Params.Command) {
 	case engine.ReadOnly:
 		return api.CheckTurn200JSONResponse{Allowed: true, Reason: "the command only reads the Editor"}, nil
@@ -455,7 +481,11 @@ func (s *Scheduler) CheckTurn(_ context.Context, r api.CheckTurnRequestObject) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rd := s.round; rd != nil && rd.State == api.Turns && rd.Turn != nil && rd.Turn.EndedBy == "" {
-		if m := member(rd, rd.Turn.Task); m != nil && m.Owner == r.Params.Participant {
+		caller, err := s.participantID(ctx, r.Params.Participant)
+		if err != nil {
+			return nil, err
+		}
+		if m := member(rd, rd.Turn.Task); m != nil && m.Owner == caller {
 			return api.CheckTurn200JSONResponse{Allowed: true, Reason: "it is " + m.Task + "'s turn"}, nil
 		}
 	}

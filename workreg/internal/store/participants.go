@@ -14,7 +14,10 @@ import (
 // ErrOwnsActiveTask is returned for unbinding a participant that owns an active task.
 var ErrOwnsActiveTask = errors.New("the participant owns an active task")
 
-const participantColumns = `id, agent_session, bound, created_at, unbound_at`
+// ErrNameTaken is returned when a bound participant already uses a name.
+var ErrNameTaken = errors.New("display name is already in use")
+
+const participantColumns = `id, agent_session, bound, created_at, unbound_at, name, activity`
 
 // Register binds a participant for an agent session, a shell or a human (PLAN.md §3.5).
 // An agent session or human already bound gets its participant back, with created false.
@@ -34,6 +37,13 @@ func (s *Store) Register(ctx context.Context, project string, kind api.Participa
 				return err
 			}
 		}
+		if name != "" {
+			if _, err := participantRecord(ctx, tx, `name = ? AND bound = 1`, name); err == nil {
+				return ErrNameTaken
+			} else if !errors.Is(err, ErrNotFound) {
+				return err
+			}
+		}
 		if id == "" {
 			var n int64
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(CAST(substr(id, instr(id, ':') + 1) AS INTEGER)), 0) + 1
@@ -42,8 +52,8 @@ func (s *Store) Register(ctx context.Context, project string, kind api.Participa
 			}
 			id = string(kind) + ":" + strconv.FormatInt(n, 10)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO participants (id, created_at, agent_session, bound) VALUES (?, ?, ?, 1)
-			ON CONFLICT (id) DO UPDATE SET bound = 1, unbound_at = NULL`, id, stamp(now), nullable(agentSession)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO participants (id, created_at, agent_session, bound, name) VALUES (?, ?, ?, 1, ?)
+			ON CONFLICT (id) DO UPDATE SET bound = 1, unbound_at = NULL, name = excluded.name`, id, stamp(now), nullable(agentSession), nullable(name)); err != nil {
 			return err
 		}
 		if p, err = participantRecord(ctx, tx, `id = ?`, id); err != nil {
@@ -53,6 +63,23 @@ func (s *Store) Register(ctx context.Context, project string, kind api.Participa
 		return appendEvent(ctx, tx, now, "participant.registered", project, "", false, api.ParticipantData{Participant: p})
 	})
 	return p, created, err
+}
+
+// SetParticipantActivity records a transition without changing coordination state.
+func (s *Store) SetParticipantActivity(ctx context.Context, project, id string, activity api.ParticipantActivity, now time.Time) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		p, err := participantRecord(ctx, tx, `id = ? AND bound = 1`, id)
+		if err != nil {
+			return err
+		}
+		if p.Activity != nil && *p.Activity == activity {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE participants SET activity = ? WHERE id = ?`, activity, id); err != nil {
+			return err
+		}
+		return appendEvent(ctx, tx, now, "participant.activity", project, "", false, api.ParticipantActivityData{ParticipantId: p.Id, Activity: activity})
+	})
 }
 
 // Unbind ends a participant's binding; a participant not bound is left as it is.
@@ -80,6 +107,11 @@ func (s *Store) Unbind(ctx context.Context, project, id string, now time.Time) e
 // Resolve returns the participant bound to an agent session ("<kind>/<session-id>").
 func (s *Store) Resolve(ctx context.Context, agentSession string) (api.ParticipantRecord, error) {
 	return participantRecord(ctx, s.db, `agent_session = ? AND bound = 1`, agentSession)
+}
+
+// ResolveName returns the participant that is currently bound under name.
+func (s *Store) ResolveName(ctx context.Context, name string) (api.ParticipantRecord, error) {
+	return participantRecord(ctx, s.db, `name = ? AND bound = 1`, name)
 }
 
 // Bound reports whether a participant is registered and bound.
@@ -119,17 +151,24 @@ func participantRecord(ctx context.Context, q querier, where string, arg any) (a
 
 func scanParticipant(row interface{ Scan(...any) error }) (api.ParticipantRecord, error) {
 	var (
-		p                api.ParticipantRecord
-		id, created      string
-		session, unbound sql.NullString
+		p                                api.ParticipantRecord
+		id, created                      string
+		session, unbound, name, activity sql.NullString
 	)
-	if err := row.Scan(&id, &session, &p.Bound, &created, &unbound); err != nil {
+	if err := row.Scan(&id, &session, &p.Bound, &created, &unbound, &name, &activity); err != nil {
 		return p, err
 	}
 	kind, _, _ := strings.Cut(id, ":")
 	p.Id, p.Kind = api.ParticipantId(id), api.ParticipantKind(kind)
 	if session.Valid {
 		p.AgentSession = &session.String
+	}
+	if name.Valid {
+		p.Name = &name.String
+	}
+	if activity.Valid {
+		value := api.ParticipantActivity(activity.String)
+		p.Activity = &value
 	}
 	var err error
 	if p.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {

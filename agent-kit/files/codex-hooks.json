@@ -4,10 +4,19 @@
       { "hooks": [{ "type": "command", "command": "cfas hook codex prompt" }] }
     ],
     "PreToolUse": [
-      { "matcher": "Bash|apply_patch", "hooks": [{ "type": "command", "command": "cfas hook codex pre-tool" }] }
+      { "hooks": [{ "type": "command", "command": "cfas hook codex pre-tool" }] }
     ],
     "PostToolUse": [
-      { "matcher": "apply_patch", "hooks": [{ "type": "command", "command": "cfas hook codex post-tool" }] }
+      { "hooks": [{ "type": "command", "command": "cfas hook codex post-tool" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "cfas hook codex stop" }] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "cfas hook codex permission-request" }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "cfas hook codex session-end" }] }
     ]
   }
 }

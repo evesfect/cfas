@@ -64,9 +64,37 @@ func TestInit(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, repo, ".claude/settings.json")), &settings); err != nil {
 		t.Fatal(err)
 	}
-	if settings.Model != "opus" || len(settings.Hooks["Stop"]) != 1 || len(settings.Hooks["PreToolUse"]) != 1 ||
+	if settings.Model != "opus" || len(settings.Hooks["Stop"]) != 2 || isCFASHook(settings.Hooks["Stop"][0]) || !isCFASHook(settings.Hooks["Stop"][1]) ||
 		settings.Permissions.Deny[0] != "Bash(rm *)" || !strings.Contains(strings.Join(settings.Permissions.Deny, " "), "Bash(git commit*)") {
 		t.Errorf("settings: %+v", settings)
+	}
+	for _, tt := range []struct{ file, kind string }{{".claude/settings.json", "claude"}, {".codex/hooks.json", "codex"}} {
+		var cfg struct {
+			Hooks map[string][]struct {
+				Matcher string
+				Hooks   []struct{ Command string }
+			}
+		}
+		if err := json.Unmarshal([]byte(readFile(t, repo, tt.file)), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"UserPromptSubmit": "prompt", "PreToolUse": "pre-tool", "PostToolUse": "post-tool", "Stop": "stop", "PermissionRequest": "permission-request", "SessionEnd": "session-end"}
+		if tt.kind == "claude" {
+			want["Notification"] = "notification"
+		}
+		for event, arg := range want {
+			count := 0
+			for _, entry := range cfg.Hooks[event] {
+				for _, h := range entry.Hooks {
+					if h.Command == "cfas hook "+tt.kind+" "+arg && entry.Matcher == "" {
+						count++
+					}
+				}
+			}
+			if count != 1 {
+				t.Errorf("%s: %s has %d matching CFAS hooks; want 1", tt.file, event, count)
+			}
+		}
 	}
 
 	// The user edits outside the block; a rerun keeps that and changes nothing else.

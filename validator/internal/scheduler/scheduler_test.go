@@ -114,6 +114,7 @@ type env struct {
 	sched   *Scheduler
 	client  *api.ClientWithResponses
 	engine  *engine.Fake
+	driver  engine.Engine
 	clock   *fakeClock
 	store   *store.Store
 	agents  int
@@ -125,6 +126,11 @@ type env struct {
 
 // newEnv runs a real workreg on a new git repository and a scheduler with eng.
 func newEnv(t *testing.T, eng *engine.Fake) *env {
+	t.Helper()
+	return newEnvWithDriver(t, eng, eng)
+}
+
+func newEnvWithDriver(t *testing.T, eng *engine.Fake, driver engine.Engine) *env {
 	t.Helper()
 	repo := t.TempDir()
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "test"}, {"config", "user.email", "test@example.com"}} {
@@ -163,7 +169,7 @@ func newEnv(t *testing.T, eng *engine.Fake) *env {
 		t.Fatal(err)
 	}
 
-	e := &env{t: t, repo: repo, wr: wr, engine: eng, wrURL: wrURL, data: t.TempDir(),
+	e := &env{t: t, repo: repo, wr: wr, engine: eng, driver: driver, wrURL: wrURL, data: t.TempDir(),
 		clock: &fakeClock{now: time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)}}
 	e.start()
 	t.Cleanup(func() { e.stop() })
@@ -178,7 +184,7 @@ func (e *env) start() {
 		e.t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sched, err := New(ctx, st, e.wrURL, e.engine, e.clock, settings(), filepath.Join(e.data, "evidence"), log)
+	sched, err := New(ctx, st, e.wrURL, e.driver, e.clock, settings(), filepath.Join(e.data, "evidence"), log)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -213,7 +219,7 @@ func git(t *testing.T, dir string, args ...string) {
 func (e *env) agent(issue int, systems ...string) (owner, task string) {
 	e.t.Helper()
 	e.agents++
-	reg, err := e.wr.RegisterParticipantWithResponse(ctx, workreg.Registration{Kind: workreg.Claude, Session: ptr(fmt.Sprintf("session-%d", e.agents))})
+	reg, err := e.wr.RegisterParticipantWithResponse(ctx, workreg.Registration{Kind: workreg.Claude, Session: ptr(fmt.Sprintf("session-%d", e.agents)), Name: ptr(fmt.Sprintf("Agent-%d", e.agents))})
 	if err != nil || reg.JSON200 == nil && reg.JSON201 == nil {
 		e.t.Fatalf("register: %v %s", err, reg.Body)
 	}

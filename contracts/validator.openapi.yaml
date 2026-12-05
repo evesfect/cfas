@@ -245,7 +245,7 @@ paths:
       summary: Server-Sent Events stream, resumable by sequence number (§3.5).
       description: >
         Each SSE message carries one Event as JSON in its data field.
-        The event's data has the schema named after its type (for example
+        The event's data uses the schema corresponding to its type (for example
         turn.started → TurnStartedData).
       parameters:
         - name: since
@@ -398,6 +398,7 @@ components:
         endedBy:
           type: string
           enum: [agent, timeout, human, emergency-stop]
+          x-enum-varnames: [TurnReportEndedByAgent, TurnReportEndedByTimeout, TurnReportEndedByHuman, TurnReportEndedByEmergencyStop]
 
     TaskResult:
       type: object
@@ -497,28 +498,36 @@ components:
             - round.opened
             - round.notice
             - round.state_changed
+            - round.barrier_changed
             - round.waiting
             - round.compile_failed
+            - setup.started
+            - setup.succeeded
             - setup.failed
             - turn.started
+            - turn.ownership_ended
             - turn.ended
             - editor.attention
+            - editor.health_changed
             - priority.changed
         project: { type: string }
         task: { type: string }
         attention: { type: boolean }
         data:
-          description: The schema named after the event type.
+          description: The schema corresponding to the event type.
           oneOf:
             - $ref: "#/components/schemas/RoundOpenedData"
             - $ref: "#/components/schemas/RoundNoticeData"
             - $ref: "#/components/schemas/RoundStateChangedData"
             - $ref: "#/components/schemas/RoundWaitingData"
             - $ref: "#/components/schemas/RoundCompileFailedData"
+            - $ref: "#/components/schemas/SetupTaskData"
             - $ref: "#/components/schemas/SetupFailedData"
             - $ref: "#/components/schemas/TurnStartedData"
+            - $ref: "#/components/schemas/TurnOwnershipEndedData"
             - $ref: "#/components/schemas/TurnEndedData"
             - $ref: "#/components/schemas/EditorAttentionData"
+            - $ref: "#/components/schemas/EditorHealthChangedData"
             - $ref: "#/components/schemas/PriorityChangedData"
 
     RoundOpenedData:
@@ -535,6 +544,9 @@ components:
         startsAt: { type: string, format: date-time }
     RoundStateChangedData:
       type: object
+      description: >-
+        Round phase transition. Entering compiling takes the round's Editor lock;
+        closing the round releases it. The lock is distinct from a task's turn.
       required: [round, from, to]
       properties:
         round: { type: integer }
@@ -542,6 +554,10 @@ components:
         to: { $ref: "#/components/schemas/RoundState" }
     RoundWaitingData:
       type: object
+      description: >-
+        Current nonempty list of blockers. round.barrier_changed reports a change while
+        waiting (including a cancelled notice); round.waiting is the attention reminder.
+        round.opened supplies the initial list, and round.notice means it is empty.
       required: [round, waitingFor]
       properties:
         round: { type: integer }
@@ -560,6 +576,14 @@ components:
         unattributed:
           type: integer
           description: Errors in files no task owns.
+    SetupTaskData:
+      type: object
+      additionalProperties: false
+      description: setup.started and setup.succeeded bound a task's setup script (setup.failed is the other outcome).
+      required: [round, task]
+      properties:
+        round: { type: integer }
+        task: { type: string }
     SetupFailedData:
       type: object
       required: [round, task, error]
@@ -569,12 +593,26 @@ components:
         error: { type: string }
     TurnStartedData:
       type: object
+      description: The task has exclusive permission to drive the Editor during its turn.
       required: [round, turn]
       properties:
         round: { type: integer }
         turn: { $ref: "#/components/schemas/Turn" }
+    TurnOwnershipEndedData:
+      type: object
+      additionalProperties: false
+      description: The task's reported or timed-out turn no longer grants Editor access; cleanup may still be running.
+      required: [round, task, endedBy]
+      properties:
+        round: { type: integer }
+        task: { type: string }
+        endedBy:
+          type: string
+          enum: [agent, timeout]
+          x-enum-varnames: [TurnOwnershipEndedDataEndedByAgent, TurnOwnershipEndedDataEndedByTimeout]
     TurnEndedData:
       type: object
+      description: Turn cleanup finished. This also ends Editor ownership if it had not already ended.
       required: [round, task, passed, endedBy]
       properties:
         round: { type: integer }
@@ -584,6 +622,7 @@ components:
           type: string
           description: released means the task was released during its turn, which leaves no result.
           enum: [agent, timeout, human, emergency-stop, released]
+          x-enum-varnames: [TurnEndedDataEndedByAgent, TurnEndedDataEndedByTimeout, TurnEndedDataEndedByHuman, TurnEndedDataEndedByEmergencyStop, TurnEndedDataEndedByReleased]
     EditorAttentionData:
       type: object
       required: [kind]
@@ -593,6 +632,12 @@ components:
           enum: [dialog, unreachable, auto-refresh]
         dialog: { $ref: "#/components/schemas/Dialog" }
         detail: { type: string }
+    EditorHealthChangedData:
+      type: object
+      description: The Editor health exposed in validator status changed.
+      required: [editor]
+      properties:
+        editor: { $ref: "#/components/schemas/EditorHealth" }
     PriorityChangedData:
       type: object
       required: [priority]

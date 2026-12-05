@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -20,11 +22,12 @@ import (
 // payload is the part of a Claude Code or Codex hook payload the hooks read
 // (docs/findings/agents.md).
 type payload struct {
-	SessionID string `json:"session_id"`
-	Cwd       string `json:"cwd"`
-	Prompt    string `json:"prompt"`
-	ToolName  string `json:"tool_name"`
-	ToolInput struct {
+	NotificationType string `json:"notification_type"`
+	SessionID        string `json:"session_id"`
+	Cwd              string `json:"cwd"`
+	Prompt           string `json:"prompt"`
+	ToolName         string `json:"tool_name"`
+	ToolInput        struct {
 		Command      string `json:"command"`
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
@@ -43,7 +46,7 @@ const (
 // The CLIs treat a failing hook as "allow", so every refusal is an explicit decision.
 func (c cli) hook(args []string, stdin io.Reader, validatorURL string) int {
 	if len(args) != 2 || (args[0] != string(workreg.Claude) && args[0] != string(workreg.Codex)) {
-		fmt.Fprintln(c.stderr, "usage: cfas hook claude|codex prompt|pre-tool|post-tool")
+		fmt.Fprintln(c.stderr, "usage: cfas hook claude|codex prompt|pre-tool|post-tool|stop|permission-request|notification|session-end")
 		return 1
 	}
 	var p payload
@@ -59,6 +62,22 @@ func (c cli) hook(args []string, stdin io.Reader, validatorURL string) int {
 		return h.preTool()
 	case "post-tool":
 		return h.postTool()
+	case "stop":
+		h.sessionActivity(workreg.Idle)
+		return 0
+	case "notification":
+		a := workreg.NeedsInput
+		if h.p.NotificationType == "idle_prompt" {
+			a = workreg.Idle
+		}
+		h.sessionActivity(a)
+		return 0
+	case "permission-request":
+		h.sessionActivity(workreg.NeedsInput)
+		return 0
+	case "session-end":
+		h.sessionActivity(workreg.Gone)
+		return 0
 	}
 	fmt.Fprintf(c.stderr, "unknown hook event %q\n", args[1])
 	return 1
@@ -72,8 +91,28 @@ type hookRun struct {
 
 var errWorkregDown = errors.New("workreg is not running: start CFAS with cfas up")
 
+func (h hookRun) sessionActivity(a workreg.ParticipantActivity) {
+	ctx, cancel := context.WithTimeout(h.ctx, time.Second)
+	defer cancel()
+	h.ctx = ctx
+	if who, err := h.participant(); err == nil && who != "" {
+		h.reportActivity(who, a)
+	}
+}
+
+func (h hookRun) reportActivity(who string, a workreg.ParticipantActivity) {
+	// Activity is best-effort and must not affect the hook's decision.
+	ctx, cancel := context.WithTimeout(h.ctx, time.Second)
+	defer cancel()
+	_, _ = h.client.SetParticipantActivityWithResponse(ctx, who,
+		&workreg.SetParticipantActivityParams{XCfasParticipant: who}, workreg.ActivityReport{Activity: a})
+}
+
 // participant is the session's participant: "" for an unregistered session.
 func (h hookRun) participant() (string, error) {
+	if h.p.SessionID == "" {
+		return "", nil
+	}
 	r, err := h.client.ResolveParticipantWithResponse(h.ctx, &workreg.ResolveParticipantParams{AgentSession: h.kind + "/" + h.p.SessionID})
 	switch {
 	case err != nil:
@@ -117,12 +156,13 @@ func (h hookRun) prompt() int {
 	}
 	command := strings.TrimPrefix(strings.TrimPrefix(word, "/"), "$")
 	isCommand := command != word && (command == "approve" || command == "reject")
-	if !isCommand && (strings.HasPrefix(text, wakePrefix) || strings.HasPrefix(text, taskNotification)) {
-		return 0
-	}
 	who, err := h.participant()
 	if !isCommand {
 		if err != nil || who == "" {
+			return 0
+		}
+		h.reportActivity(who, workreg.Working)
+		if strings.HasPrefix(text, wakePrefix) || strings.HasPrefix(text, taskNotification) {
 			return 0
 		}
 		return h.answer(who, text)
@@ -286,6 +326,7 @@ func (h hookRun) preTool() int {
 	if err != nil || who == "" {
 		return 0 // CFAS is not running, or the session takes no part
 	}
+	h.reportActivity(who, workreg.Working)
 	if h.p.ToolName == "Bash" {
 		cmd := h.p.ToolInput.Command
 		for _, f := range forbidden {
@@ -338,6 +379,7 @@ func (h hookRun) postTool() int {
 	if err != nil || who == "" {
 		return 0
 	}
+	h.reportActivity(who, workreg.Working)
 	for _, path := range h.writes() {
 		r, err := h.client.RecordEditWithResponse(h.ctx, &workreg.RecordEditParams{XCfasParticipant: who}, workreg.RecordEditJSONRequestBody{Path: path})
 		if err != nil || r.StatusCode() != http.StatusNoContent {

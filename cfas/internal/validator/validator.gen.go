@@ -39,16 +39,21 @@ const (
 
 // Defines values for EventType.
 const (
-	EventTypeEditorAttention    EventType = "editor.attention"
-	EventTypePriorityChanged    EventType = "priority.changed"
-	EventTypeRoundCompileFailed EventType = "round.compile_failed"
-	EventTypeRoundNotice        EventType = "round.notice"
-	EventTypeRoundOpened        EventType = "round.opened"
-	EventTypeRoundStateChanged  EventType = "round.state_changed"
-	EventTypeRoundWaiting       EventType = "round.waiting"
-	EventTypeSetupFailed        EventType = "setup.failed"
-	EventTypeTurnEnded          EventType = "turn.ended"
-	EventTypeTurnStarted        EventType = "turn.started"
+	EventTypeEditorAttention     EventType = "editor.attention"
+	EventTypeEditorHealthChanged EventType = "editor.health_changed"
+	EventTypePriorityChanged     EventType = "priority.changed"
+	EventTypeRoundBarrierChanged EventType = "round.barrier_changed"
+	EventTypeRoundCompileFailed  EventType = "round.compile_failed"
+	EventTypeRoundNotice         EventType = "round.notice"
+	EventTypeRoundOpened         EventType = "round.opened"
+	EventTypeRoundStateChanged   EventType = "round.state_changed"
+	EventTypeRoundWaiting        EventType = "round.waiting"
+	EventTypeSetupFailed         EventType = "setup.failed"
+	EventTypeSetupStarted        EventType = "setup.started"
+	EventTypeSetupSucceeded      EventType = "setup.succeeded"
+	EventTypeTurnEnded           EventType = "turn.ended"
+	EventTypeTurnOwnershipEnded  EventType = "turn.ownership_ended"
+	EventTypeTurnStarted         EventType = "turn.started"
 )
 
 // Defines values for MemberOutcome.
@@ -85,6 +90,12 @@ const (
 	TurnEndedDataEndedByHuman         TurnEndedDataEndedBy = "human"
 	TurnEndedDataEndedByReleased      TurnEndedDataEndedBy = "released"
 	TurnEndedDataEndedByTimeout       TurnEndedDataEndedBy = "timeout"
+)
+
+// Defines values for TurnOwnershipEndedDataEndedBy.
+const (
+	TurnOwnershipEndedDataEndedByAgent   TurnOwnershipEndedDataEndedBy = "agent"
+	TurnOwnershipEndedDataEndedByTimeout TurnOwnershipEndedDataEndedBy = "timeout"
 )
 
 // Defines values for TurnReportEndedBy.
@@ -131,6 +142,11 @@ type EditorHealth struct {
 	Reachable   bool    `json:"reachable"`
 }
 
+// EditorHealthChangedData The Editor health exposed in validator status changed.
+type EditorHealthChangedData struct {
+	Editor EditorHealth `json:"editor"`
+}
+
 // Error defines model for Error.
 type Error struct {
 	Error struct {
@@ -146,7 +162,7 @@ type ErrorErrorCode string
 type Event struct {
 	Attention bool `json:"attention"`
 
-	// Data The schema named after the event type.
+	// Data The schema corresponding to the event type.
 	Data    Event_Data `json:"data"`
 	Project string     `json:"project"`
 	Seq     int64      `json:"seq"`
@@ -155,7 +171,7 @@ type Event struct {
 	Type    EventType  `json:"type"`
 }
 
-// Event_Data The schema named after the event type.
+// Event_Data The schema corresponding to the event type.
 type Event_Data struct {
 	union json.RawMessage
 }
@@ -238,14 +254,14 @@ type RoundOpenedData struct {
 // RoundState defines model for RoundState.
 type RoundState string
 
-// RoundStateChangedData defines model for RoundStateChangedData.
+// RoundStateChangedData Round phase transition. Entering compiling takes the round's Editor lock; closing the round releases it. The lock is distinct from a task's turn.
 type RoundStateChangedData struct {
 	From  RoundState `json:"from"`
 	Round int        `json:"round"`
 	To    RoundState `json:"to"`
 }
 
-// RoundWaitingData defines model for RoundWaitingData.
+// RoundWaitingData Current nonempty list of blockers. round.barrier_changed reports a change while waiting (including a cancelled notice); round.waiting is the attention reminder. round.opened supplies the initial list, and round.notice means it is empty.
 type RoundWaitingData struct {
 	Round      int      `json:"round"`
 	WaitingFor []string `json:"waitingFor"`
@@ -265,6 +281,12 @@ type SetupScript struct {
 
 	// File Path under AgentScripts/<issue>/.
 	File string `json:"file"`
+}
+
+// SetupTaskData setup.started and setup.succeeded bound a task's setup script (setup.failed is the other outcome).
+type SetupTaskData struct {
+	Round int    `json:"round"`
+	Task  string `json:"task"`
 }
 
 // Status defines model for Status.
@@ -317,7 +339,7 @@ type TurnDone struct {
 	Task     string    `json:"task"`
 }
 
-// TurnEndedData defines model for TurnEndedData.
+// TurnEndedData Turn cleanup finished. This also ends Editor ownership if it had not already ended.
 type TurnEndedData struct {
 	// EndedBy released means the task was released during its turn, which leaves no result.
 	EndedBy TurnEndedDataEndedBy `json:"endedBy"`
@@ -328,6 +350,16 @@ type TurnEndedData struct {
 
 // TurnEndedDataEndedBy released means the task was released during its turn, which leaves no result.
 type TurnEndedDataEndedBy string
+
+// TurnOwnershipEndedData The task's reported or timed-out turn no longer grants Editor access; cleanup may still be running.
+type TurnOwnershipEndedData struct {
+	EndedBy TurnOwnershipEndedDataEndedBy `json:"endedBy"`
+	Round   int                           `json:"round"`
+	Task    string                        `json:"task"`
+}
+
+// TurnOwnershipEndedDataEndedBy defines model for TurnOwnershipEndedData.EndedBy.
+type TurnOwnershipEndedDataEndedBy string
 
 // TurnReport defines model for TurnReport.
 type TurnReport struct {
@@ -342,7 +374,7 @@ type TurnReport struct {
 // TurnReportEndedBy defines model for TurnReport.EndedBy.
 type TurnReportEndedBy string
 
-// TurnStartedData defines model for TurnStartedData.
+// TurnStartedData The task has exclusive permission to drive the Editor during its turn.
 type TurnStartedData struct {
 	Round int  `json:"round"`
 	Turn  Turn `json:"turn"`
@@ -585,6 +617,32 @@ func (t *Event_Data) MergeRoundCompileFailedData(v RoundCompileFailedData) error
 	return err
 }
 
+// AsSetupTaskData returns the union data inside the Event_Data as a SetupTaskData
+func (t Event_Data) AsSetupTaskData() (SetupTaskData, error) {
+	var body SetupTaskData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromSetupTaskData overwrites any union data inside the Event_Data as the provided SetupTaskData
+func (t *Event_Data) FromSetupTaskData(v SetupTaskData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeSetupTaskData performs a merge with any union data inside the Event_Data, using the provided SetupTaskData
+func (t *Event_Data) MergeSetupTaskData(v SetupTaskData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsSetupFailedData returns the union data inside the Event_Data as a SetupFailedData
 func (t Event_Data) AsSetupFailedData() (SetupFailedData, error) {
 	var body SetupFailedData
@@ -637,6 +695,32 @@ func (t *Event_Data) MergeTurnStartedData(v TurnStartedData) error {
 	return err
 }
 
+// AsTurnOwnershipEndedData returns the union data inside the Event_Data as a TurnOwnershipEndedData
+func (t Event_Data) AsTurnOwnershipEndedData() (TurnOwnershipEndedData, error) {
+	var body TurnOwnershipEndedData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTurnOwnershipEndedData overwrites any union data inside the Event_Data as the provided TurnOwnershipEndedData
+func (t *Event_Data) FromTurnOwnershipEndedData(v TurnOwnershipEndedData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTurnOwnershipEndedData performs a merge with any union data inside the Event_Data, using the provided TurnOwnershipEndedData
+func (t *Event_Data) MergeTurnOwnershipEndedData(v TurnOwnershipEndedData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsTurnEndedData returns the union data inside the Event_Data as a TurnEndedData
 func (t Event_Data) AsTurnEndedData() (TurnEndedData, error) {
 	var body TurnEndedData
@@ -679,6 +763,32 @@ func (t *Event_Data) FromEditorAttentionData(v EditorAttentionData) error {
 
 // MergeEditorAttentionData performs a merge with any union data inside the Event_Data, using the provided EditorAttentionData
 func (t *Event_Data) MergeEditorAttentionData(v EditorAttentionData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsEditorHealthChangedData returns the union data inside the Event_Data as a EditorHealthChangedData
+func (t Event_Data) AsEditorHealthChangedData() (EditorHealthChangedData, error) {
+	var body EditorHealthChangedData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromEditorHealthChangedData overwrites any union data inside the Event_Data as the provided EditorHealthChangedData
+func (t *Event_Data) FromEditorHealthChangedData(v EditorHealthChangedData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeEditorHealthChangedData performs a merge with any union data inside the Event_Data, using the provided EditorHealthChangedData
+func (t *Event_Data) MergeEditorHealthChangedData(v EditorHealthChangedData) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

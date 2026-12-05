@@ -54,6 +54,47 @@ func TestClaimThenShow(t *testing.T) {
 	}
 }
 
+func TestActivityCommand(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		label, as, activity string
+		want                int
+	}{
+		{"session", "", "working", 0},
+		{"name", "Joshy", "needs-input", 0},
+		{"invalid", "claude:1", "typo", 1},
+		{"unbound", "claude:9", "working", 2},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			t.Parallel()
+			s, err := store.Open(filepath.Join(t.TempDir(), "workreg.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			ctx := context.Background()
+			if _, _, err := s.Register(ctx, "game", api.Claude, "s1", "Joshy", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(server.New(s, config.Config{Project: "game"}, git.New(t.TempDir()), time.Now).Handler())
+			defer srv.Close()
+			var stdout, stderr bytes.Buffer
+			env := map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"}
+			code := run([]string{"--url", srv.URL, "--as", tt.as, "activity", tt.activity}, &stdout, &stderr, func(k string) string { return env[k] })
+			if code != tt.want || stdout.Len() != 0 {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
+			}
+			p, err := s.Resolve(ctx, "claude/s1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code == 0 && (p.Activity == nil || string(*p.Activity) != tt.activity) {
+				t.Fatalf("activity not persisted: %+v", p)
+			}
+		})
+	}
+}
+
 func TestIdentify(t *testing.T) {
 	t.Parallel()
 	s, err := store.Open(filepath.Join(t.TempDir(), "workreg.db"))

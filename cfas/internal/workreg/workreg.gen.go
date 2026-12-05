@@ -54,20 +54,32 @@ const (
 
 // Defines values for EventType.
 const (
-	HoldLifted              EventType = "hold.lifted"
-	HoldPlaced              EventType = "hold.placed"
-	ParticipantRegistered   EventType = "participant.registered"
-	ParticipantUnregistered EventType = "participant.unregistered"
-	TaskApproved            EventType = "task.approved"
-	TaskBlocked             EventType = "task.blocked"
-	TaskClaimed             EventType = "task.claimed"
-	TaskRecovered           EventType = "task.recovered"
-	TaskRejected            EventType = "task.rejected"
-	TaskReleased            EventType = "task.released"
-	TaskScopeChanged        EventType = "task.scope_changed"
-	TaskStale               EventType = "task.stale"
-	TaskStateChanged        EventType = "task.state_changed"
-	TaskUnblocked           EventType = "task.unblocked"
+	EditRecorded               EventType = "edit.recorded"
+	HoldLifted                 EventType = "hold.lifted"
+	HoldPlaced                 EventType = "hold.placed"
+	ParticipantActivityChanged EventType = "participant.activity"
+	ParticipantRegistered      EventType = "participant.registered"
+	ParticipantUnregistered    EventType = "participant.unregistered"
+	TaskApproved               EventType = "task.approved"
+	TaskBlocked                EventType = "task.blocked"
+	TaskClaimed                EventType = "task.claimed"
+	TaskFresh                  EventType = "task.fresh"
+	TaskRecovered              EventType = "task.recovered"
+	TaskRejected               EventType = "task.rejected"
+	TaskReleased               EventType = "task.released"
+	TaskScopeChanged           EventType = "task.scope_changed"
+	TaskStale                  EventType = "task.stale"
+	TaskStateChanged           EventType = "task.state_changed"
+	TaskUnblocked              EventType = "task.unblocked"
+)
+
+// Defines values for ParticipantActivity.
+const (
+	Gone       ParticipantActivity = "gone"
+	Idle       ParticipantActivity = "idle"
+	NeedsInput ParticipantActivity = "needs-input"
+	Unknown    ParticipantActivity = "unknown"
+	Working    ParticipantActivity = "working"
 )
 
 // Defines values for ParticipantKind.
@@ -105,6 +117,12 @@ const (
 	WaitResultReasonReleased WaitResultReason = "released"
 	WaitResultReasonTesting  WaitResultReason = "testing"
 )
+
+// ActivityReport defines model for ActivityReport.
+type ActivityReport struct {
+	// Activity Display only; a missing activity is unknown.
+	Activity ParticipantActivity `json:"activity"`
+}
 
 // AuditFile defines model for AuditFile.
 type AuditFile struct {
@@ -183,6 +201,12 @@ type ConflictError struct {
 // ConflictErrorErrorCode defines model for ConflictError.Error.Code.
 type ConflictErrorErrorCode string
 
+// EditRecordedData defines model for EditRecordedData.
+type EditRecordedData struct {
+	// Path Repo-relative path.
+	Path string `json:"path"`
+}
+
 // Error defines model for Error.
 type Error struct {
 	Error struct {
@@ -257,6 +281,16 @@ type HoldRequest struct {
 	Reason    string     `json:"reason"`
 }
 
+// ParticipantActivity Display only; a missing activity is unknown.
+type ParticipantActivity string
+
+// ParticipantActivityData defines model for ParticipantActivityData.
+type ParticipantActivityData struct {
+	// Activity Display only; a missing activity is unknown.
+	Activity      ParticipantActivity `json:"activity"`
+	ParticipantId ParticipantId       `json:"participantId"`
+}
+
 // ParticipantData defines model for ParticipantData.
 type ParticipantData struct {
 	Participant ParticipantRecord `json:"participant"`
@@ -265,11 +299,17 @@ type ParticipantData struct {
 // ParticipantId defines model for ParticipantId.
 type ParticipantId = string
 
+// ParticipantIdentifier A participant ID or a bound agent's case-sensitive display name.
+type ParticipantIdentifier = string
+
 // ParticipantKind agent: a registered shell, for agents without a known session ID.
 type ParticipantKind string
 
 // ParticipantRecord defines model for ParticipantRecord.
 type ParticipantRecord struct {
+	// Activity Display only; a missing activity is unknown.
+	Activity *ParticipantActivity `json:"activity,omitempty"`
+
 	// AgentSession `<kind>/<session-id>` for an agent CLI session.
 	AgentSession *string `json:"agentSession,omitempty"`
 
@@ -279,8 +319,11 @@ type ParticipantRecord struct {
 	Id        ParticipantId `json:"id"`
 
 	// Kind agent: a registered shell, for agents without a known session ID.
-	Kind      ParticipantKind `json:"kind"`
-	UnboundAt *time.Time      `json:"unboundAt,omitempty"`
+	Kind ParticipantKind `json:"kind"`
+
+	// Name The name set at registration, if any.
+	Name      *string    `json:"name,omitempty"`
+	UnboundAt *time.Time `json:"unboundAt,omitempty"`
 }
 
 // Project defines model for Project.
@@ -288,7 +331,7 @@ type Project struct {
 	Name string `json:"name"`
 }
 
-// Registration claude and codex need session; human needs name; agent takes neither.
+// Registration Claude and Codex need a session; a human needs a name. Agents and shells may set a display name on first registration.
 type Registration struct {
 	// Kind agent: a registered shell, for agents without a known session ID.
 	Kind ParticipantKind `json:"kind"`
@@ -354,24 +397,33 @@ type Task struct {
 
 // TaskApprovedData defines model for TaskApprovedData.
 type TaskApprovedData struct {
-	ApprovedBy ParticipantId `json:"approvedBy"`
-	Commit     string        `json:"commit"`
+	ApprovedBy ParticipantId  `json:"approvedBy"`
+	Commit     string         `json:"commit"`
+	Owner      *ParticipantId `json:"owner,omitempty"`
 }
 
 // TaskBlockedData defines model for TaskBlockedData.
 type TaskBlockedData struct {
-	Blocker Blocker `json:"blocker"`
+	Blocker Blocker        `json:"blocker"`
+	Owner   *ParticipantId `json:"owner,omitempty"`
 }
 
 // TaskClaimedData defines model for TaskClaimedData.
 type TaskClaimedData struct {
-	Task Task `json:"task"`
+	Owner *ParticipantId `json:"owner,omitempty"`
+	Task  Task           `json:"task"`
+}
+
+// TaskFreshData defines model for TaskFreshData.
+type TaskFreshData struct {
+	Owner ParticipantId `json:"owner"`
 }
 
 // TaskRecoveredData defines model for TaskRecoveredData.
 type TaskRecoveredData struct {
-	From ParticipantId `json:"from"`
-	To   ParticipantId `json:"to"`
+	From  ParticipantId  `json:"from"`
+	Owner *ParticipantId `json:"owner,omitempty"`
+	To    ParticipantId  `json:"to"`
 }
 
 // TaskRef defines model for TaskRef.
@@ -383,24 +435,29 @@ type TaskRef struct {
 
 // TaskRejectedData defines model for TaskRejectedData.
 type TaskRejectedData struct {
-	Feedback   string        `json:"feedback"`
-	RejectedBy ParticipantId `json:"rejectedBy"`
+	Feedback   string         `json:"feedback"`
+	Owner      *ParticipantId `json:"owner,omitempty"`
+	RejectedBy ParticipantId  `json:"rejectedBy"`
 }
 
 // TaskReleasedData defines model for TaskReleasedData.
 type TaskReleasedData struct {
+	Owner *ParticipantId `json:"owner,omitempty"`
+
 	// Reverted Whether the task's changed files were reverted.
 	Reverted bool `json:"reverted"`
 }
 
 // TaskScopeChangedData defines model for TaskScopeChangedData.
 type TaskScopeChangedData struct {
-	Scope []ScopeEntry `json:"scope"`
+	Owner *ParticipantId `json:"owner,omitempty"`
+	Scope []ScopeEntry   `json:"scope"`
 }
 
 // TaskStaleData defines model for TaskStaleData.
 type TaskStaleData struct {
-	Since time.Time `json:"since"`
+	Owner *ParticipantId `json:"owner,omitempty"`
+	Since time.Time      `json:"since"`
 }
 
 // TaskState defines model for TaskState.
@@ -408,15 +465,17 @@ type TaskState string
 
 // TaskStateChangedData defines model for TaskStateChangedData.
 type TaskStateChangedData struct {
-	From TaskState `json:"from"`
-	Note *string   `json:"note,omitempty"`
-	Ref  *string   `json:"ref,omitempty"`
-	To   TaskState `json:"to"`
+	From  TaskState      `json:"from"`
+	Note  *string        `json:"note,omitempty"`
+	Owner *ParticipantId `json:"owner,omitempty"`
+	Ref   *string        `json:"ref,omitempty"`
+	To    TaskState      `json:"to"`
 }
 
 // TaskUnblockedData defines model for TaskUnblockedData.
 type TaskUnblockedData struct {
-	Answer *string `json:"answer,omitempty"`
+	Answer *string        `json:"answer,omitempty"`
+	Owner  *ParticipantId `json:"owner,omitempty"`
 }
 
 // WaitResult defines model for WaitResult.
@@ -429,11 +488,11 @@ type WaitResult struct {
 // WaitResultReason defines model for WaitResult.Reason.
 type WaitResultReason string
 
-// Participant defines model for Participant.
-type Participant = ParticipantId
+// Participant A participant ID or a bound agent's case-sensitive display name.
+type Participant = ParticipantIdentifier
 
-// ParticipantOptional defines model for ParticipantOptional.
-type ParticipantOptional = ParticipantId
+// ParticipantOptional A participant ID or a bound agent's case-sensitive display name.
+type ParticipantOptional = ParticipantIdentifier
 
 // PathQuery defines model for PathQuery.
 type PathQuery = string
@@ -500,10 +559,21 @@ type GetOwnerParams struct {
 	Path PathQuery `form:"path" json:"path"`
 }
 
+// FindParticipantByNameParams defines parameters for FindParticipantByName.
+type FindParticipantByNameParams struct {
+	Name string `form:"name" json:"name"`
+}
+
 // ResolveParticipantParams defines parameters for ResolveParticipant.
 type ResolveParticipantParams struct {
 	// AgentSession `<kind>/<session-id>`, e.g. claude/246d…
 	AgentSession string `form:"agentSession" json:"agentSession"`
+}
+
+// SetParticipantActivityParams defines parameters for SetParticipantActivity.
+type SetParticipantActivityParams struct {
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
 
 // ListTasksParams defines parameters for ListTasks.
@@ -560,8 +630,8 @@ type RecoverTaskJSONBody struct {
 	// Release Release instead of handing over.
 	Release *bool `json:"release,omitempty"`
 
-	// To The participant that takes over the task.
-	To *string `json:"to,omitempty"`
+	// To A participant ID or a bound agent's case-sensitive display name.
+	To *ParticipantIdentifier `json:"to,omitempty"`
 }
 
 // RecoverTaskParams defines parameters for RecoverTask.
@@ -615,6 +685,9 @@ type PlaceHoldJSONRequestBody = HoldRequest
 
 // RegisterParticipantJSONRequestBody defines body for RegisterParticipant for application/json ContentType.
 type RegisterParticipantJSONRequestBody = Registration
+
+// SetParticipantActivityJSONRequestBody defines body for SetParticipantActivity for application/json ContentType.
+type SetParticipantActivityJSONRequestBody = ActivityReport
 
 // ClaimTaskJSONRequestBody defines body for ClaimTask for application/json ContentType.
 type ClaimTaskJSONRequestBody = ClaimRequest
@@ -981,6 +1054,84 @@ func (t *Event_Data) MergeParticipantData(v ParticipantData) error {
 	return err
 }
 
+// AsParticipantActivityData returns the union data inside the Event_Data as a ParticipantActivityData
+func (t Event_Data) AsParticipantActivityData() (ParticipantActivityData, error) {
+	var body ParticipantActivityData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromParticipantActivityData overwrites any union data inside the Event_Data as the provided ParticipantActivityData
+func (t *Event_Data) FromParticipantActivityData(v ParticipantActivityData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeParticipantActivityData performs a merge with any union data inside the Event_Data, using the provided ParticipantActivityData
+func (t *Event_Data) MergeParticipantActivityData(v ParticipantActivityData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsEditRecordedData returns the union data inside the Event_Data as a EditRecordedData
+func (t Event_Data) AsEditRecordedData() (EditRecordedData, error) {
+	var body EditRecordedData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromEditRecordedData overwrites any union data inside the Event_Data as the provided EditRecordedData
+func (t *Event_Data) FromEditRecordedData(v EditRecordedData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeEditRecordedData performs a merge with any union data inside the Event_Data, using the provided EditRecordedData
+func (t *Event_Data) MergeEditRecordedData(v EditRecordedData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsTaskFreshData returns the union data inside the Event_Data as a TaskFreshData
+func (t Event_Data) AsTaskFreshData() (TaskFreshData, error) {
+	var body TaskFreshData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTaskFreshData overwrites any union data inside the Event_Data as the provided TaskFreshData
+func (t *Event_Data) FromTaskFreshData(v TaskFreshData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTaskFreshData performs a merge with any union data inside the Event_Data, using the provided TaskFreshData
+func (t *Event_Data) MergeTaskFreshData(v TaskFreshData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t Event_Data) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -1105,11 +1256,19 @@ type ClientInterface interface {
 
 	RegisterParticipant(ctx context.Context, body RegisterParticipantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// FindParticipantByName request
+	FindParticipantByName(ctx context.Context, params *FindParticipantByNameParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ResolveParticipant request
 	ResolveParticipant(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SetParticipantActivityWithBody request with any body
+	SetParticipantActivityWithBody(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SetParticipantActivity(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, body SetParticipantActivityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// UnbindParticipant request
-	UnbindParticipant(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UnbindParticipant(ctx context.Context, participantId ParticipantIdentifier, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListProjects request
 	ListProjects(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1355,6 +1514,18 @@ func (c *Client) RegisterParticipant(ctx context.Context, body RegisterParticipa
 	return c.Client.Do(req)
 }
 
+func (c *Client) FindParticipantByName(ctx context.Context, params *FindParticipantByNameParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFindParticipantByNameRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 func (c *Client) ResolveParticipant(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewResolveParticipantRequest(c.Server, params)
 	if err != nil {
@@ -1367,7 +1538,31 @@ func (c *Client) ResolveParticipant(ctx context.Context, params *ResolveParticip
 	return c.Client.Do(req)
 }
 
-func (c *Client) UnbindParticipant(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) SetParticipantActivityWithBody(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetParticipantActivityRequestWithBody(c.Server, participantId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetParticipantActivity(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, body SetParticipantActivityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetParticipantActivityRequest(c.Server, participantId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) UnbindParticipant(ctx context.Context, participantId ParticipantIdentifier, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUnbindParticipantRequest(c.Server, participantId)
 	if err != nil {
 		return nil, err
@@ -2129,6 +2324,51 @@ func NewRegisterParticipantRequestWithBody(server string, contentType string, bo
 	return req, nil
 }
 
+// NewFindParticipantByNameRequest generates requests for FindParticipantByName
+func NewFindParticipantByNameRequest(server string, params *FindParticipantByNameParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/participants/by-name")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "name", runtime.ParamLocationQuery, params.Name); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewResolveParticipantRequest generates requests for ResolveParticipant
 func NewResolveParticipantRequest(server string, params *ResolveParticipantParams) (*http.Request, error) {
 	var err error
@@ -2174,8 +2414,68 @@ func NewResolveParticipantRequest(server string, params *ResolveParticipantParam
 	return req, nil
 }
 
+// NewSetParticipantActivityRequest calls the generic SetParticipantActivity builder with application/json body
+func NewSetParticipantActivityRequest(server string, participantId ParticipantIdentifier, params *SetParticipantActivityParams, body SetParticipantActivityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetParticipantActivityRequestWithBody(server, participantId, params, "application/json", bodyReader)
+}
+
+// NewSetParticipantActivityRequestWithBody generates requests for SetParticipantActivity with any type of body
+func NewSetParticipantActivityRequestWithBody(server string, participantId ParticipantIdentifier, params *SetParticipantActivityParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "participantId", runtime.ParamLocationPath, participantId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/participants/%s/activity", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Cfas-Participant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewUnbindParticipantRequest generates requests for UnbindParticipant
-func NewUnbindParticipantRequest(server string, participantId ParticipantId) (*http.Request, error) {
+func NewUnbindParticipantRequest(server string, participantId ParticipantIdentifier) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -3081,11 +3381,19 @@ type ClientWithResponsesInterface interface {
 
 	RegisterParticipantWithResponse(ctx context.Context, body RegisterParticipantJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterParticipantResponse, error)
 
+	// FindParticipantByNameWithResponse request
+	FindParticipantByNameWithResponse(ctx context.Context, params *FindParticipantByNameParams, reqEditors ...RequestEditorFn) (*FindParticipantByNameResponse, error)
+
 	// ResolveParticipantWithResponse request
 	ResolveParticipantWithResponse(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*ResolveParticipantResponse, error)
 
+	// SetParticipantActivityWithBodyWithResponse request with any body
+	SetParticipantActivityWithBodyWithResponse(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetParticipantActivityResponse, error)
+
+	SetParticipantActivityWithResponse(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, body SetParticipantActivityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetParticipantActivityResponse, error)
+
 	// UnbindParticipantWithResponse request
-	UnbindParticipantWithResponse(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*UnbindParticipantResponse, error)
+	UnbindParticipantWithResponse(ctx context.Context, participantId ParticipantIdentifier, reqEditors ...RequestEditorFn) (*UnbindParticipantResponse, error)
 
 	// ListProjectsWithResponse request
 	ListProjectsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListProjectsResponse, error)
@@ -3388,6 +3696,7 @@ type RegisterParticipantResponse struct {
 	JSON200      *ParticipantRecord
 	JSON201      *ParticipantRecord
 	JSON400      *BadRequest
+	JSON409      *Error
 }
 
 // Status returns HTTPResponse.Status
@@ -3400,6 +3709,29 @@ func (r RegisterParticipantResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r RegisterParticipantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type FindParticipantByNameResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *ParticipantRecord
+	JSON404      *NotFound
+}
+
+// Status returns HTTPResponse.Status
+func (r FindParticipantByNameResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FindParticipantByNameResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -3423,6 +3755,29 @@ func (r ResolveParticipantResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r ResolveParticipantResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type SetParticipantActivityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON400      *BadRequest
+	JSON403      *Error
+}
+
+// Status returns HTTPResponse.Status
+func (r SetParticipantActivityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetParticipantActivityResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -3958,6 +4313,15 @@ func (c *ClientWithResponses) RegisterParticipantWithResponse(ctx context.Contex
 	return ParseRegisterParticipantResponse(rsp)
 }
 
+// FindParticipantByNameWithResponse request returning *FindParticipantByNameResponse
+func (c *ClientWithResponses) FindParticipantByNameWithResponse(ctx context.Context, params *FindParticipantByNameParams, reqEditors ...RequestEditorFn) (*FindParticipantByNameResponse, error) {
+	rsp, err := c.FindParticipantByName(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFindParticipantByNameResponse(rsp)
+}
+
 // ResolveParticipantWithResponse request returning *ResolveParticipantResponse
 func (c *ClientWithResponses) ResolveParticipantWithResponse(ctx context.Context, params *ResolveParticipantParams, reqEditors ...RequestEditorFn) (*ResolveParticipantResponse, error) {
 	rsp, err := c.ResolveParticipant(ctx, params, reqEditors...)
@@ -3967,8 +4331,25 @@ func (c *ClientWithResponses) ResolveParticipantWithResponse(ctx context.Context
 	return ParseResolveParticipantResponse(rsp)
 }
 
+// SetParticipantActivityWithBodyWithResponse request with arbitrary body returning *SetParticipantActivityResponse
+func (c *ClientWithResponses) SetParticipantActivityWithBodyWithResponse(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetParticipantActivityResponse, error) {
+	rsp, err := c.SetParticipantActivityWithBody(ctx, participantId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetParticipantActivityResponse(rsp)
+}
+
+func (c *ClientWithResponses) SetParticipantActivityWithResponse(ctx context.Context, participantId ParticipantIdentifier, params *SetParticipantActivityParams, body SetParticipantActivityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetParticipantActivityResponse, error) {
+	rsp, err := c.SetParticipantActivity(ctx, participantId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetParticipantActivityResponse(rsp)
+}
+
 // UnbindParticipantWithResponse request returning *UnbindParticipantResponse
-func (c *ClientWithResponses) UnbindParticipantWithResponse(ctx context.Context, participantId ParticipantId, reqEditors ...RequestEditorFn) (*UnbindParticipantResponse, error) {
+func (c *ClientWithResponses) UnbindParticipantWithResponse(ctx context.Context, participantId ParticipantIdentifier, reqEditors ...RequestEditorFn) (*UnbindParticipantResponse, error) {
 	rsp, err := c.UnbindParticipant(ctx, participantId, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -4522,6 +4903,46 @@ func ParseRegisterParticipantResponse(rsp *http.Response) (*RegisterParticipantR
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFindParticipantByNameResponse parses an HTTP response from a FindParticipantByNameWithResponse call
+func ParseFindParticipantByNameResponse(rsp *http.Response) (*FindParticipantByNameResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FindParticipantByNameResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ParticipantRecord
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
 	}
 
 	return response, nil
@@ -4554,6 +4975,39 @@ func ParseResolveParticipantResponse(rsp *http.Response) (*ResolveParticipantRes
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetParticipantActivityResponse parses an HTTP response from a SetParticipantActivityWithResponse call
+func ParseSetParticipantActivityResponse(rsp *http.Response) (*SetParticipantActivityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetParticipantActivityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	}
 

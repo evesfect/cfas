@@ -17,7 +17,7 @@ CFAS is used by agents that are **already running** and have registered. How the
 2. `validator`, the engine scheduler: priority, rounds, the barrier, batched compiles, setup scripts, test turns.
 3. `cfas`, the CLI: runs the services, registers agents, onboards a game repo, and gives short commands for everything a human does (§6.6).
 4. `agent-kit`: the policy, the `cfas` skill, the CLAUDE.md/AGENTS.md templates, the `/approve` and `/reject` commands, the hooks and the permission rules that `cfas init` writes into a game repo.
-5. `monitor`, a small desktop app (Tauri) that shows what every agent and the engine are doing, with the engine controls.
+5. `cfas tui`, a terminal monitor that shows what every agent and the engine are doing, with engine controls in Step 4.
 
 **Success criteria** (measured in the trial):
 1. At least 3 agents work at the same time on separate tasks, with no file conflicts that need fixing by hand.
@@ -48,7 +48,7 @@ CFAS is used by agents that are **already running** and have registered. How the
 | `validator` | Go service + CLI | When the engine compiles and whose turn it is; engine adapters (`unity`, `fake`) |
 | `cfas` | Go CLI | Run the services, register agents, onboard a repo, human commands (§6.6) |
 | `agent-kit` | Markdown, JSON, scripts | Policy, skill, templates, commands, hooks, permission rules |
-| `monitor` | Tauri desktop app (React + TypeScript) | What every agent and the engine are doing; engine controls |
+| `monitor` | Go terminal UI in `cfas` | What every agent and the engine are doing; engine controls from Step 4 |
 
 ### 3.2 Service boundaries
 
@@ -69,9 +69,8 @@ cfas/
   contracts/     OpenAPI specs (the only shared surface between modules)
   workreg/       Go module → workreg.exe
   validator/     Go module → validator.exe (engine adapters in internal/engine/)
-  cfas/          Go module → cfas.exe
+  cfas/          Go module → cfas.exe (terminal monitor in internal/monitor/)
   agent-kit/     policy, skill, templates, commands, hooks, init templates
-  monitor/       Tauri app (web UI in src/, Tauri shell in src-tauri/)
   docs/          development.md; findings/ (verified Unity and agent-CLI behaviour)
 ```
 
@@ -80,7 +79,7 @@ cfas/
 ### 3.4 Topology
 
 ```
- monitor (desktop app) ── REST + SSE ──┬───────────────┐
+ cfas tui ─────────────── REST + SSE ──┬───────────────┐
                                        ▼               ▼
  registered agents + humans ── CLI ──► workreg :7410 ◄── validator :7420 ── Unity CLI ──► Unity Editor
    │  (hooks: holds, edits, activity,      │
@@ -91,7 +90,7 @@ cfas/
 
 ### 3.5 Conventions
 
-- **Network:** services bind to `127.0.0.1`. Ports: `cfas` supervisor 7401, workreg 7410, validator 7420 (Pipeline uses 7800–7949). Services answer CORS only for the monitor's own origins.
+- **Network:** services bind to `127.0.0.1`. Ports: `cfas` supervisor 7401, workreg 7410, validator 7420 (Pipeline uses 7800–7949).
 - **REST:** JSON. Errors are `{"error":{"code":"...","message":"..."}}`. The caller is named in the `X-Cfas-Participant` header.
 - **Events:** each service serves `GET /events?since=<seq>` as Server-Sent Events, with envelope `{seq, ts, type, project, task?, data}`. `seq` is persisted. Events that need a human (an approval, a question, a round waiting to run, an engine dialog, a stale claim) carry `attention: true`.
 - **CLI:** every command supports `--json`. Exit codes: `0` ok, `1` error, `2` conflict, denied or held. The CLI is a thin REST client; `serve` runs the service. The service address comes from `--url` or `WORKREG_URL`/`VALIDATOR_URL`.
@@ -103,7 +102,7 @@ cfas/
   - `cfas unregister` ends a binding, and is refused while the participant owns an active task.
 - **Persistence:** SQLite in WAL mode (`modernc.org/sqlite`), one database per service, with an append-only `events` table, in `%LOCALAPPDATA%\cfas\<project>\` (`--data` overrides). The game repo holds only configuration.
 - **Launching:** `cfas up` finds the game repo (the nearest folder upwards with `cfas.yaml`, or `--repo`). It starts a detached supervisor that runs `workreg` and `validator`, logs to `logs/<service>.log`, and restarts a crashed service with a growing delay. On Windows a kill-on-close job object ensures nothing outlives it. `cfas down` stops it; `cfas status` shows the repo and each service's health. One CFAS runs per machine.
-- **Contracts:** OpenAPI files in `contracts/`. Go servers and clients are generated with `oapi-codegen` and the monitor's types with `openapi-typescript`. Generated code is committed, and CI fails if it differs.
+- **Contracts:** OpenAPI files in `contracts/`. Go servers and clients are generated with `oapi-codegen`. Generated code is committed, and CI fails if it differs.
 - **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3`; `bmatcuk/doublestar/v4` for globs; git through the `git` command. Domain rules are plain functions without I/O.
 - **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes):
 
@@ -370,22 +369,23 @@ Commands run one at a time; read-only calls answer during rounds.
 
 ### 6.5 `monitor`
 
-A small desktop window (Tauri v2; React, TypeScript, Blueprint.js, dark, compact). It reads `workreg` and `validator` directly (REST, plus `/events` over SSE), and calls validator only for the engine controls, as the owner (`X-Cfas-Participant`). One screen:
-- **Services:** workreg, validator and engine health; the priority switch; the lock; Run now, Abort, End turn.
-- **Agents:** each registered participant by name, with one plain line of what it is doing from task state and activity ("Joshy is implementing T3", "Joshy needs input", "Joshy awaits your approval", "Joshy asked a question", "Joshy has ended"), and its task (ID, issue, scope systems).
-- **Round:** state, members and their readiness, who the barrier waits for, compile and setup results.
-- **Turns:** the current turn (agent, task, time left) and the queue.
-- **Needs you:** who needs the user and why (an approval, a question, needs input, a round waiting to run, an engine dialog, a stale claim), with a desktop notification. Task decisions are made in that agent's session, so the monitor only says who and why.
-- **Holds and conflicts:** active write-holds, and foreign or unattributed files from the audit.
+`cfas tui [--view <view>] [--no-color]` opens a Go terminal monitor. It attaches to workreg and validator through REST snapshots and resumable SSE, marks retained data stale when a service disconnects, and never starts or stops the services. Step 3 is read-only.
+
+- **Overview:** Agents is the highest-priority panel, followed by Needs You and Round. Show display name, dim agent type, activity and task; show issue and scope in the agent details. Show service health, last-checked Editor health, priority, lock, barrier readiness, compile and setup results, current turn and queue. Smaller windows stack or collapse panels by priority; wider windows use the available width. Keep the gaps between panels minimal.
+- **Timeline:** show round phases, exclusive Editor ownership, and simultaneous recorded task states and agent activity on a shared time axis. `Implementing` can be a task state without a report of current activity. Mark unknown history instead of inferring it. Up/down changes the visible time window; left/right inspects spans. On small windows preserve the round and Editor lanes before optional details.
+- **Navigation:** Tab cycles the main tabs and wraps. A compact bottom bar keeps attention visible and `/` opens a filterable command picker for the main tabs, details, holds, audit, events, help, and quitting. Needs You shows reasons such as an approval, question, input prompt, waiting round, engine dialog or stale claim. Step 3 does not send desktop notifications or alert after the TUI closes.
+- Step 4 adds engine controls through validator as the owner. Task decisions stay outside the TUI.
 
 ### 6.6 `cfas` commands
 
 | Command | Does |
 |---|---|
+| `cfas` (no subcommand) | Start the services if needed, then open the monitor. Closing the monitor leaves the services running. |
 | `up [--repo]`, `down`, `status` | Run, stop and check the services |
 | `register [-n <name>] [--shell\|--human <name>]`, `unregister`, `whoami` | Take part |
 | `init <game repo>` | Onboard a game repo (§6.4) |
 | `agents` | Every agent: name, what it is doing, its task |
+| `tui [--view <view>] [--no-color]` | Open the terminal monitor without changing service state |
 | `priority agents\|user` | Set the engine priority |
 | `round run\|abort [--now]`, `turn end` | Engine controls |
 | `approve <agent\|task>…`, `reject <agent\|task> "<feedback>"`, `answer <agent\|task> "<answer>"` | Task decisions, as the user |
@@ -397,7 +397,7 @@ They are thin calls to the services' endpoints, made as the user (`--as human:<n
 
 One list, in order. Each step builds on the last and ends working, tested (fake engine, real git and SQLite in temporary folders) and checked live where it says so.
 
-**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`, steps 1 and 2.
+**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`, steps 1–3.
 
 **1 · Cut and validator core** (done)
 - Delete `hub/`, `hub-web/`, `contracts/hub.openapi.yaml`, the GitHub code and `docs/findings/herdr.md`. `cfas up` runs workreg and validator.
@@ -409,9 +409,9 @@ One list, in order. Each step builds on the last and ends working, tested (fake 
 - agent-kit (§6.4): policy, skill, templates, `/approve` and `/reject`, the hold, turn and edit hooks, permission rules, and `cfas init`.
 - **Done when:** `cfas init` onboards the game with only the systems map to fill in, and on the real Editor two agents (one Claude, one Codex) claim, implement, compile together in one round, test in their turns, and are approved with `/approve` into correctly formatted commits.
 
-**3 · Visibility**
-- Activity hooks and `workreg activity`; participant names (`cfas register -n`); `cfas agents`; the monitor (§6.5) as a Tauri app with desktop notifications.
-- **Done when:** the monitor shows each agent by name with what it is doing (never just `implementing` when it asked, needs input or has ended), the round and the turns, live, and notifies when the user is needed.
+**3 · Visibility** (done)
+- Activity hooks and `workreg activity`; participant names (`cfas register -n`); `cfas agents`; the terminal monitor (§6.5) with persistent in-TUI attention.
+- **Done when:** the monitor shows each agent by name with what it is doing (never just `implementing` when it asked, needs input or has ended), the round and the turns live, and shows why the user is needed. With the fake engine, the timeline shows overlapping implementation states, barrier waiting, one shared compile, and named, non-overlapping Editor turns. Closing the TUI leaves CFAS running.
 
 **4 · Control**
 - `user` priority with run now, the emergency stop, `turn end`, and the `cfas` human commands (`priority`, `round`, `turn`, `approve`, `reject`, `answer`, `review`); the monitor's engine controls.

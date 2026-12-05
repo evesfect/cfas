@@ -49,6 +49,7 @@ commands:
   audit [<task>]
   owner <path>
   record-edit <path>
+  activity <working|idle|needs-input|gone|unknown>
   hold-check <path>
   approve <task>...
   reject <task> --feedback text
@@ -106,7 +107,7 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		p, err := identify(ctx, client, *as, *session, getenv)
 		switch {
 		// Hooks run in every agent session; one that never registered takes no part.
-		case errors.Is(err, errNotRegistered) && (cmd == "hold-check" || cmd == "record-edit"):
+		case errors.Is(err, errNotRegistered) && (cmd == "hold-check" || cmd == "record-edit" || cmd == "activity"):
 			return 0
 		case errors.Is(err, errNotRegistered) && cmd == "list":
 		case err != nil:
@@ -126,7 +127,8 @@ func (c cli) commands() map[string]func([]string) int {
 		"list": c.list, "show": c.show, "claim": c.claim, "conflicts": c.conflicts, "scope": c.scope,
 		"status": c.status, "describe": c.describe, "wait": c.wait, "blocker": c.blocker, "unblock": c.unblock,
 		"audit": c.audit, "owner": c.owner, "record-edit": c.recordEdit, "hold-check": c.holdCheck,
-		"approve": c.approve, "reject": c.reject, "release": c.release, "recover": c.recover, "history": c.history,
+		"activity": c.activity,
+		"approve":  c.approve, "reject": c.reject, "release": c.release, "recover": c.recover, "history": c.history,
 	}
 }
 
@@ -554,6 +556,17 @@ func (c cli) recordEdit(args []string) int {
 		return c.usageError()
 	}
 	r, err := c.client.RecordEditWithResponse(c.ctx, &api.RecordEditParams{XCfasParticipant: c.as}, api.RecordEditJSONRequestBody{Path: args[0]})
+	if err != nil {
+		return c.fail(err)
+	}
+	return c.result(r.StatusCode(), r.Body, func() {})
+}
+
+func (c cli) activity(args []string) int {
+	if len(args) != 1 {
+		return c.usageError()
+	}
+	r, err := c.client.SetParticipantActivityWithResponse(c.ctx, c.as, &api.SetParticipantActivityParams{XCfasParticipant: c.as}, api.ActivityReport{Activity: api.ParticipantActivity(args[0])})
 	if err != nil {
 		return c.fail(err)
 	}

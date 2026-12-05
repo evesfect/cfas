@@ -66,6 +66,8 @@ type Round struct {
 	// Queue lists the members still to get a turn, in ready order.
 	Queue []string `json:"queue"`
 	Turn  *Turn    `json:"turn,omitempty"`
+	// BarrierWaitingFor is the blocker list last published for this open round.
+	BarrierWaitingFor []string `json:"barrierWaitingFor"`
 	// HoldID is the write-hold on the roots, from opening until setup is done.
 	HoldID        string `json:"holdId,omitempty"`
 	AttentionSent bool   `json:"attentionSent,omitempty"`
@@ -75,13 +77,14 @@ type Round struct {
 
 // Member is a task in a round. ReadyAt and Setup are fixed when the round compiles.
 type Member struct {
-	Task      string             `json:"task"`
-	Issue     int                `json:"issue"`
-	Owner     string             `json:"owner"`
-	ReadyAt   *time.Time         `json:"readyAt,omitempty"`
-	Setup     *api.SetupScript   `json:"setup,omitempty"`
-	SetupDone bool               `json:"setupDone,omitempty"`
-	Outcome   *api.MemberOutcome `json:"outcome,omitempty"`
+	Task         string             `json:"task"`
+	Issue        int                `json:"issue"`
+	Owner        string             `json:"owner"`
+	ReadyAt      *time.Time         `json:"readyAt,omitempty"`
+	Setup        *api.SetupScript   `json:"setup,omitempty"`
+	SetupStarted bool               `json:"setupStarted,omitempty"`
+	SetupDone    bool               `json:"setupDone,omitempty"`
+	Outcome      *api.MemberOutcome `json:"outcome,omitempty"`
 }
 
 // Turn is the current turn. EndedBy is empty while it runs; Applied records that
@@ -186,10 +189,12 @@ func (s *Scheduler) Kick() {
 
 // Run runs rounds until ctx ends.
 func (s *Scheduler) Run(ctx context.Context) {
-	if h, err := s.engine.Check(ctx); err == nil {
-		s.mu.Lock()
-		s.health = h
-		s.mu.Unlock()
+	h, err := s.engine.Check(ctx)
+	if err != nil {
+		h = api.EditorHealth{}
+	}
+	if err := s.publishEditorHealth(ctx, h); err != nil && ctx.Err() == nil {
+		s.log.Error("record Editor health", "err", err)
 	}
 	go s.follow(ctx)
 	for {
@@ -211,6 +216,31 @@ func (s *Scheduler) Run(ctx context.Context) {
 		case <-wait:
 		}
 	}
+}
+
+// publishEditorHealth compares against the last published status, including across restart.
+func (s *Scheduler) publishEditorHealth(ctx context.Context, h api.EditorHealth) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.health = h
+	const key = "editor_health"
+	previous, err := s.store.Setting(ctx, key)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	if previous == string(raw) || previous == "" && h == (api.EditorHealth{}) {
+		return nil
+	}
+	return s.store.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.Set(key, string(raw)); err != nil {
+			return err
+		}
+		return tx.Event(s.clock.Now(), api.EventTypeEditorHealthChanged, "", false, api.EditorHealthChangedData{Editor: h})
+	})
 }
 
 // follow kicks the loop on every workreg event, so that a member released or
@@ -342,6 +372,7 @@ func (s *Scheduler) open(ctx context.Context, tasks map[string]workreg.Task) err
 		}
 	}
 	slices.SortFunc(r.Members, func(a, b Member) int { return cmp.Compare(taskNumber(a.Task), taskNumber(b.Task)) })
+	r.BarrierWaitingFor = waitingFor(r, s.states)
 	if err := s.save(ctx, r, func(tx *store.Tx) error {
 		return tx.Event(r.OpenedAt, api.EventTypeRoundOpened, "", false, api.RoundOpenedData{Round: s.view(r)})
 	}); err != nil {
@@ -436,23 +467,30 @@ func (s *Scheduler) liftStrayHolds(ctx context.Context) error {
 // the compile. Members whose task was released leave the round.
 func (s *Scheduler) barrier(ctx context.Context, r *Round, tasks map[string]workreg.Task) (bool, <-chan time.Time, error) {
 	members := slices.DeleteFunc(slices.Clone(r.Members), func(m Member) bool { _, active := tasks[m.Task]; return !active })
-	if len(members) != len(r.Members) {
-		r.Members = members
-		if err := s.save(ctx, r, nil); err != nil {
+	updated := *r
+	updated.Members = members
+	waiting := waitingFor(&updated, s.states)
+	changed := len(waiting) > 0 && (r.StartsAt != nil || !slices.Equal(waiting, r.BarrierWaitingFor))
+	now := s.clock.Now()
+	if changed {
+		updated.StartsAt = nil
+		updated.BarrierWaitingFor = waiting
+	}
+	if changed || len(members) != len(r.Members) {
+		if err := s.save(ctx, &updated, func(tx *store.Tx) error {
+			if !changed {
+				return nil
+			}
+			return tx.Event(now, api.EventTypeRoundBarrierChanged, "", false, api.RoundWaitingData{Round: r.ID, WaitingFor: waiting})
+		}); err != nil {
 			return false, nil, err
 		}
+		*r = updated
 	}
 	if len(r.Members) == 0 {
 		return true, nil, s.close(ctx, r)
 	}
-	now := s.clock.Now()
-	if waiting := waitingFor(r, s.states); len(waiting) > 0 {
-		if r.StartsAt != nil { // a member withdrew during the notice
-			r.StartsAt = nil
-			if err := s.save(ctx, r, nil); err != nil {
-				return false, nil, err
-			}
-		}
+	if len(waiting) > 0 {
 		if r.AttentionSent {
 			return false, nil, nil
 		}
@@ -466,12 +504,14 @@ func (s *Scheduler) barrier(ctx context.Context, r *Round, tasks map[string]work
 	}
 	if r.StartsAt == nil {
 		starts := now.Add(s.set.Notice)
-		r.StartsAt = &starts
-		if err := s.save(ctx, r, func(tx *store.Tx) error {
+		updated = *r
+		updated.StartsAt, updated.BarrierWaitingFor = &starts, waiting
+		if err := s.save(ctx, &updated, func(tx *store.Tx) error {
 			return tx.Event(now, api.EventTypeRoundNotice, "", false, api.RoundNoticeData{Round: r.ID, StartsAt: starts})
 		}); err != nil {
 			return false, nil, err
 		}
+		*r = updated
 	}
 	if now.Before(*r.StartsAt) {
 		return false, s.clock.After(r.StartsAt.Sub(now)), nil
@@ -589,6 +629,17 @@ func (s *Scheduler) setup(ctx context.Context, r *Round) error {
 		if m.Outcome != nil || m.Setup == nil || m.SetupDone {
 			continue
 		}
+		task := m.Task
+		data := api.SetupTaskData{Round: r.ID, Task: task}
+		if !m.SetupStarted {
+			m.SetupStarted = true
+			if err := s.save(ctx, r, func(tx *store.Tx) error {
+				return tx.Event(s.clock.Now(), api.EventTypeSetupStarted, task, false, data)
+			}); err != nil {
+				m.SetupStarted = false
+				return err
+			}
+		}
 		file, entry := m.Setup.File, m.Setup.Entry
 		s.mu.Unlock()
 		failure, err := s.engine.RunSetup(ctx, file, entry)
@@ -598,19 +649,22 @@ func (s *Scheduler) setup(ctx context.Context, r *Round) error {
 		}
 		m.SetupDone = true
 		if failure == "" {
-			if err := s.save(ctx, r, nil); err != nil {
+			if err := s.save(ctx, r, func(tx *store.Tx) error {
+				return tx.Event(s.clock.Now(), api.EventTypeSetupSucceeded, task, false, data)
+			}); err != nil {
+				m.SetupDone = false
 				return err
 			}
 			continue
 		}
 		m.Outcome = ptr(api.MemberOutcomeSetupFailed)
-		task := m.Task
 		if err := s.save(ctx, r, func(tx *store.Tx) error {
 			if err := tx.Put(store.Results, task, api.TaskResult{Task: task, Round: &r.ID, CompileErrors: []api.CompileError{}, SetupError: &failure}); err != nil {
 				return err
 			}
 			return tx.Event(s.clock.Now(), api.EventTypeSetupFailed, task, false, api.SetupFailedData{Round: r.ID, Task: task, Error: failure})
 		}); err != nil {
+			m.SetupDone, m.Outcome = false, nil
 			return err
 		}
 		if err := s.applyFailures(ctx, r); err != nil {
@@ -688,8 +742,9 @@ func (s *Scheduler) turns(ctx context.Context, r *Round, tasks map[string]workre
 		if now := s.clock.Now(); now.Before(t.Deadline) {
 			return false, s.clock.After(t.Deadline.Sub(now)), nil
 		}
-		t.EndedBy, t.Passed, t.Report = api.TurnReportEndedByTimeout, false, fmt.Sprintf("The turn ran out of time (%v).", s.set.TurnMax)
-		if err := s.save(ctx, r, nil); err != nil {
+		ended := *t
+		ended.EndedBy, ended.Passed, ended.Report = api.TurnReportEndedByTimeout, false, fmt.Sprintf("The turn ran out of time (%v).", s.set.TurnMax)
+		if err := s.recordTurnEnd(ctx, r, ended); err != nil {
 			return false, nil, err
 		}
 	}
@@ -706,6 +761,20 @@ func (s *Scheduler) turns(ctx context.Context, r *Round, tasks map[string]workre
 		return false, nil, err
 	}
 	return true, nil, s.finishTurn(ctx, r, active)
+}
+
+// recordTurnEnd saves when the task can no longer drive the Editor, before cleanup.
+func (s *Scheduler) recordTurnEnd(ctx context.Context, r *Round, ended Turn) error {
+	updated := *r
+	updated.Turn = &ended
+	if err := s.save(ctx, &updated, func(tx *store.Tx) error {
+		return tx.Event(s.clock.Now(), api.EventTypeTurnOwnershipEnded, ended.Task, false,
+			api.TurnOwnershipEndedData{Round: r.ID, Task: ended.Task, EndedBy: api.TurnOwnershipEndedDataEndedBy(ended.EndedBy)})
+	}); err != nil {
+		return err
+	}
+	*r.Turn = ended
+	return nil
 }
 
 // applyTurn gives workreg the task's state after its turn: awaiting-approval with the

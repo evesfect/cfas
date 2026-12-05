@@ -19,10 +19,13 @@ import (
 	"github.com/evesfect/cfas/cfas/internal/workreg"
 )
 
-const usage = `usage: cfas <command> [arguments]
+const usage = `usage: cfas [<command> [arguments]]
+
+With no command, start CFAS if needed and open the read-only monitor.
 
 commands:
-  register [--shell | --human <name>]   bind this agent session, or a new shell, to a participant
+  register [-n <name>] [--shell | --human <name>]   bind this session or shell
+  agents                                show agents, activity and active tasks
   unregister                            end the caller's binding
   whoami                                print the caller's participant ID
   up [--repo <folder>]                  start workreg and validator in the background for   
@@ -30,6 +33,7 @@ commands:
                                         cfas.yaml, from the current folder (or --repo) upwards
   down                                  stop them
   status                                show the game repository and each service's health
+  tui [--view <view>] [--no-color]      open the read-only terminal monitor
   init --owner <name> <game repo>       onboard a game repository: cfas.yaml, agent
                                         instructions, skills, /approve and /reject, hooks
   hook claude|codex <event>             run by the hooks cfas init installs
@@ -47,11 +51,13 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
-	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
-		return 1
-	}
 	workregURL := or(getenv("WORKREG_URL"), "http://127.0.0.1:7410")
+	validatorURL := or(getenv("VALIDATOR_URL"), "http://127.0.0.1:7420")
+	if len(args) == 0 {
+		return runDefault(func() bool { _, err := running(ctx); return err == nil },
+			func() int { return up(ctx, nil, stdout, stderr, getenv) },
+			func() int { return tui(ctx, nil, stdin, stdout, stderr, workregURL, validatorURL) })
+	}
 	client, err := workreg.NewClientWithResponses(workregURL)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -61,6 +67,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	switch cmd, args := args[0], args[1:]; cmd {
 	case "register":
 		return c.register(args)
+	case "agents":
+		return c.agents(args)
 	case "unregister":
 		return c.unregister()
 	case "whoami":
@@ -71,16 +79,27 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return down(ctx, stdout, stderr)
 	case "status":
 		return status(ctx, stdout, getenv)
+	case "tui":
+		return tui(ctx, args, stdin, stdout, stderr, workregURL, validatorURL)
 	case "init":
 		return c.initRepo(args)
 	case "hook": // run by the agent CLIs' hooks that cfas init installs
-		return c.hook(args, stdin, or(getenv("VALIDATOR_URL"), "http://127.0.0.1:7420"))
+		return c.hook(args, stdin, validatorURL)
 	case "supervise": // started by up
 		return supervise(ctx, args, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n%s", cmd, usage)
 		return 1
 	}
+}
+
+func runDefault(running func() bool, start, monitor func() int) int {
+	if !running() {
+		if code := start(); code != 0 {
+			return code
+		}
+	}
+	return monitor()
 }
 
 type cli struct {
@@ -108,11 +127,15 @@ func (c cli) register(args []string) int {
 	fs.SetOutput(c.stderr)
 	shell := fs.Bool("shell", false, "register a new agent:<n> for this shell")
 	human := fs.String("human", "", "register human:<name>")
-	if fs.Parse(args) != nil || fs.NArg() > 0 || (*shell && *human != "") {
+	name := fs.String("n", "", "agent display name")
+	if fs.Parse(args) != nil || fs.NArg() > 0 || (*human != "" && (*shell || *name != "")) {
 		fmt.Fprint(c.stderr, usage)
 		return 1
 	}
 	var body workreg.RegisterParticipantJSONRequestBody
+	if *name != "" {
+		body.Name = name
+	}
 	switch kind, session := c.session(); {
 	case *shell:
 		body.Kind = workreg.Agent

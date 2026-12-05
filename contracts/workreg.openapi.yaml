@@ -59,6 +59,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ParticipantRecord" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "409":
+          description: The display name is already in use by a bound participant.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /participants/resolve:
     get:
@@ -78,6 +83,23 @@ paths:
               schema: { $ref: "#/components/schemas/ParticipantRecord" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /participants/by-name:
+    get:
+      operationId: findParticipantByName
+      summary: The bound agent with this exact display name.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9._-]+$" }
+      responses:
+        "200":
+          description: The bound agent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParticipantRecord" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /participants/{participantId}/binding:
     delete:
       operationId: unbindParticipant
@@ -86,13 +108,38 @@ paths:
         - name: participantId
           in: path
           required: true
-          schema: { $ref: "#/components/schemas/ParticipantId" }
+          schema: { $ref: "#/components/schemas/ParticipantIdentifier" }
       responses:
         "204":
           description: Unbound, or was not bound.
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: The participant owns an active task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /participants/{participantId}/activity:
+    post:
+      operationId: setParticipantActivity
+      summary: Report the calling agent's display-only activity.
+      parameters:
+        - name: participantId
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/ParticipantIdentifier" }
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActivityReport" }
+      responses:
+        "204":
+          description: Recorded, or unchanged.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The caller is not the bound agent named in the path.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -528,8 +575,7 @@ paths:
               type: object
               properties:
                 to:
-                  type: string
-                  description: The participant that takes over the task.
+                  $ref: "#/components/schemas/ParticipantIdentifier"
                 release:
                   type: boolean
                   description: Release instead of handing over.
@@ -589,13 +635,13 @@ components:
       in: header
       required: true
       description: The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
-      schema: { $ref: "#/components/schemas/ParticipantId" }
+      schema: { $ref: "#/components/schemas/ParticipantIdentifier" }
     ParticipantOptional:
       name: X-Cfas-Participant
       in: header
       required: false
       description: The calling participant; required when `mine` is set.
-      schema: { $ref: "#/components/schemas/ParticipantId" }
+      schema: { $ref: "#/components/schemas/ParticipantIdentifier" }
     PathQuery:
       name: path
       in: query
@@ -642,6 +688,11 @@ components:
       type: string
       pattern: "^(human|claude|codex|agent|service):[A-Za-z0-9._-]+$"
 
+    ParticipantIdentifier:
+      type: string
+      description: A participant ID or a bound agent's case-sensitive display name.
+      pattern: "^((human|claude|codex|agent|service):)?[A-Za-z0-9._-]+$"
+
     ParticipantKind:
       type: string
       enum: [human, claude, codex, agent]
@@ -650,7 +701,7 @@ components:
     Registration:
       type: object
       required: [kind]
-      description: claude and codex need session; human needs name; agent takes neither.
+      description: Claude and Codex need a session; a human needs a name. Agents and shells may set a display name on first registration.
       properties:
         kind: { $ref: "#/components/schemas/ParticipantKind" }
         session: { type: string, minLength: 1, description: "The agent CLI's own session ID." }
@@ -663,9 +714,29 @@ components:
         id: { $ref: "#/components/schemas/ParticipantId" }
         kind: { $ref: "#/components/schemas/ParticipantKind" }
         agentSession: { type: string, description: "`<kind>/<session-id>` for an agent CLI session." }
+        name: { type: string, description: "The name set at registration, if any." }
+        activity: { $ref: "#/components/schemas/ParticipantActivity" }
         bound: { type: boolean, description: "Registered and not unregistered since." }
         createdAt: { type: string, format: date-time }
         unboundAt: { type: string, format: date-time }
+
+    ParticipantActivity:
+      type: string
+      description: Display only; a missing activity is unknown.
+      enum: [working, idle, needs-input, gone, unknown]
+
+    ActivityReport:
+      type: object
+      required: [activity]
+      properties:
+        activity: { $ref: "#/components/schemas/ParticipantActivity" }
+
+    ParticipantActivityData:
+      type: object
+      required: [participantId, activity]
+      properties:
+        participantId: { $ref: "#/components/schemas/ParticipantId" }
+        activity: { $ref: "#/components/schemas/ParticipantActivity" }
 
     ParticipantData:
       type: object
@@ -935,6 +1006,10 @@ components:
             - hold.lifted
             - participant.registered
             - participant.unregistered
+            - participant.activity
+            - edit.recorded
+            - task.fresh
+          x-enum-varnames: [TaskClaimed, TaskStateChanged, TaskScopeChanged, TaskBlocked, TaskUnblocked, TaskApproved, TaskRejected, TaskReleased, TaskStale, TaskRecovered, HoldPlaced, HoldLifted, ParticipantRegistered, ParticipantUnregistered, ParticipantActivityChanged, EditRecorded, TaskFresh]
         project: { type: string }
         task: { type: string }
         attention: { type: boolean }
@@ -954,17 +1029,28 @@ components:
             - $ref: "#/components/schemas/HoldPlacedData"
             - $ref: "#/components/schemas/HoldLiftedData"
             - $ref: "#/components/schemas/ParticipantData"
+            - $ref: "#/components/schemas/ParticipantActivityData"
+            - $ref: "#/components/schemas/EditRecordedData"
+            - $ref: "#/components/schemas/TaskFreshData"
+
+    EditRecordedData:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string, description: Repo-relative path. }
 
     TaskClaimedData:
       type: object
       required: [task]
       properties:
         task: { $ref: "#/components/schemas/Task" }
+        owner: { $ref: "#/components/schemas/ParticipantId" }
     TaskStateChangedData:
       type: object
       required: [from, to]
       properties:
         from: { $ref: "#/components/schemas/TaskState" }
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         to: { $ref: "#/components/schemas/TaskState" }
         note: { type: string }
         ref: { type: string }
@@ -972,6 +1058,7 @@ components:
       type: object
       required: [scope]
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         scope:
           type: array
           items: { $ref: "#/components/schemas/ScopeEntry" }
@@ -979,27 +1066,32 @@ components:
       type: object
       required: [blocker]
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         blocker: { $ref: "#/components/schemas/Blocker" }
     TaskUnblockedData:
       type: object
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         answer: { type: string }
     TaskApprovedData:
       type: object
       required: [commit, approvedBy]
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         commit: { type: string }
         approvedBy: { $ref: "#/components/schemas/ParticipantId" }
     TaskRejectedData:
       type: object
       required: [feedback, rejectedBy]
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         feedback: { type: string }
         rejectedBy: { $ref: "#/components/schemas/ParticipantId" }
     TaskReleasedData:
       type: object
       required: [reverted]
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         reverted:
           type: boolean
           description: Whether the task's changed files were reverted.
@@ -1007,13 +1099,20 @@ components:
       type: object
       required: [from, to]
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         from: { $ref: "#/components/schemas/ParticipantId" }
         to: { $ref: "#/components/schemas/ParticipantId" }
     TaskStaleData:
       type: object
       required: [since]
       properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
         since: { type: string, format: date-time }
+    TaskFreshData:
+      type: object
+      required: [owner]
+      properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
     HoldPlacedData:
       type: object
       required: [hold]

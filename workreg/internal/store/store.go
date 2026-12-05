@@ -32,8 +32,10 @@ var (
 	schemaV3 string
 	//go:embed v4.sql
 	schemaV4 string
+	//go:embed v5.sql
+	schemaV5 string
 	// migrations[i] upgrades a database from user_version i to i+1.
-	migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4}
+	migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5}
 )
 
 // ErrNotFound is returned for an unknown task or hold.
@@ -225,7 +227,7 @@ func (s *Store) Claim(ctx context.Context, project, owner string, issue int, ent
 		if t, err = load(ctx, tx, seq); err != nil {
 			return err
 		}
-		return appendEvent(ctx, tx, now, "task.claimed", project, t.Id, false, api.TaskClaimedData{Task: t})
+		return appendEvent(ctx, tx, now, "task.claimed", project, t.Id, false, api.TaskClaimedData{Task: t, Owner: &t.Owner})
 	})
 	return t, err
 }
@@ -257,7 +259,7 @@ func (s *Store) ChangeScope(ctx context.Context, id string, add []api.ScopeEntry
 			return nil, err
 		}
 		after, err := load(ctx, tx, seq)
-		return &event{"task.scope_changed", false, api.TaskScopeChangedData{Scope: after.Scope}}, err
+		return &event{"task.scope_changed", false, api.TaskScopeChangedData{Scope: after.Scope, Owner: &t.Owner}}, err
 	})
 }
 
@@ -275,7 +277,7 @@ func (s *Store) ChangeState(ctx context.Context, id string, to task.State, note,
 		}
 		// Reaching awaiting-approval is the one state change that needs a human (§3.5).
 		return &event{"task.state_changed", to == task.AwaitingApproval, api.TaskStateChangedData{
-			From: t.State, To: api.TaskState(to), Note: optional(note), Ref: optional(ref),
+			From: t.State, To: api.TaskState(to), Note: optional(note), Ref: optional(ref), Owner: &t.Owner,
 		}}, nil
 	})
 }
@@ -308,7 +310,7 @@ func (s *Store) Block(ctx context.Context, id string, b api.Blocker, by string, 
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET blocker = ?, unblock_pending = 0 WHERE seq = ?`, raw, seq); err != nil {
 			return nil, err
 		}
-		return &event{"task.blocked", b.Kind == api.Question, api.TaskBlockedData{Blocker: b}}, nil
+		return &event{"task.blocked", b.Kind == api.Question, api.TaskBlockedData{Blocker: b, Owner: &t.Owner}}, nil
 	})
 }
 
@@ -332,7 +334,7 @@ func (s *Store) Unblock(ctx context.Context, id, answer, by string, now time.Tim
 			raw, api.ParticipantId(by) != t.Owner, seq); err != nil {
 			return nil, err
 		}
-		return &event{"task.unblocked", false, api.TaskUnblockedData{Answer: optional(answer)}}, nil
+		return &event{"task.unblocked", false, api.TaskUnblockedData{Answer: optional(answer), Owner: &t.Owner}}, nil
 	})
 }
 
@@ -348,7 +350,7 @@ func (s *Store) Reject(ctx context.Context, id, feedback, by string, now time.Ti
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET rejection = ? WHERE seq = ?`, feedback, seq); err != nil {
 			return nil, err
 		}
-		return &event{"task.rejected", false, api.TaskRejectedData{Feedback: feedback, RejectedBy: api.ParticipantId(by)}}, nil
+		return &event{"task.rejected", false, api.TaskRejectedData{Feedback: feedback, RejectedBy: api.ParticipantId(by), Owner: &t.Owner}}, nil
 	})
 }
 
@@ -361,7 +363,7 @@ func (s *Store) Approve(ctx context.Context, id, hash, by string, now time.Time)
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET commit_hash = ? WHERE seq = ?`, hash, seq); err != nil {
 			return nil, err
 		}
-		return &event{"task.approved", false, api.TaskApprovedData{Commit: hash, ApprovedBy: api.ParticipantId(by)}}, nil
+		return &event{"task.approved", false, api.TaskApprovedData{Commit: hash, ApprovedBy: api.ParticipantId(by), Owner: &t.Owner}}, nil
 	})
 }
 
@@ -371,7 +373,7 @@ func (s *Store) Release(ctx context.Context, id, by string, reverted bool, now t
 		if err := move(ctx, tx, seq, t, task.Released); err != nil {
 			return nil, err
 		}
-		return &event{"task.released", false, api.TaskReleasedData{Reverted: reverted}}, nil
+		return &event{"task.released", false, api.TaskReleasedData{Reverted: reverted, Owner: &t.Owner}}, nil
 	})
 }
 
@@ -387,11 +389,11 @@ func (s *Store) Recover(ctx context.Context, id, to, by string, now time.Time) (
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET owner = ?, stale = 0 WHERE seq = ?`, to, seq); err != nil {
 			return nil, err
 		}
-		return &event{"task.recovered", false, api.TaskRecoveredData{From: t.Owner, To: api.ParticipantId(to)}}, nil
+		return &event{"task.recovered", false, api.TaskRecoveredData{From: t.Owner, To: to, Owner: &to}}, nil
 	})
 }
 
-// SetStale records whether a task is stale; becoming stale records a task.stale event.
+// SetStale records whether a task is stale and emits an event on either transition.
 func (s *Store) SetStale(ctx context.Context, id string, stale bool, since, now time.Time) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		seq, err := lookup(ctx, tx, id)
@@ -402,14 +404,17 @@ func (s *Store) SetStale(ctx context.Context, id string, stale bool, since, now 
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 || !stale {
-			return nil
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
 		}
 		t, err := load(ctx, tx, seq)
 		if err != nil {
 			return err
 		}
-		return appendEvent(ctx, tx, now, "task.stale", t.Project, t.Id, true, api.TaskStaleData{Since: since})
+		if !stale {
+			return appendEvent(ctx, tx, now, "task.fresh", t.Project, t.Id, false, api.TaskFreshData{Owner: t.Owner})
+		}
+		return appendEvent(ctx, tx, now, "task.stale", t.Project, t.Id, true, api.TaskStaleData{Since: since, Owner: &t.Owner})
 	})
 }
 
@@ -611,13 +616,15 @@ func (s *Store) Holds(ctx context.Context, now time.Time) ([]api.Hold, error) {
 }
 
 // RecordEdit records that a participant edited a path.
-func (s *Store) RecordEdit(ctx context.Context, path, participant string, now time.Time) error {
+func (s *Store) RecordEdit(ctx context.Context, project, path, participant string, now time.Time) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		if err := register(ctx, tx, participant, now); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO edits(path, participant, at) VALUES(?, ?, ?)`, path, participant, stamp(now))
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO edits(path, participant, at) VALUES(?, ?, ?)`, path, participant, stamp(now)); err != nil {
+			return err
+		}
+		return appendEvent(ctx, tx, now, "edit.recorded", project, "", false, api.EditRecordedData{Path: path})
 	})
 }
 
