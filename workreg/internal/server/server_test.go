@@ -144,9 +144,9 @@ func claim(t *testing.T, e env, owner string, issue int, systems ...string) api.
 	return *r.JSON201
 }
 
-func setState(t *testing.T, e env, id string, to api.TaskState) *api.ChangeStateResponse {
+func setState(t *testing.T, e env, id, by string, to api.TaskState) *api.ChangeStateResponse {
 	t.Helper()
-	r, err := e.client.ChangeStateWithResponse(context.Background(), id, &api.ChangeStateParams{XCfasParticipant: as("human:eve")},
+	r, err := e.client.ChangeStateWithResponse(context.Background(), id, &api.ChangeStateParams{XCfasParticipant: as(by)},
 		api.ChangeStateJSONRequestBody{State: to})
 	if err != nil {
 		t.Fatal(err)
@@ -279,17 +279,17 @@ func TestChangeState(t *testing.T) {
 	e := newEnv(t)
 	claim(t, e, "claude:1", 12, "ui")
 
-	if r := setState(t, e, "T1", api.TaskStateBlocked); r.JSON200 == nil || r.JSON200.State != api.TaskStateBlocked {
+	if r := setState(t, e, "T1", "human:eve", api.TaskStateBlocked); r.JSON200 == nil || r.JSON200.State != api.TaskStateBlocked {
 		t.Fatalf("implementing → blocked: %d %s", r.StatusCode(), r.Body)
 	}
-	if r := setState(t, e, "T1", api.TaskStateDone); r.StatusCode() != 409 || errorCode(t, r.Body) != api.ErrorErrorCodeInvalidTransition {
+	if r := setState(t, e, "T1", "human:eve", api.TaskStateDone); r.StatusCode() != 409 || errorCode(t, r.Body) != api.ErrorErrorCodeInvalidTransition {
 		t.Errorf("blocked → done: %d %s", r.StatusCode(), r.Body)
 	}
-	setState(t, e, "T1", api.TaskStateImplementing)
-	if r := setState(t, e, "T1", api.TaskStateAwaitingTest); r.StatusCode() != 409 || errorCode(t, r.Body) != api.ErrorErrorCodeCommitInfoRequired {
+	setState(t, e, "T1", "human:eve", api.TaskStateImplementing)
+	if r := setState(t, e, "T1", "human:eve", api.TaskStateAwaitingTest); r.StatusCode() != 409 || errorCode(t, r.Body) != api.ErrorErrorCodeCommitInfoRequired {
 		t.Errorf("awaiting-test without commit info: %d %s", r.StatusCode(), r.Body)
 	}
-	if r := setState(t, e, "T9", api.TaskStateBlocked); r.StatusCode() != 404 {
+	if r := setState(t, e, "T9", "human:eve", api.TaskStateBlocked); r.StatusCode() != 404 {
 		t.Errorf("unknown task: %d", r.StatusCode())
 	}
 
@@ -393,7 +393,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	s.Close()
 
 	e := start(t, path, repo, 2*time.Second)
-	setState(t, e, "T1", api.TaskStateBlocked)
+	setState(t, e, "T1", "human:eve", api.TaskStateBlocked)
 	task := claim(t, e, "claude:2", 2, "combat")
 	if task.Id != "T2" {
 		t.Errorf("new task after restart: %s, want T2", task.Id)

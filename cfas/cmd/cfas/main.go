@@ -16,12 +16,13 @@ import (
 	"os/signal"
 	"strings"
 
+	"github.com/evesfect/cfas/cfas/internal/validator"
 	"github.com/evesfect/cfas/cfas/internal/workreg"
 )
 
 const usage = `usage: cfas [<command> [arguments]]
 
-With no command, start CFAS if needed and open the read-only monitor.
+With no command, start CFAS if needed and open the monitor.
 
 commands:
   register [-n <name>] [--shell | --human <name>]   bind this session or shell
@@ -34,15 +35,30 @@ commands:
   down                                  stop them
   restart [--repo <folder>]             restart CFAS for the running game repository
   status                                show the game repository and each service's health
-  tui [--view <view>] [--no-color]      open the read-only terminal monitor
+  tui [--view <view>] [--no-color]      open the terminal monitor, with engine controls
   init --owner <name> <game repo>       onboard a game repository: cfas.yaml, agent
                                         instructions, skills, /approve and /reject, hooks
   hook claude|codex <event>             run by the hooks cfas init installs
 
+engine controls and task decisions, as the user:
+  priority agents|user                  agents: rounds start after the notice;
+                                        user: no round runs until you run it
+  round run                             run the round whose barrier is met now
+  round abort [--now]                   abort the round at the next safe boundary;
+                                        --now is the emergency stop
+  turn end [<reason>]                   end the current turn; its task fails
+  approve <agent|task>...               commit a task awaiting approval
+  reject <agent|task> <feedback>        send a task awaiting approval back to its agent
+  answer <agent|task> <answer>          answer a blocked task's question
+  review [--repo <folder>] <agent|task> show a task's summary, turn report and diff
+These act as --as <id>, else CFAS_ID, else human:<owner> from the game
+repository's cfas.yaml. An agent names its one task in the state the command needs.
+
 CFAS keeps running after the terminal that ran cfas up is closed, until cfas down.
 register prints the participant ID; with --shell or --human it prints
 "export CFAS_ID=<id>", for eval "$(cfas register --shell)".
-workreg is found at WORKREG_URL, by default http://127.0.0.1:7410.
+workreg is found at WORKREG_URL, by default http://127.0.0.1:7410; validator at
+VALIDATOR_URL, by default http://127.0.0.1:7420.
 `
 
 func main() {
@@ -57,15 +73,26 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) == 0 {
 		return runDefault(func() bool { _, err := running(ctx); return err == nil },
 			func() int { return up(ctx, nil, stdout, stderr, getenv) },
-			func() int { return tui(ctx, nil, stdin, stdout, stderr, workregURL, validatorURL) })
+			func() int { return tui(ctx, nil, stdin, stdout, stderr, workregURL, validatorURL, getenv) })
 	}
 	client, err := workreg.NewClientWithResponses(workregURL)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	c := cli{ctx: ctx, client: client, stdout: stdout, stderr: stderr, getenv: getenv}
+	v, err := validator.NewClientWithResponses(validatorURL)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	c := cli{ctx: ctx, client: client, validator: v, stdout: stdout, stderr: stderr, getenv: getenv}
 	switch cmd, args := args[0], args[1:]; cmd {
+	case "priority", "round", "turn":
+		return c.engine(cmd, args)
+	case "approve", "reject", "answer":
+		return c.decide(cmd, args)
+	case "review":
+		return c.review(args)
 	case "register":
 		return c.register(args)
 	case "agents":
@@ -85,7 +112,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "status":
 		return status(ctx, stdout, getenv)
 	case "tui":
-		return tui(ctx, args, stdin, stdout, stderr, workregURL, validatorURL)
+		return tui(ctx, args, stdin, stdout, stderr, workregURL, validatorURL, getenv)
 	case "init":
 		return c.initRepo(args)
 	case "hook": // run by the agent CLIs' hooks that cfas init installs
@@ -110,6 +137,7 @@ func runDefault(running func() bool, start, monitor func() int) int {
 type cli struct {
 	ctx            context.Context
 	client         *workreg.ClientWithResponses
+	validator      *validator.ClientWithResponses
 	stdout, stderr io.Writer
 	getenv         func(string) string
 }

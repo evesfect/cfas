@@ -18,9 +18,6 @@ import (
 	"github.com/evesfect/cfas/validator/internal/workreg"
 )
 
-// errNotBuilt answers the operations of later build steps (PLAN.md §7) with 501.
-var errNotBuilt = errors.New("not built yet")
-
 // Handler returns the HTTP handler for the API.
 func (s *Scheduler) Handler() http.Handler {
 	strict := api.NewStrictHandlerWithOptions(s, nil, api.StrictHTTPServerOptions{
@@ -28,10 +25,6 @@ func (s *Scheduler) Handler() http.Handler {
 			writeError(w, http.StatusBadRequest, api.ErrorErrorCodeBadRequest, err.Error())
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
-			if errors.Is(err, errNotBuilt) {
-				writeError(w, http.StatusNotImplemented, api.ErrorErrorCodeNotBuilt, err.Error())
-				return
-			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		},
 	})
@@ -71,10 +64,26 @@ func (s *Scheduler) view(r *Round) api.Round {
 	if r.State == api.Open {
 		v.WaitingFor = waitingFor(r, s.states)
 	}
-	if r.Turn != nil && r.Turn.EndedBy == "" {
+	if !r.Emergency && r.Turn != nil && r.Turn.EndedBy == "" {
 		v.CurrentTurn = &api.Turn{Task: r.Turn.Task, StartedAt: r.Turn.StartedAt, Deadline: r.Turn.Deadline}
 	}
+	if r.Stopping {
+		v.Stopping = &r.Stopping
+	}
+	if r.SafetyAttention {
+		v.EditorSafetyPending = &r.SafetyAttention
+	}
 	return v
+}
+
+// human reports whether the caller is a human, who alone uses the engine controls (§2).
+func (s *Scheduler) human(ctx context.Context, by string) (bool, error) {
+	caller, err := s.participantID(ctx, by)
+	return strings.HasPrefix(caller, "human:"), err
+}
+
+func forbidden(what string) api.ForbiddenJSONResponse {
+	return api.ForbiddenJSONResponse(apiError(api.ErrorErrorCodeForbidden, "only a human may "+what))
 }
 
 func (s *Scheduler) participantID(ctx context.Context, by string) (string, error) {
@@ -118,10 +127,14 @@ func (s *Scheduler) task(ctx context.Context, id, by string) (workreg.Task, *api
 
 // DeclareReady moves the task to awaiting-test and records when, which orders the
 // turns. A task that is not a member of the open round waits for the next (§5.3).
+// Once the task has used its retry budget it needs a reason, kept as the
+// transition's note in workreg; at twice the budget, also one grant from the user
+// for each failure since (§5.9).
 func (s *Scheduler) DeclareReady(ctx context.Context, r api.DeclareReadyRequestObject) (api.DeclareReadyResponseObject, error) {
 	var setup *api.SetupScript
-	if r.Body != nil && r.Body.Setup != nil {
-		setup = r.Body.Setup
+	var reason string
+	if r.Body != nil {
+		setup, reason = r.Body.Setup, strings.TrimSpace(deref(r.Body.Reason))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -143,12 +156,53 @@ func (s *Scheduler) DeclareReady(ctx context.Context, r api.DeclareReadyRequestO
 		workreg.TaskStateImplementing: {workreg.TaskStateAwaitingTest},
 		workreg.TaskStateFailed:       {workreg.TaskStateImplementing, workreg.TaskStateAwaitingTest},
 	}[t.State]
-	if steps == nil {
+	switch {
+	case t.State == workreg.TaskStateBlocked:
+		return api.DeclareReady409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState,
+			"%s is blocked until the user answers; run `workreg wait %s`", t.Id, t.Id)}, nil
+	case steps == nil:
 		return api.DeclareReady409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState,
 			"%s is %s; only an implementing or failed task can declare ready", t.Id, t.State)}, nil
+	case t.CommitInfo == nil:
+		return api.DeclareReady409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeCommitInfoRequired,
+			"%s needs commit info before awaiting-test", t.Id)}, nil
 	}
+	counts, err := s.failures(ctx)
+	if err != nil {
+		return nil, err
+	}
+	n := counts[t.Id]
+	if reason == "" && n >= s.set.MaxFailures {
+		return api.DeclareReady409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeReasonRequired,
+			"%s failed %d times, its retry budget; declare ready with --reason saying why it passes now", t.Id, n)}, nil
+	}
+	var grant *workreg.RetryGrant
+	if n >= 2*s.set.MaxFailures {
+		if b := t.Blocker; b != nil && b.RetryBudget != nil && b.RetryGrant != nil &&
+			b.RetryGrant.Budget == *b.RetryBudget && b.RetryBudget.Generation == n &&
+			strings.HasPrefix(b.RetryGrant.Responder, "human:") {
+			grant = b.RetryGrant
+		}
+		if grant == nil {
+			if err := s.askForRetry(ctx, t.Id, n); err != nil {
+				return nil, err
+			}
+			return api.DeclareReady409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState,
+				"%s failed %d times; only the user can grant one attempt by answering the budget question with exactly \"retry\"", t.Id, n)}, nil
+		}
+	}
+	rd := Readiness{Task: t.Id, At: s.clock.Now(), Setup: setup}
+	if err := s.store.Update(ctx, func(tx *store.Tx) error { return tx.Put(store.Readiness, t.Id, rd) }); err != nil {
+		return nil, err
+	}
+	s.ready[t.Id] = rd
 	for _, to := range steps {
-		resp, err := s.wr.ChangeStateWithResponse(ctx, t.Id, &workreg.ChangeStateParams{XCfasParticipant: self}, workreg.StateChange{State: to})
+		change := workreg.StateChange{State: to}
+		if to == workreg.TaskStateAwaitingTest {
+			change.Note = optional(reason)
+			change.RetryGrant = grant
+		}
+		resp, err := s.wr.ChangeStateWithResponse(ctx, t.Id, &workreg.ChangeStateParams{XCfasParticipant: self}, change)
 		if err != nil {
 			return nil, err
 		}
@@ -163,11 +217,6 @@ func (s *Scheduler) DeclareReady(ctx context.Context, r api.DeclareReadyRequestO
 			return nil, fmt.Errorf("workreg %s → %s: %s %s", t.Id, to, resp.Status(), resp.Body)
 		}
 	}
-	rd := Readiness{Task: t.Id, At: s.clock.Now(), Setup: setup}
-	if err := s.store.Update(ctx, func(tx *store.Tx) error { return tx.Put(store.Readiness, t.Id, rd) }); err != nil {
-		return nil, err
-	}
-	s.ready[t.Id] = rd
 	s.states[t.Id] = workreg.TaskStateAwaitingTest
 	if s.round == nil {
 		tasks, err := s.tasks(ctx)
@@ -205,13 +254,22 @@ func (s *Scheduler) WithdrawReady(ctx context.Context, r api.WithdrawReadyReques
 	case refused != nil:
 		return api.WithdrawReady409JSONResponse{StateErrorJSONResponse: api.StateErrorJSONResponse(*refused)}, nil
 	}
-	if rd := s.round; rd != nil && rd.State != api.Open && member(rd, t.Id) != nil {
+	rd := s.round
+	inRound := rd != nil && member(rd, t.Id) != nil
+	if inRound && rd.State != api.Open && rd.State != api.WaitingRun && !rd.Preflight {
 		return api.WithdrawReady409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState,
 			"round %d is %s; %s can no longer withdraw", rd.ID, rd.State, t.Id)}, nil
 	}
 	if t.State != workreg.TaskStateAwaitingTest {
 		return api.WithdrawReady409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState, "%s is %s, not awaiting-test", t.Id, t.State)}, nil
 	}
+	// Invalidate first: a crash after workreg sees the withdrawal must never reuse the request.
+	if inRound {
+		if err := s.invalidateRun(ctx, rd); err != nil {
+			return nil, err
+		}
+	}
+	defer s.Kick()
 	if err := s.changeState(ctx, t.Id, workreg.TaskStateImplementing, "Readiness withdrawn.", ""); err != nil {
 		return nil, err
 	}
@@ -231,7 +289,7 @@ func (s *Scheduler) EndTurn(ctx context.Context, r api.EndTurnRequestObject) (ap
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rd := s.round
-	if rd == nil || rd.State != api.Turns || rd.Turn == nil || rd.Turn.EndedBy != "" || rd.Turn.Task != r.Body.Task {
+	if rd == nil || rd.State != api.Turns || rd.Emergency || rd.Turn == nil || rd.Turn.EndedBy != "" || rd.Turn.Task != r.Body.Task {
 		return api.EndTurn409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeNotYourTurn, "it is not %s's turn", r.Body.Task)}, nil
 	}
 	caller, err := s.participantID(ctx, by)
@@ -261,12 +319,7 @@ func (s *Scheduler) EndTurn(ctx context.Context, r api.EndTurnRequestObject) (ap
 	if err := s.applyTurn(ctx, rd); err != nil {
 		return nil, fmt.Errorf("the turn ended, but workreg did not take the result yet (validator retries): %w", err)
 	}
-	result := api.TaskResult{Task: t.Task, Round: &rd.ID, CompileErrors: []api.CompileError{},
-		Turn: &api.TurnReport{Passed: t.Passed, Report: t.Report, Evidence: append([]string{}, evidence...), EndedBy: t.EndedBy}}
-	if t.Passed {
-		result.TestRef = ptr(testRef(rd.ID))
-	}
-	return api.EndTurn200JSONResponse(result), nil
+	return api.EndTurn200JSONResponse(turnResult(rd.ID, ended)), nil
 }
 
 // keepEvidence copies the turn's evidence files into the evidence folder and returns their stored names.
@@ -348,7 +401,7 @@ func (s *Scheduler) GetStatus(context.Context, api.GetStatusRequestObject) (api.
 	if r := s.round; r != nil {
 		v := s.view(r)
 		st.Round = &v
-		if r.State != api.Open {
+		if r.State != api.Open && r.State != api.WaitingRun {
 			st.Lock = fmt.Sprintf("round:%d", r.ID)
 		}
 	}
@@ -379,25 +432,49 @@ func (s *Scheduler) ListRounds(ctx context.Context, _ api.ListRoundsRequestObjec
 	return rounds, err
 }
 
-// SetPriority accepts agents only: user priority is built in PLAN.md §7 step 4.
+// SetPriority switches the Editor priority (§5.4). Switching to user while a round
+// compiles, sets up or runs turns makes it stop at the next safe boundary.
 func (s *Scheduler) SetPriority(ctx context.Context, r api.SetPriorityRequestObject) (api.SetPriorityResponseObject, error) {
-	if r.Body.Priority != api.Agents {
-		return api.SetPriority400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiError(api.ErrorErrorCodeNotBuilt,
-			"user priority is not built yet (PLAN.md §7 step 4)"))}, nil
+	p := r.Body.Priority
+	if p != api.Agents && p != api.User {
+		return api.SetPriority400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiError(api.ErrorErrorCodeBadRequest, "priority is user or agents"))}, nil
+	}
+	if ok, err := s.human(ctx, r.Params.XCfasParticipant); err != nil {
+		return nil, err
+	} else if !ok {
+		return api.SetPriority403JSONResponse{ForbiddenJSONResponse: forbidden("set the Editor priority")}, nil
 	}
 	s.mu.Lock()
-	if s.priority != r.Body.Priority {
+	if s.priority != p {
+		rd := s.round
+		stop := p == api.User && rd != nil && (rd.State == api.Compiling || rd.State == api.Setup || rd.State == api.Turns)
+		cancelRun := p == api.User && rd != nil && rd.RunRequested
+		var updated Round
+		if stop || cancelRun {
+			updated = *rd
+			updated.Stopping = rd.Stopping || stop
+			updated.RunRequested = false
+		}
 		err := s.store.Update(ctx, func(tx *store.Tx) error {
-			if err := tx.Set("priority", string(r.Body.Priority)); err != nil {
+			if err := tx.Set("priority", string(p)); err != nil {
 				return err
 			}
-			return tx.Event(s.clock.Now(), api.EventTypePriorityChanged, "", false, api.PriorityChangedData{Priority: r.Body.Priority})
+			if stop || cancelRun {
+				if err := tx.Put(store.Rounds, rd.ID, updated); err != nil {
+					return err
+				}
+			}
+			return tx.Event(s.clock.Now(), api.EventTypePriorityChanged, "", false, api.PriorityChangedData{Priority: p})
 		})
 		if err != nil {
 			s.mu.Unlock()
 			return nil, err
 		}
-		s.priority = r.Body.Priority
+		s.priority = p
+		if stop || cancelRun {
+			*rd = updated
+		}
+		s.Kick()
 	}
 	s.mu.Unlock()
 	st, err := s.GetStatus(ctx, api.GetStatusRequestObject{})
@@ -455,18 +532,145 @@ func (e eventStream) VisitStreamEventsResponse(w http.ResponseWriter) error {
 	}
 }
 
-// The engine controls and the turn-check hook come in later build steps (PLAN.md §7).
-
-func (s *Scheduler) EndTurnByHuman(context.Context, api.EndTurnByHumanRequestObject) (api.EndTurnByHumanResponseObject, error) {
-	return nil, fmt.Errorf("ending a turn as a human is %w (PLAN.md §7 step 4)", errNotBuilt)
+// EndTurnByHuman ends the current turn as failed with the human's reason.
+func (s *Scheduler) EndTurnByHuman(ctx context.Context, r api.EndTurnByHumanRequestObject) (api.EndTurnByHumanResponseObject, error) {
+	if ok, err := s.human(ctx, r.Params.XCfasParticipant); err != nil {
+		return nil, err
+	} else if !ok {
+		return api.EndTurnByHuman403JSONResponse{ForbiddenJSONResponse: forbidden("end a turn")}, nil
+	}
+	reason := "no reason given"
+	if r.Body != nil && strings.TrimSpace(deref(r.Body.Reason)) != "" {
+		reason = strings.TrimSpace(*r.Body.Reason)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rd := s.round
+	if rd == nil || rd.State != api.Turns || rd.Emergency || rd.Turn == nil || rd.Turn.EndedBy != "" {
+		return api.EndTurnByHuman409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState, "no turn is running")}, nil
+	}
+	ended := *rd.Turn
+	ended.EndedBy, ended.Passed, ended.Report = api.TurnReportEndedByHuman, false, "The user ended the turn: "+reason
+	if err := s.recordTurnEnd(ctx, rd, ended); err != nil {
+		return nil, err
+	}
+	s.Kick()
+	if err := s.applyTurn(ctx, rd); err != nil {
+		return nil, fmt.Errorf("the turn ended, but workreg did not take the result yet (validator retries): %w", err)
+	}
+	return api.EndTurnByHuman204Response{}, nil
 }
 
-func (s *Scheduler) RunRound(context.Context, api.RunRoundRequestObject) (api.RunRoundResponseObject, error) {
-	return nil, fmt.Errorf("running a round is %w (PLAN.md §7 step 4)", errNotBuilt)
+// RunRound runs a round whose barrier is met now: it skips the notice, or starts a
+// round waiting in waiting-run (§5.4). A round waiting on an unusable Editor checks
+// it again at once.
+func (s *Scheduler) RunRound(ctx context.Context, r api.RunRoundRequestObject) (api.RunRoundResponseObject, error) {
+	if ok, err := s.human(ctx, r.Params.XCfasParticipant); err != nil {
+		return nil, err
+	} else if !ok {
+		return api.RunRound403JSONResponse{ForbiddenJSONResponse: forbidden("run a round")}, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rd := s.round
+	switch {
+	case rd == nil:
+		return api.RunRound404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiError(api.ErrorErrorCodeNoRound, "no round is open"))}, nil
+	case rd.SafetyAttention || rd.State == api.Compiling && rd.EditorProblem != "" && !rd.Stopping:
+		s.checkNow = true
+		s.Kick()
+		return api.RunRound200JSONResponse(s.view(rd)), nil
+	case rd.Stopping || rd.State != api.Open && rd.State != api.WaitingRun:
+		return api.RunRound409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState, "round %d is already %s", rd.ID, rd.State)}, nil
+	}
+	if _, err := s.tasks(ctx); err != nil {
+		return nil, err
+	}
+	if waiting := waitingFor(rd, s.states); len(waiting) > 0 {
+		return api.RunRound409JSONResponse{StateErrorJSONResponse: stateError(api.ErrorErrorCodeInvalidState,
+			"round %d still waits for %s", rd.ID, strings.Join(waiting, ", "))}, nil
+	}
+	updated := *rd
+	updated.RunRequested = true
+	if err := s.save(ctx, &updated, nil); err != nil {
+		return nil, err
+	}
+	*rd = updated
+	s.Kick()
+	return api.RunRound200JSONResponse(s.view(rd)), nil
 }
 
-func (s *Scheduler) AbortRound(context.Context, api.AbortRoundRequestObject) (api.AbortRoundResponseObject, error) {
-	return nil, fmt.Errorf("aborting a round is %w (PLAN.md §7 step 4)", errNotBuilt)
+// invalidateRun discards a pending run before its readiness can change.
+func (s *Scheduler) invalidateRun(ctx context.Context, r *Round) error {
+	updated := *r
+	updated.RunRequested, updated.Preflight = false, false
+	updated.StartsAt, updated.EditorProblem = nil, ""
+	if r.State != api.Open {
+		if err := s.moveTo(ctx, &updated, api.Open, nil); err != nil {
+			return err
+		}
+	} else if err := s.save(ctx, &updated, nil); err != nil {
+		return err
+	}
+	*r = updated
+	return nil
+}
+
+// AbortRound aborts a round that has not started compiling at once; otherwise the
+// round stops at the next safe boundary. now is the emergency stop: it also ends the
+// turn at once, and drops the result of a compile or setup script the Editor is
+// running, which is never interrupted (§5.4). The next round waits for RunRound.
+func (s *Scheduler) AbortRound(ctx context.Context, r api.AbortRoundRequestObject) (api.AbortRoundResponseObject, error) {
+	if ok, err := s.human(ctx, r.Params.XCfasParticipant); err != nil {
+		return nil, err
+	} else if !ok {
+		return api.AbortRound403JSONResponse{ForbiddenJSONResponse: forbidden("abort a round")}, nil
+	}
+	now := r.Body != nil && deref(r.Body.Now)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rd := s.round
+	if rd == nil {
+		return api.AbortRound404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiError(api.ErrorErrorCodeNoRound, "no round is open"))}, nil
+	}
+	defer s.Kick()
+	if err := s.requestAbort(ctx, rd, now); err != nil {
+		return nil, err
+	}
+	if rd.State == api.Open || rd.State == api.WaitingRun {
+		if err := s.abort(ctx, rd); err != nil {
+			return nil, err
+		}
+	}
+	return api.AbortRound200JSONResponse(s.view(rd)), nil
+}
+
+// requestAbort commits the explicit-run requirement, stop intent and permission
+// revocation together. Recovery also uses it to repair older emergency records.
+func (s *Scheduler) requestAbort(ctx context.Context, r *Round, emergency bool) error {
+	updated := *r
+	updated.Stopping, updated.Emergency = true, r.Emergency || emergency
+	updated.RunRequested = false
+	revoke := updated.Emergency && r.Turn != nil && r.Turn.EndedBy == ""
+	if revoke {
+		ended := *r.Turn
+		ended.EndedBy, ended.Report = api.TurnReportEndedByEmergencyStop, "An emergency stop ended the turn."
+		updated.Turn = &ended
+	}
+	if err := s.save(ctx, &updated, func(tx *store.Tx) error {
+		if err := tx.Set(runRequiredKey, "true"); err != nil {
+			return err
+		}
+		if revoke {
+			return s.turnOwnershipEnded(tx, &updated, *updated.Turn)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	*r = updated
+	s.runRequired = true
+	return nil
 }
 
 // CheckTurn decides whether an agent may run an engine command now (§5.6): read-only
@@ -480,7 +684,7 @@ func (s *Scheduler) CheckTurn(ctx context.Context, r api.CheckTurnRequestObject)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if rd := s.round; rd != nil && rd.State == api.Turns && rd.Turn != nil && rd.Turn.EndedBy == "" {
+	if rd := s.round; rd != nil && rd.State == api.Turns && !rd.Emergency && rd.Operation == "" && rd.Turn != nil && rd.Turn.EndedBy == "" {
 		caller, err := s.participantID(ctx, r.Params.Participant)
 		if err != nil {
 			return nil, err

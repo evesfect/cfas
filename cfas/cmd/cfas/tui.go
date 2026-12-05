@@ -8,11 +8,13 @@ import (
 	"io"
 
 	"slices"
+	"strings"
 
 	"github.com/evesfect/cfas/cfas/internal/monitor"
+	"github.com/evesfect/cfas/cfas/internal/validator"
 )
 
-func tui(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workregURL, validatorURL string) int {
+func tui(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workregURL, validatorURL string, getenv func(string) string) int {
 	flags := flag.NewFlagSet("tui", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	view := flags.String("view", "overview", "open overview, timeline, agents, round, attention, holds, audit, events or help")
@@ -28,13 +30,36 @@ func tui(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	v, err := validator.NewClientWithResponses(validatorURL)
+	if err != nil {
+		fmt.Fprintln(stderr, "cfas tui:", err)
+		return 1
+	}
+	c := cli{ctx: ctx, validator: v, getenv: getenv}
+	control := c.monitorControl()
 	updates, err := monitor.Watch(ctx, workregURL, validatorURL, "")
 	if err == nil {
-		err = monitor.Run(ctx, stdin, stdout, *view, *noColor, updates)
+		err = monitor.Run(ctx, stdin, stdout, *view, *noColor, updates, control)
 	}
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintln(stderr, "cfas tui:", err)
 		return 1
 	}
 	return 0
+}
+
+func (c cli) monitorControl() monitor.Control {
+	if _, session := c.session(); session != "" {
+		return nil
+	}
+	if id := c.getenv("CFAS_ID"); id != "" && !strings.HasPrefix(id, "human:") {
+		return nil
+	}
+	return func(action string) (string, error) {
+		caller, err := c.user("")
+		if err != nil {
+			return "", err
+		}
+		return engineControl(c.ctx, c.validator, caller, action, "ended from the monitor")
+	}
 }

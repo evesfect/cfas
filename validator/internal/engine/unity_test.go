@@ -144,6 +144,7 @@ func TestTurnScene(t *testing.T) {
 	if err != nil || scene != "Assets/Scenes/Main.unity" {
 		t.Fatalf("BeginTurn = %q, %v", scene, err)
 	}
+	f.answers["command script eval"] = answer{out: "true"}
 	if err := u.CleanupTurn(ctx, scene); err != nil {
 		t.Fatal(err)
 	}
@@ -154,5 +155,35 @@ func TestTurnScene(t *testing.T) {
 	if !slices.Equal(ran, []string{"command editor.playmode stop", "command editor.playmode stop_scenario", "command script eval"}) ||
 		!strings.Contains(f.calls[3][3], `OpenScene("Assets/Scenes/Main.unity")`) {
 		t.Errorf("cleanup ran %q", f.calls[1:])
+	}
+}
+
+func TestConfirmSafeRequiresPositiveEditorEvidence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, operation string
+		compile, eval   answer
+		safe            bool
+	}{
+		{"compile still pending", "compile", answer{out: `{"status":"compiling"}`}, answer{out: "true"}, false},
+		{"compile status unavailable", "compile", answer{exit: 12}, answer{out: "true"}, false},
+		{"compile finished unsuccessfully", "compile", answer{out: `{"status":"failed"}`}, answer{out: "true"}, true},
+		{"Editor busy", "setup", answer{}, answer{out: "false"}, false},
+		{"Editor output unknown", "turn cleanup", answer{}, answer{out: "null"}, false},
+		{"Editor dialogue blocks probe", "setup", answer{}, answer{exit: 18}, false},
+		{"Editor idle", "setup", answer{}, answer{out: "true"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			u, f := newUnity(map[string]answer{"command script recompile_status": tc.compile, "command script eval": tc.eval})
+			if err := u.ConfirmSafe(t.Context(), tc.operation); (err == nil) != tc.safe {
+				t.Fatalf("ConfirmSafe error %v, want safe=%v", err, tc.safe)
+			}
+			for _, call := range f.calls {
+				if call[2] == "eval" && !strings.Contains(call[3], "IsAnyRunActive") {
+					t.Fatalf("Editor probe omitted asynchronous tests: %q", call)
+				}
+			}
+		})
 	}
 }

@@ -56,7 +56,7 @@ const settingsNotice = 10 * time.Second
 
 func settings() Settings {
 	return Settings{Roots: []string{"Assets", "Packages"}, Notice: settingsNotice, Attention: 45 * time.Minute,
-		TurnMax: 20 * time.Minute, MaxDiagnostics: 2, Priority: api.Agents}
+		TurnMax: 20 * time.Minute, MaxDiagnostics: 2, MaxFailures: 2, Priority: api.Agents}
 }
 
 const cfasYAML = `project: game
@@ -130,7 +130,7 @@ func newEnv(t *testing.T, eng *engine.Fake) *env {
 	return newEnvWithDriver(t, eng, eng)
 }
 
-func newEnvWithDriver(t *testing.T, eng *engine.Fake, driver engine.Engine) *env {
+func newEnvWithDriver(t *testing.T, eng *engine.Fake, driver engine.Engine, options ...workreg.ClientOption) *env {
 	t.Helper()
 	repo := t.TempDir()
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "test"}, {"config", "user.email", "test@example.com"}} {
@@ -171,13 +171,13 @@ func newEnvWithDriver(t *testing.T, eng *engine.Fake, driver engine.Engine) *env
 
 	e := &env{t: t, repo: repo, wr: wr, engine: eng, driver: driver, wrURL: wrURL, data: t.TempDir(),
 		clock: &fakeClock{now: time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)}}
-	e.start()
+	e.start(options...)
 	t.Cleanup(func() { e.stop() })
 	return e
 }
 
 // start runs a scheduler on the env's data folder, as `validator serve` does.
-func (e *env) start() {
+func (e *env) start(options ...workreg.ClientOption) {
 	e.t.Helper()
 	st, err := store.Open(filepath.Join(e.data, "validator.db"), "game")
 	if err != nil {
@@ -187,6 +187,12 @@ func (e *env) start() {
 	sched, err := New(ctx, st, e.wrURL, e.driver, e.clock, settings(), filepath.Join(e.data, "evidence"), log)
 	if err != nil {
 		e.t.Fatal(err)
+	}
+	if len(options) > 0 {
+		sched.wr, err = workreg.NewClientWithResponses(e.wrURL, options...)
+		if err != nil {
+			e.t.Fatal(err)
+		}
 	}
 	rctx, cancel := context.WithCancel(ctx)
 	ran := make(chan struct{})

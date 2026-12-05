@@ -25,6 +25,7 @@ import (
 	"github.com/evesfect/cfas/validator/internal/api"
 	"github.com/evesfect/cfas/validator/internal/config"
 	"github.com/evesfect/cfas/validator/internal/engine"
+	"github.com/evesfect/cfas/validator/internal/notify"
 	"github.com/evesfect/cfas/validator/internal/scheduler"
 	"github.com/evesfect/cfas/validator/internal/store"
 	"github.com/evesfect/cfas/validator/internal/workreg"
@@ -34,11 +35,16 @@ const usage = `usage: validator [--json] [--as participant] [--session kind/id] 
 
 commands:
   serve [--repo dir] [--data dir] [--addr host:port] [--engine unity|fake]
-  ready <task> [--setup file:Type.Method]
+  ready <task> [--setup file:Type.Method] [--reason text]
   cancel <task>
   done <task> --passed|--failed --report text [--evidence file,file]
   result <task> [--full]
   status
+
+engine controls, for a human (cfas priority, cfas round and cfas turn do the same):
+  priority user|agents
+  round show|run|abort [--now]
+  turn end [reason]
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Getenv)) }
@@ -71,14 +77,15 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	c := cli{ctx: ctx, client: client, json: *asJSON, stdout: stdout, stderr: stderr}
-	if cmd == "ready" || cmd == "cancel" || cmd == "done" {
+	if slices.Contains([]string{"ready", "cancel", "done", "priority", "turn"}, cmd) || cmd == "round" && len(args) > 0 && args[0] != "show" {
 		if c.as, err = identify(ctx, workregURL, *as, *session, getenv); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
 	}
 	// Built after identify sets c.as: method values copy c.
-	commands := map[string]func([]string) int{"ready": c.ready, "cancel": c.cancel, "done": c.done, "result": c.result, "status": c.status}
+	commands := map[string]func([]string) int{"ready": c.ready, "cancel": c.cancel, "done": c.done, "result": c.result, "status": c.status,
+		"priority": c.priority, "round": c.round, "turn": c.turn}
 	command, ok := commands[cmd]
 	if !ok {
 		fmt.Fprintf(stderr, "unknown command %q\n%s", cmd, usage)
@@ -175,11 +182,15 @@ func parse(fs *flag.FlagSet, args []string) (string, bool) {
 func (c cli) ready(args []string) int {
 	fs := flag.NewFlagSet("ready", flag.ContinueOnError)
 	setup := fs.String("setup", "", "setup script, file:Type.Method")
+	reason := fs.String("reason", "", "why it passes now; required once the retry budget is used up")
 	task, ok := parse(fs, args)
 	if !ok {
 		return c.usageError()
 	}
 	body := api.ReadyRequest{}
+	if *reason != "" {
+		body.Reason = reason
+	}
 	if *setup != "" {
 		file, entry, ok := strings.Cut(*setup, ":")
 		if !ok {
@@ -310,6 +321,71 @@ func (c cli) status(args []string) int {
 	})
 }
 
+func (c cli) priority(args []string) int {
+	if len(args) != 1 || args[0] != string(api.User) && args[0] != string(api.Agents) {
+		return c.usageError()
+	}
+	r, err := c.client.SetPriorityWithResponse(c.ctx, &api.SetPriorityParams{XCfasParticipant: c.as}, api.SetPriorityJSONRequestBody{Priority: api.Priority(args[0])})
+	if err != nil {
+		return c.show(err, 0, nil, nil)
+	}
+	return c.show(nil, r.StatusCode(), r.Body, func() { fmt.Fprintf(c.stdout, "priority %s\n", r.JSON200.Priority) })
+}
+
+func (c cli) round(args []string) int {
+	fs := flag.NewFlagSet("round", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	now := fs.Bool("now", false, "the emergency stop")
+	if len(args) == 0 || fs.Parse(args[1:]) != nil || fs.NArg() > 0 || *now && args[0] != "abort" {
+		return c.usageError()
+	}
+	show := func(err error, status int, body []byte, rd func() *api.Round) int {
+		return c.show(err, status, body, func() {
+			state := string(rd().State)
+			if deref(rd().Stopping) {
+				state += ", stopping at the next safe boundary"
+			}
+			fmt.Fprintf(c.stdout, "round %d: %s\n", rd().Id, state)
+		})
+	}
+	switch args[0] {
+	case "show":
+		r, err := c.client.GetCurrentRoundWithResponse(c.ctx)
+		if err != nil {
+			return c.show(err, 0, nil, nil)
+		}
+		return show(nil, r.StatusCode(), r.Body, func() *api.Round { return r.JSON200 })
+	case "run":
+		r, err := c.client.RunRoundWithResponse(c.ctx, &api.RunRoundParams{XCfasParticipant: c.as})
+		if err != nil {
+			return c.show(err, 0, nil, nil)
+		}
+		return show(nil, r.StatusCode(), r.Body, func() *api.Round { return r.JSON200 })
+	case "abort":
+		r, err := c.client.AbortRoundWithResponse(c.ctx, &api.AbortRoundParams{XCfasParticipant: c.as}, api.AbortRoundJSONRequestBody{Now: now})
+		if err != nil {
+			return c.show(err, 0, nil, nil)
+		}
+		return show(nil, r.StatusCode(), r.Body, func() *api.Round { return r.JSON200 })
+	}
+	return c.usageError()
+}
+
+func (c cli) turn(args []string) int {
+	if len(args) == 0 || len(args) > 2 || args[0] != "end" {
+		return c.usageError()
+	}
+	body := api.EndTurnByHumanJSONRequestBody{}
+	if len(args) == 2 {
+		body.Reason = &args[1]
+	}
+	r, err := c.client.EndTurnByHumanWithResponse(c.ctx, &api.EndTurnByHumanParams{XCfasParticipant: c.as}, body)
+	if err != nil {
+		return c.show(err, 0, nil, nil)
+	}
+	return c.show(nil, r.StatusCode(), r.Body, func() { fmt.Fprintln(c.stdout, "The turn ended; its task failed.") })
+}
+
 func deref[T any](p *T) T {
 	var zero T
 	if p == nil {
@@ -353,10 +429,6 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 		fmt.Fprintln(stderr, "--engine must be unity or fake")
 		return 1
 	}
-	if v.Priority != string(api.Agents) {
-		fmt.Fprintln(stderr, "validator.priority user is not built yet (PLAN.md §7 step 4)")
-		return 1
-	}
 	if *data == "" {
 		*data = filepath.Join(dataDir(getenv), cfg.Project)
 	}
@@ -370,12 +442,20 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if v.NotifyCommand != "" {
+		run := func(ctx context.Context, event []byte) error { return notify.Command(ctx, v.NotifyCommand, event) }
+		if err := notify.Start(ctx, s, run, log); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	set := scheduler.Settings{
 		Roots:          v.Roots,
 		Notice:         time.Duration(v.NoticeSeconds) * time.Second,
 		Attention:      time.Duration(v.Round.AttentionAfterMinutes) * time.Minute,
 		TurnMax:        time.Duration(v.Turn.MaxMinutes) * time.Minute,
 		MaxDiagnostics: v.Results.MaxDiagnosticLinesPerTask,
+		MaxFailures:    v.Budget.MaxFailedRoundsPerTask,
 		Priority:       api.Priority(v.Priority),
 	}
 	sc, err := scheduler.New(ctx, s, workregURL, eng, scheduler.RealClock{}, set, filepath.Join(*data, "evidence"), log)

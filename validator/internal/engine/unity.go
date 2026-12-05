@@ -178,6 +178,50 @@ func (u *Unity) Check(ctx context.Context) (api.EditorHealth, error) {
 	return h, nil
 }
 
+// Unity Test Framework runs asynchronously on the Editor thread. A successful
+// eval alone does not establish that the runner stopped.
+const editorIdleProbe = `
+if (UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating ||
+    UnityEditor.EditorApplication.isPlaying != UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode)
+    return false;
+var runner = System.Type.GetType("UnityEditor.TestTools.TestRunner.Api.TestRunnerApi, UnityEditor.TestRunner");
+if (runner != null)
+{
+    var probe = runner.GetMethod("IsAnyRunActive") ?? runner.GetMethod("IsRunActive",
+        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic,
+        null, System.Type.EmptyTypes, null);
+    if (probe == null || !(probe.Invoke(null, null) is bool active) || active)
+        return false;
+}
+`
+
+// ConfirmSafe waits for a successful main-thread idle probe after an interrupted call.
+func (u *Unity) ConfirmSafe(ctx context.Context, operation string) error {
+	if operation == "compile" {
+		raw, err := u.do(ctx, "script", "recompile_status")
+		if err != nil {
+			return err
+		}
+		var status struct{ Status string }
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return fmt.Errorf("read compile status: %w", err)
+		}
+		switch status.Status {
+		case "completed", "up_to_date", "failed":
+		default:
+			return fmt.Errorf("compile completion is unconfirmed (status %q)", status.Status)
+		}
+	}
+	raw, err := u.eval(ctx, editorIdleProbe+"return true;")
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, []byte("true")) {
+		return errors.New("the Editor did not confirm it was idle")
+	}
+	return nil
+}
+
 // Prepare keeps the Editor ticking while unfocused; the setting is lost on restart.
 func (u *Unity) Prepare(ctx context.Context) error {
 	_, err := u.do(ctx, "editor", "set_auto_tick", "--enabled", "true")
@@ -294,7 +338,13 @@ func (u *Unity) CleanupTurn(ctx context.Context, scene string) error {
 	if scene != "" {
 		open = "UnityEditor.SceneManagement.EditorSceneManager.OpenScene(" + strconv.Quote(scene) + ");"
 	}
-	// OpenScene refuses while Play Mode is still exiting, so the eval says so and validator retries.
-	_, err := u.eval(ctx, `if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) throw new System.InvalidOperationException("Play Mode is still exiting"); `+open+` return true;`)
-	return err
+	// An asynchronous test or Play Mode transition may still own the scene.
+	raw, err := u.eval(ctx, editorIdleProbe+"if (UnityEditor.EditorApplication.isPlaying) return false; "+open+" return true;")
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, []byte("true")) {
+		return errors.New("the Editor did not confirm turn cleanup")
+	}
+	return nil
 }

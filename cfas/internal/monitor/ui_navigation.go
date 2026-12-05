@@ -23,21 +23,64 @@ var monitorCommands = [...]monitorCommand{
 	{"help", "Monitor keys"},
 	{"overview", "Agent activity, attention and the current round"},
 	{"timeline", "Scheduler and Editor ownership"},
+	{"priority", "Switch Editor priority"},
+	{"run", "Run the round now"},
+	{"abort", "Abort the round at the next safe boundary"},
+	{"stop", "Emergency stop: end the turn, abort now"},
+	{"endturn", "End the current turn; its task fails"},
 	{"quit", "Close the monitor"},
+}
+
+// engineActions are the picker's engine controls, as Control actions; priority
+// toggles, so its action depends on the current priority.
+var engineActions = map[string]string{"run": "run", "abort": "abort", "stop": "stop", "endturn": "end-turn"}
+
+type controlMsg struct {
+	text string
+	warn bool
 }
 
 func (m monitorModel) matchingCommands() []monitorCommand {
 	var matches []monitorCommand
 	for _, cmd := range monitorCommands {
+		if m.control == nil && (cmd.name == "priority" || engineActions[cmd.name] != "") {
+			continue
+		}
 		if strings.HasPrefix(cmd.name, m.query) {
+			if cmd.name == "priority" {
+				cmd.description = "Switch Editor priority to " + strings.TrimPrefix(m.priorityAction(), "priority-")
+			}
 			matches = append(matches, cmd)
 		}
 	}
 	return matches
 }
 
+func (m monitorModel) priorityAction() string {
+	if m.snapshot.Priority == "user" {
+		return "priority-agents"
+	}
+	return "priority-user"
+}
+
+// runControl runs an engine control off the UI goroutine and reports its result.
+func (m monitorModel) runControl(action string) tea.Cmd {
+	control := m.control
+	return func() tea.Msg {
+		if control == nil {
+			return controlMsg{"Engine controls are not available", true}
+		}
+		text, err := control(action)
+		if err != nil {
+			return controlMsg{err.Error(), true}
+		}
+		return controlMsg{text, false}
+	}
+}
+
 func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	m.notice = ""
 	switch key {
 	case "ctrl+c":
 		return m, tea.Quit
@@ -110,6 +153,12 @@ func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "/":
 		m.picker, m.query, m.selection = !m.picker, "", 0
+	case "priority":
+		m.picker = false
+		return m, m.runControl(m.priorityAction())
+	case "run", "abort", "stop", "endturn":
+		m.picker = false
+		return m, m.runControl(engineActions[name])
 	default:
 		m.picker, m.subview, m.scroll = false, name, 0
 		if name == "overview" || name == "timeline" {
@@ -174,8 +223,13 @@ func (m monitorModel) subviewRows(w int) (string, []string) {
 	case "events":
 		return "EVENTS", m.dataRows(m.snapshot.Events, "No events reported")
 	default:
+		controls := "Engine controls require a human session."
+		if m.control != nil {
+			controls = "Engine controls: /priority /run /abort /stop /endturn."
+		}
 		return "HELP", []string{
-			"CFAS Monitor is read-only.",
+			controls,
+			"Approve, reject and answer in the agent's session or with cfas.",
 			"Tab / click Overview / Timeline",
 			"↑ / ↓       Timeline zoom; scroll drill-downs",
 			"← / →       Inspect timeline spans",

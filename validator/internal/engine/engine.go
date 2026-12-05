@@ -26,6 +26,9 @@ type Engine interface {
 	// CleanupTurn returns the engine to the state BeginTurn recorded: no Play Mode,
 	// no unsaved scene changes, the prior scene open.
 	CleanupTurn(ctx context.Context, state string) error
+	// ConfirmSafe establishes that an interrupted operation can no longer mutate
+	// the Editor. A busy, unreachable or ambiguous Editor must return an error.
+	ConfirmSafe(ctx context.Context, operation string) error
 	// Classify tells how a shell command uses the engine (the turn-check hook).
 	Classify(command string) Class
 }

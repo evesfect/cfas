@@ -34,11 +34,11 @@ func toAwaitingApproval(t *testing.T, e env, id, by string) {
 	t.Helper()
 	describe(t, e, id, by)
 	for _, s := range []api.TaskState{api.TaskStateAwaitingTest, api.TaskStateTesting} {
-		if r := setState(t, e, id, s); r.JSON200 == nil {
+		if r := setState(t, e, id, "service:validator", s); r.JSON200 == nil {
 			t.Fatalf("%s → %s: %s", id, s, r.Body)
 		}
 	}
-	r, err := e.client.ChangeStateWithResponse(ctx, id, &api.ChangeStateParams{XCfasParticipant: as("human:eve")},
+	r, err := e.client.ChangeStateWithResponse(ctx, id, &api.ChangeStateParams{XCfasParticipant: as("service:validator")},
 		api.ChangeStateJSONRequestBody{State: api.TaskStateAwaitingApproval, Ref: ptr("round 1, turn 1")})
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("→ awaiting-approval: %v %s", err, r.Body)
@@ -243,7 +243,7 @@ func TestDescribeAudits(t *testing.T) {
 			t.Errorf("%s: %q, want %q", path, got[path], status)
 		}
 	}
-	if s := setState(t, e, "T1", api.TaskStateAwaitingTest); s.JSON200 == nil {
+	if s := setState(t, e, "T1", "claude:1", api.TaskStateAwaitingTest); s.JSON200 == nil {
 		t.Errorf("awaiting-test after describe: %s", s.Body)
 	}
 }
@@ -281,14 +281,18 @@ func TestWaitReturnsQuicklyAfterTransition(t *testing.T) {
 	e := newEnv(t)
 	claim(t, e, "claude:1", 1, "ui")
 	describe(t, e, "T1", "claude:1")
-	setState(t, e, "T1", api.TaskStateAwaitingTest)
+	for _, to := range []api.TaskState{api.TaskStateAwaitingTest, api.TaskStateImplementing, api.TaskStateAwaitingTest} {
+		if r := setState(t, e, "T1", "claude:1", to); r.JSON200 == nil {
+			t.Fatalf("plain transition to %s: %d %s", to, r.StatusCode(), r.Body)
+		}
+	}
 
 	done := make(chan *api.WaitForTaskResponse)
 	go func() {
 		r, _ := e.client.WaitForTaskWithResponse(ctx, "T1")
 		done <- r
 	}()
-	setState(t, e, "T1", api.TaskStateTesting)
+	setState(t, e, "T1", "service:validator", api.TaskStateTesting)
 	moved := time.Now()
 	select {
 	case r := <-done:
@@ -309,8 +313,8 @@ func TestWaitSurvivesRestart(t *testing.T) {
 	first := start(t, filepath.Join(dir, "workreg.db"), repo, 2*time.Second)
 	claim(t, first, "claude:1", 1, "ui")
 	describe(t, first, "T1", "claude:1")
-	setState(t, first, "T1", api.TaskStateAwaitingTest)
-	setState(t, first, "T1", api.TaskStateFailed)
+	setState(t, first, "T1", "claude:1", api.TaskStateAwaitingTest)
+	setState(t, first, "T1", "service:validator", api.TaskStateFailed)
 
 	second := start(t, filepath.Join(dir, "workreg.db"), repo, 2*time.Second)
 	if w := wait(t, second, "T1"); w.JSON200 == nil || w.JSON200.Reason != api.WaitResultReasonFailed || !strings.Contains(w.JSON200.Next, "validator result T1") {

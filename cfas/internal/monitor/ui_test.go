@@ -127,10 +127,18 @@ func TestMonitorRunReceivesSnapshotsAndQuits(t *testing.T) {
 	defer in.Close()
 	defer keys.Close()
 	updates := make(chan Snapshot, 1)
-	updates <- Snapshot{Agents: []Agent{{Name: "Nova", Status: "In Editor", Reasons: []string{"Needs input"}}}}
-	out := &monitorTestOutput{seen: make(chan struct{})}
+	out := &monitorTestOutput{initial: make(chan struct{}), seen: make(chan struct{})}
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, in, out, "overview", true, updates) }()
+	go func() { done <- Run(ctx, in, out, "overview", true, updates, nil) }()
+	select {
+	case <-out.initial:
+	case err := <-done:
+		t.Fatalf("monitor exited before rendering: %v", err)
+	case <-ctx.Done():
+		t.Fatal("monitor did not render initial frame")
+	}
+	// Use a name that the renderer must emit in full when replacing the placeholder.
+	updates <- Snapshot{Agents: []Agent{{Name: "Pixel", Status: "In Editor", Reasons: []string{"Needs input"}}}}
 	select {
 	case <-out.seen:
 	case err := <-done:
@@ -152,12 +160,15 @@ func TestMonitorRunReceivesSnapshotsAndQuits(t *testing.T) {
 }
 
 type monitorTestOutput struct {
-	once sync.Once
-	seen chan struct{}
+	initialOnce, once sync.Once
+	initial, seen     chan struct{}
 }
 
 func (w *monitorTestOutput) Write(p []byte) (int, error) {
-	if strings.Contains(string(p), "Nova") {
+	if strings.Contains(string(p), "No agents reported") {
+		w.initialOnce.Do(func() { close(w.initial) })
+	}
+	if strings.Contains(string(p), "Pixel") {
 		w.once.Do(func() { close(w.seen) })
 	}
 	return len(p), nil
@@ -183,7 +194,7 @@ func TestMonitorNavigation(t *testing.T) {
 		{"holds", "overview", []string{"/", "h", "o", "enter"}, "Scene hold"},
 		{"audit", "overview", []string{"/", "a", "u", "enter"}, "Foreign change"},
 		{"events", "overview", []string{"/", "e", "v", "enter"}, "Permission requested"},
-		{"help", "overview", []string{"/", "h", "e", "enter"}, "read-only"},
+		{"help", "overview", []string{"/", "h", "e", "enter"}, "Engine controls"},
 		{"timeline shortcut", "overview", []string{"/", "t", "i", "enter"}, "SCHEDULER TIMELINE"},
 		{"overview shortcut", "timeline", []string{"/", "o", "v", "enter"}, "AGENTS"},
 	} {

@@ -63,7 +63,15 @@ type monitorModel struct {
 	selection, scroll int
 	zoom              int
 	focus             monitorSpanKey
+	control           Control
+	// notice is what the last engine control did, shown until the next key.
+	notice     string
+	noticeWarn bool
 }
+
+// Control runs one engine control (priority-user, priority-agents, run, abort, stop
+// or end-turn) and says what it did. It is called off the UI goroutine.
+type Control func(action string) (string, error)
 
 func newMonitor(view string, noColor bool, updates <-chan Snapshot) monitorModel {
 	m := monitorModel{w: 110, h: 24, noColor: noColor, updates: updates, mainView: "overview", zoom: 2}
@@ -76,12 +84,13 @@ func newMonitor(view string, noColor bool, updates <-chan Snapshot) monitorModel
 	return m
 }
 
-// Run displays snapshots until the monitor is closed or ctx is canceled.
-func Run(ctx context.Context, in io.Reader, out io.Writer, view string, noColor bool, updates <-chan Snapshot) error {
+// Run displays snapshots until the monitor is closed or ctx is canceled. control
+// runs the engine controls; nil leaves them unavailable.
+func Run(ctx context.Context, in io.Reader, out io.Writer, view string, noColor bool, updates <-chan Snapshot, control Control) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newMonitor(view, noColor, updates)
-	m.done = ctx.Done()
+	m.done, m.control = ctx.Done(), control
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out), tea.WithWindowSize(m.w, m.h)).Run()
 	return err
 }
@@ -121,6 +130,8 @@ func (m monitorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, monitorClock()
 	case monitorDisconnected:
 		m.closed = true
+	case controlMsg:
+		m.notice, m.noticeWarn = msg.text, msg.warn
 	case tea.KeyPressMsg:
 		return m.onKey(msg)
 	case monitorClick:
@@ -369,6 +380,13 @@ func (m monitorModel) footer(w int) string {
 		hint = "/"
 	}
 	budget := w - ansi.StringWidth(hint) - 1
+	if m.notice != "" {
+		color := monitorOK
+		if m.noticeWarn {
+			color = monitorWarn
+		}
+		return monitorRow(monitorFit(m.paint(monitorText(m.notice), color, false), budget), m.paint(hint, monitorCyan, true), w)
+	}
 	if m.h < 7 {
 		if room := budget - ansi.StringWidth(left) - 2; room > 0 {
 			if health := m.services(room); ansi.StringWidth(health) <= room {

@@ -61,7 +61,7 @@ An agent takes part once it runs `cfas register` in its own session (it prints `
 
 Use `cfas register -n <name>` to set an agent's display name, and `cfas agents` to see agents, activity, and tasks without opening the monitor. Rerun `cfas init` on an existing game repository to install the activity hooks and review the updated hooks in Codex with `/hooks`.
 
-Run `cfas` in a terminal to start the services if needed and open the monitor. `cfas up` starts only the services; `cfas tui` opens only the monitor. Click Overview or Timeline, or cycle them with Tab. Click `/ commands` or press `/` to open the command picker. On Timeline, ↑/↓ changes the time window and ←/→ inspects spans. The monitor keeps the terminal's background; use `cfas tui --no-color` to also disable text colors or `cfas tui --view timeline` to open directly to Timeline. `/quit` and Ctrl+C close only the monitor; use `cfas down` to stop the services.
+Run `cfas` in a terminal to start the services if needed and open the monitor. `cfas up` starts only the services; `cfas tui` opens only the monitor. Click Overview or Timeline, or cycle them with Tab. Click `/ commands` or press `/` to open the command picker, which also holds the engine controls (see Engine controls and task decisions). On Timeline, ↑/↓ changes the time window and ←/→ inspects spans. The monitor keeps the terminal's background; use `cfas tui --no-color` to also disable text colors or `cfas tui --view timeline` to open directly to Timeline. `/quit` and Ctrl+C close only the monitor; use `cfas down` to stop the services.
 
 ## Running workreg
 
@@ -91,18 +91,46 @@ go build -o validator.exe ./cmd/validator
 ./validator.exe serve --repo <game repository>
 ```
 
-It reads the `validator` section of `cfas.yaml`, which must set every value (PLAN.md §3.5). With `engine: unity` it drives the Unity Editor open on `validator.unity.projectPath` through the `unity` CLI, which must be on PATH, with the Editor's Pipeline package installed; `--engine fake` uses a simulator instead. Only `agents` priority is built so far; with `priority: user` it refuses to start. The database and turn evidence go to `%LOCALAPPDATA%\cfas\<project>\` unless `--data` names another folder; it listens on `127.0.0.1:7420` unless `--addr` says otherwise, and finds workreg at `WORKREG_URL` (default `http://127.0.0.1:7410`).
+It reads the `validator` section of `cfas.yaml`, which must set every value (PLAN.md §3.5) except `budget.maxFailedRoundsPerTask` (3 when absent, as in a `cfas.yaml` from an earlier `cfas init`) and `notifyCommand`. With `engine: unity` it drives the Unity Editor open on `validator.unity.projectPath` through the `unity` CLI, which must be on PATH, with the Editor's Pipeline package installed; `--engine fake` uses a simulator instead. `priority` is the priority on first start; after that the one last set with `cfas priority` is kept. The database and turn evidence go to `%LOCALAPPDATA%\cfas\<project>\` unless `--data` names another folder; it listens on `127.0.0.1:7420` unless `--addr` says otherwise, and finds workreg at `WORKREG_URL` (default `http://127.0.0.1:7410`).
 
 Every other command is a client of that service:
 
 ```bash
-./validator.exe ready T1 [--setup AgentScripts/12/Setup.cs:Setup.Run]
+./validator.exe ready T1 [--setup AgentScripts/12/Setup.cs:Setup.Run] [--reason "why it passes now"]
 ./validator.exe done T1 --passed --report "what was tested"
 ./validator.exe result T1
 ./validator.exe status
+./validator.exe --as human:<you> priority user|agents
+./validator.exe --as human:<you> round show|run|abort [--now]
+./validator.exe --as human:<you> turn end ["reason"]
 ```
 
-The participant comes from `--as`, `CFAS_ID`, `--session` or the agent session, as for workreg; the service address from `--url` or `VALIDATOR_URL`. validator's tests build workreg from `../workreg` and run it, so they need the whole repository.
+The participant comes from `--as`, `CFAS_ID`, `--session` or the agent session, as for workreg; the service address from `--url` or `VALIDATOR_URL`. validator's tests build workreg from `../workreg` and run it, so they need the whole repository; so do the `cfas` tests, which build and run both services.
+
+Failed compiles, setup scripts and turns count against a task, including turns you end with `cfas turn end`; aborts and emergency stops do not. After `budget.maxFailedRoundsPerTask` of them, `ready` needs `--reason`. At twice that, and after each further failure, validator blocks the task with a question for you. To grant one attempt for that failure, answer the budget question with the exact lowercase token `retry` in the agent's session or run `cfas answer <task> retry`. If several tasks are blocked in the same session, name the task explicitly. Workreg consumes the grant when the task enters `awaiting-test`. Another answer unblocks the task and a subsequent `ready` asks for a fresh grant. The failure count stays cumulative.
+
+Before every compile validator checks the Editor; while it is unreachable, shows a dialog or has Auto Refresh on, the round waits, raises one attention event per problem, and checks again every 30 seconds. After fixing it, `cfas round run` checks again at once. While preflight waits, a member can withdraw. Withdrawal cancels the queued run, so a round that required an explicit run needs a fresh request after the barrier is met again.
+
+Set `notifyCommand` in the `workreg` and `validator` sections of `cfas.yaml` to hear about attention events (an approval, a question, a waiting round, an Editor problem, a stale claim) while the monitor is closed. Each service runs its command once per new attention event with the event as JSON on stdin, through `cmd /S /C` on Windows and `sh -c` elsewhere, quotes as written; events from before a restart are skipped, and failures are logged. The service bounds its wait for the shell to about one minute. Descendant processes may outlive that shell or a service restart. Notification commands that launch children own their lifecycle.
+
+## Engine controls and task decisions
+
+Run these as yourself in any terminal. They act as `--as <id>`, else `CFAS_ID`, else `human:<owner>` from `cfas.yaml`; agents are refused.
+
+| Command | Does |
+|---|---|
+| `cfas priority user` | No round takes the Editor until you run it: a round whose barrier is met waits in `waiting-run` and shows up in Needs You. Switching mid-round lets the current operation or turn reach its safe boundary, then stops the round; members without a turn stay `awaiting-test`. |
+| `cfas priority agents` | Rounds start `noticeSeconds` after their barrier is met (the default). |
+| `cfas round run` | Runs the round whose barrier is met now: starts a waiting round, or skips the notice. For a round waiting on the Editor, checks it again at once. |
+| `cfas round abort` | Aborts a round that has not started compiling at once; otherwise it stops at the next safe boundary (after the current operation or turn, before the next one). Unfinished members stay `awaiting-test`, and the next round waits for `cfas round run`, whatever the priority. |
+| `cfas round abort --now` | Emergency stop: ends the current turn at once (its agent loses the Editor, and its task goes back to `awaiting-test` with no result and no failure), cleans up the Editor and releases the lock. A compile or setup script already running in the Editor is never interrupted: the lock is kept until it finishes, and its result is dropped. If an operation times out or validator restarts, the lock stays held until the Editor confirms it is safe. An unknown state raises attention and `cfas round run` retries the safety check. The next round waits for `cfas round run`, whatever the priority. |
+| `cfas turn end [<reason>]` | Ends the current turn; its task fails with your reason in `validator result`. |
+| `cfas review <agent\|task>` | The task's summary, turn report and the diff of exactly the files approval commits. |
+| `cfas approve <agent\|task>...` | Commits each task awaiting approval. |
+| `cfas reject <agent\|task> <feedback>` | Sends a task awaiting approval back to its agent with your feedback. |
+| `cfas answer <agent\|task> <answer>` | Answers a blocked task's question; its agent continues. |
+
+An agent, by display name or ID, stands for its one task in the state the command needs. In the monitor, `/` lists the same engine controls: `/priority` (switches to the other priority), `/run`, `/abort`, `/stop` (the emergency stop) and `/endturn`; the result shows in the bottom bar until the next key. The monitor uses `CFAS_ID` when set and the configured owner in a human terminal without an explicit ID. Agent sessions and agent shell IDs have a read-only monitor.
 
 ## Onboarding a game repository
 

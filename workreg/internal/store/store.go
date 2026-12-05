@@ -38,8 +38,13 @@ var (
 	migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5}
 )
 
+var errOutcomeAlreadyPublished = errors.New("outcome publication already resolved")
+
 // ErrNotFound is returned for an unknown task or hold.
 var ErrNotFound = errors.New("not found")
+
+// ErrValidatorTransition is returned when another participant attempts a validator-owned transition.
+var ErrValidatorTransition = errors.New("only validator may start or requeue test turns or publish test outcomes")
 
 // ConflictError lists the other tasks' scope entries a claim or scope change overlaps.
 type ConflictError struct{ Conflicts []api.Conflict }
@@ -265,21 +270,104 @@ func (s *Store) ChangeScope(ctx context.Context, id string, add []api.ScopeEntry
 
 // ChangeState moves a task to another state following the §4.1 transitions.
 // A ref given on the move to awaiting-approval is kept as the task's test reference.
-func (s *Store) ChangeState(ctx context.Context, id string, to task.State, note, ref, by string, now time.Time) (api.Task, error) {
-	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+func (s *Store) ChangeState(ctx context.Context, id string, change api.StateChange, by string, now time.Time) (api.Task, error) {
+	to := task.State(change.State)
+	current, err := s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if by != "service:validator" {
+			switch {
+			case t.State == api.TaskStateAwaitingTest && (to == task.Testing || to == task.Failed),
+				t.State == api.TaskStateTesting && (to == task.Failed || to == task.AwaitingApproval || to == task.AwaitingTest):
+				return nil, ErrValidatorTransition
+			}
+		}
+		if publication := change.TurnPublication; publication != nil {
+			if *publication == "" || to != task.AwaitingApproval && to != task.Failed && to != task.AwaitingTest {
+				return nil, fmt.Errorf("%w: invalid turn publication", task.ErrInvalidTransition)
+			}
+			var already bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
+				WHERE task = ? AND type = 'task.state_changed' AND json_extract(data, '$.turnPublication') = ?)`, id, *publication).Scan(&already); err != nil {
+				return nil, err
+			}
+			if already || t.State == api.TaskStateDone || t.State == api.TaskStateReleased {
+				return nil, errOutcomeAlreadyPublished
+			}
+			if t.State != api.TaskStateTesting {
+				return nil, fmt.Errorf("%w: %s has no test turn to publish", task.ErrInvalidTransition, id)
+			}
+		}
+		if generation := change.RetryBudgetGeneration; generation != nil {
+			if to != task.Failed || *generation <= 0 {
+				return nil, fmt.Errorf("%w: a retry budget generation requires a failed outcome", task.ErrInvalidTransition)
+			}
+			var already bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
+				WHERE task = ? AND type = 'task.state_changed' AND json_extract(data, '$.retryBudgetGeneration') = ?)`,
+				id, *generation).Scan(&already); err != nil {
+				return nil, err
+			}
+			if already || t.State == api.TaskStateDone || t.State == api.TaskStateReleased {
+				return nil, errOutcomeAlreadyPublished
+			}
+			if t.State != api.TaskStateAwaitingTest && t.State != api.TaskStateTesting {
+				return nil, fmt.Errorf("%w: %s has no test outcome to publish", task.ErrInvalidTransition, id)
+			}
+		}
+		if grant := change.RetryGrant; grant != nil {
+			generation, err := retryGeneration(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			if to != task.AwaitingTest || t.State != api.TaskStateImplementing || grant.Budget.Generation != generation ||
+				t.Blocker == nil || t.Blocker.RetryGrant == nil || *grant != *t.Blocker.RetryGrant {
+				return nil, fmt.Errorf("%w: %s has no matching unused retry grant", task.ErrInvalidTransition, id)
+			}
+			t.Blocker.RetryGrant = nil
+			raw, err := json.Marshal(t.Blocker)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET blocker = ? WHERE seq = ?`, raw, seq); err != nil {
+				return nil, err
+			}
+		} else if to == task.AwaitingTest && !(t.State == api.TaskStateTesting && by == "service:validator") {
+			// Ordinary blocks can replace the current blocker. The history
+			// keeps the gate in force for every new readiness.
+			generation, err := retryGeneration(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			if generation > 0 {
+				return nil, fmt.Errorf("%w: %s requires a matching unused retry grant", task.ErrInvalidTransition, t.Id)
+			}
+		}
 		if err := move(ctx, tx, seq, t, to); err != nil {
 			return nil, err
 		}
-		if to == task.AwaitingApproval && ref != "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET test_ref = ? WHERE seq = ?`, ref, seq); err != nil {
+		if to == task.AwaitingApproval && change.Ref != nil && *change.Ref != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET test_ref = ? WHERE seq = ?`, *change.Ref, seq); err != nil {
 				return nil, err
 			}
 		}
-		// Reaching awaiting-approval is the one state change that needs a human (§3.5).
 		return &event{"task.state_changed", to == task.AwaitingApproval, api.TaskStateChangedData{
-			From: t.State, To: api.TaskState(to), Note: optional(note), Ref: optional(ref), Owner: &t.Owner,
+			From: t.State, To: change.State, Note: change.Note, Ref: change.Ref, Owner: &t.Owner,
+			TurnPublication: change.TurnPublication, RetryGrant: change.RetryGrant, RetryBudgetGeneration: change.RetryBudgetGeneration,
 		}}, nil
 	})
+	if errors.Is(err, errOutcomeAlreadyPublished) {
+		return current, nil
+	}
+	return current, err
+}
+
+// retryGeneration includes budget questions issued before failures carried the gate.
+func retryGeneration(ctx context.Context, tx *sql.Tx, id string) (int, error) {
+	var generation int
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(CASE type
+		WHEN 'task.state_changed' THEN json_extract(data, '$.retryBudgetGeneration')
+		WHEN 'task.blocked' THEN json_extract(data, '$.blocker.retryBudget.generation') END), 0)
+		FROM events WHERE task = ? AND type IN ('task.state_changed', 'task.blocked')`, id).Scan(&generation)
+	return generation, err
 }
 
 // SetCommitInfo stores the task's commit type, summary and notes.
@@ -300,6 +388,27 @@ func (s *Store) SetCommitInfo(ctx context.Context, id string, info api.CommitInf
 // Block moves a task to blocked with a reason or a question; questions need a human (§5.10).
 func (s *Store) Block(ctx context.Context, id string, b api.Blocker, by string, now time.Time) (api.Task, error) {
 	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if budget := b.RetryBudget; budget != nil {
+			generation, err := retryGeneration(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			var usedID bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
+				WHERE task = ? AND type = 'task.blocked' AND json_extract(data, '$.blocker.retryBudget.id') = ?)`,
+				id, budget.Id).Scan(&usedID); err != nil {
+				return nil, err
+			}
+			if budget.Generation < generation || usedID {
+				return nil, fmt.Errorf("%w: stale retry budget question", task.ErrInvalidTransition)
+			}
+			if t.State == api.TaskStateFailed {
+				if err := move(ctx, tx, seq, t, task.Implementing); err != nil {
+					return nil, err
+				}
+				t.State = api.TaskStateImplementing
+			}
+		}
 		if err := move(ctx, tx, seq, t, task.Blocked); err != nil {
 			return nil, err
 		}
@@ -316,16 +425,53 @@ func (s *Store) Block(ctx context.Context, id string, b api.Blocker, by string, 
 
 // Unblock returns a blocked task to implementing and keeps any answer. When someone
 // other than the owner unblocks it, the owner's agent is waiting, so its wait reports it.
-func (s *Store) Unblock(ctx context.Context, id, answer, by string, now time.Time) (api.Task, error) {
+func (s *Store) Unblock(ctx context.Context, id, answer string, budget *api.RetryBudget, by string, now time.Time) (api.Task, error) {
 	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
-		if err := move(ctx, tx, seq, t, task.Implementing); err != nil {
-			return nil, err
+		if t.State != api.TaskStateBlocked {
+			return nil, fmt.Errorf("%w: %s is %s and cannot be unblocked", task.ErrInvalidTransition, id, t.State)
 		}
 		b := api.Blocker{}
 		if t.Blocker != nil {
 			b = *t.Blocker
 		}
+		if budget != nil {
+			generation, err := retryGeneration(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			// A generic state change may leave an older blocker on the task.
+			var live bool
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT type = 'task.blocked'
+				AND json_extract(data, '$.blocker.retryBudget.id') = ?
+				AND json_extract(data, '$.blocker.retryBudget.generation') = ?
+				FROM events WHERE task = ? AND type IN ('task.blocked', 'task.unblocked', 'task.state_changed')
+				ORDER BY seq DESC LIMIT 1), 0)`, budget.Id, budget.Generation, id).Scan(&live); err != nil {
+				return nil, err
+			}
+			if !live || budget.Generation != generation || b.Kind != api.Question || b.RetryBudget == nil || *budget != *b.RetryBudget {
+				return nil, fmt.Errorf("%w: the retry budget question changed", task.ErrInvalidTransition)
+			}
+		}
+		b.RetryGrant = nil
+		if b.RetryBudget != nil && answer == "retry" && strings.HasPrefix(by, "human:") {
+			if budget == nil {
+				return nil, fmt.Errorf("%w: retry requires the current budget question", task.ErrInvalidTransition)
+			}
+			var granted bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
+				WHERE task = ? AND type IN ('task.unblocked', 'task.state_changed')
+				AND json_extract(data, '$.retryGrant.budget.id') = ?)`, id, budget.Id).Scan(&granted); err != nil {
+				return nil, err
+			}
+			if granted {
+				return nil, fmt.Errorf("%w: the retry budget question already authorized a grant", task.ErrInvalidTransition)
+			}
+			b.RetryGrant = &api.RetryGrant{Budget: *budget, Responder: by}
+		}
 		b.Answer = optional(answer)
+		if err := move(ctx, tx, seq, t, task.Implementing); err != nil {
+			return nil, err
+		}
 		raw, err := json.Marshal(b)
 		if err != nil {
 			return nil, err
@@ -334,7 +480,7 @@ func (s *Store) Unblock(ctx context.Context, id, answer, by string, now time.Tim
 			raw, api.ParticipantId(by) != t.Owner, seq); err != nil {
 			return nil, err
 		}
-		return &event{"task.unblocked", false, api.TaskUnblockedData{Answer: optional(answer), Owner: &t.Owner}}, nil
+		return &event{"task.unblocked", false, api.TaskUnblockedData{Answer: optional(answer), Owner: &t.Owner, RetryGrant: b.RetryGrant}}, nil
 	})
 }
 
@@ -677,6 +823,13 @@ func (s *Store) Tasks(ctx context.Context, activeOnly bool, owner string) ([]api
 		}
 	}
 	return tasks, nil
+}
+
+// LastSeq is the sequence number of the latest event, or 0.
+func (s *Store) LastSeq(ctx context.Context) (int64, error) {
+	var seq int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq)
+	return seq, err
 }
 
 // Events returns events after a sequence number, oldest first, optionally for one task only.

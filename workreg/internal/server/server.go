@@ -246,10 +246,15 @@ func (s *Server) ChangeState(ctx context.Context, r api.ChangeStateRequestObject
 	if err := participant(by, false, ""); err != nil || !to.Valid() {
 		return api.ChangeState400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant and state")}, nil
 	}
-	t, err := s.store.ChangeState(ctx, r.Id, to, deref(r.Body.Note), deref(r.Body.Ref), by, s.now())
+	if (r.Body.TurnPublication != nil || r.Body.RetryGrant != nil || r.Body.RetryBudgetGeneration != nil) && by != "service:validator" {
+		return api.ChangeState403JSONResponse{ForbiddenJSONResponse: api.ForbiddenJSONResponse(apiError(api.ErrorErrorCodeForbidden, "only validator may publish turns, gate retries or consume retry grants"))}, nil
+	}
+	t, err := s.store.ChangeState(ctx, r.Id, *r.Body, by, s.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return api.ChangeState404JSONResponse{NotFoundJSONResponse: notFound("task " + r.Id)}, nil
+	case errors.Is(err, store.ErrValidatorTransition):
+		return api.ChangeState403JSONResponse{ForbiddenJSONResponse: api.ForbiddenJSONResponse(apiError(api.ErrorErrorCodeForbidden, err.Error()))}, nil
 	case isState(err):
 		return api.ChangeState409JSONResponse{StateErrorJSONResponse: stateError(err)}, nil
 	case err != nil:
@@ -296,6 +301,15 @@ func (s *Server) Block(ctx context.Context, r api.BlockRequestObject) (api.Block
 	if err != nil {
 		return api.Block400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
+	if budget := r.Body.RetryBudget; budget != nil {
+		if by != "service:validator" {
+			return api.Block403JSONResponse{ForbiddenJSONResponse: api.ForbiddenJSONResponse(apiError(api.ErrorErrorCodeForbidden, "only validator may issue retry budget questions"))}, nil
+		}
+		if b.Kind != api.Question || budget.Id == "" || budget.Generation <= 0 {
+			return api.Block400JSONResponse{BadRequestJSONResponse: bad("retry budget requires a question, ID and positive generation")}, nil
+		}
+		b.RetryBudget = budget
+	}
 	t, err := s.store.Block(ctx, r.Id, b, by, s.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -316,7 +330,11 @@ func (s *Server) Unblock(ctx context.Context, r api.UnblockRequestObject) (api.U
 	if err := participant(by, answer != "", "answer a question"); err != nil {
 		return api.Unblock400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
-	t, err := s.store.Unblock(ctx, r.Id, answer, by, s.now())
+	var budget *api.RetryBudget
+	if r.Body != nil {
+		budget = r.Body.RetryBudget
+	}
+	t, err := s.store.Unblock(ctx, r.Id, answer, budget, by, s.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return api.Unblock404JSONResponse{NotFoundJSONResponse: notFound("task " + r.Id)}, nil

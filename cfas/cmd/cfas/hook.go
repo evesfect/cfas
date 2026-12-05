@@ -165,7 +165,7 @@ func (h hookRun) prompt() int {
 		if strings.HasPrefix(text, wakePrefix) || strings.HasPrefix(text, taskNotification) {
 			return 0
 		}
-		return h.answer(who, text)
+		return h.answer(who, h.p.Prompt)
 	}
 	if err != nil {
 		return h.block("%v", err)
@@ -230,8 +230,15 @@ func (h hookRun) answer(who, text string) int {
 		fmt.Fprintln(h.stderr, err)
 		return 0
 	}
+	if text == "retry" && len(tasks) > 1 {
+		for _, t := range tasks {
+			if t.Blocker != nil && t.Blocker.RetryBudget != nil {
+				return h.block("This session has several blocked tasks. Use cfas answer <task> retry to select one.")
+			}
+		}
+	}
 	for _, t := range tasks {
-		r, err := h.client.UnblockWithResponse(h.ctx, t.Id, &workreg.UnblockParams{XCfasParticipant: workreg.Participant(owner)}, workreg.UnblockJSONRequestBody{Answer: &text})
+		r, err := h.client.UnblockWithResponse(h.ctx, t.Id, &workreg.UnblockParams{XCfasParticipant: workreg.Participant(owner)}, answerBody(t, text))
 		if err != nil || r.JSON200 == nil {
 			fmt.Fprintf(h.stderr, "unblocking %s: %v %s\n", t.Id, err, bodyOf(r))
 		}
@@ -303,8 +310,8 @@ var forbidden = []struct {
 		"never switch, check out, rebase, stash, reset, commit or push: the user commits through /approve"},
 	{subcommand("workreg", "approve|reject|release|recover"),
 		"only the user approves, rejects, releases or recovers a task"},
-	{subcommand("cfas", "approve|reject|answer"),
-		"only the user approves, rejects or answers"},
+	{subcommand("cfas", "approve|reject|answer|priority|round|turn"),
+		"only the user approves, rejects or answers, and only the user sets the priority, runs or aborts a round or ends a turn"},
 	{regexp.MustCompile(`(?i)(--as[\s=]+|CFAS_ID['"]?\s*=\s*|X-Cfas-Participant:\s*)['"]?human:|\bregister\s+.*--human\b`),
 		"agents never act as a human"},
 	{regexp.MustCompile(`(?i)\bcfas(\.exe)?\s+hook\b|\bcodex(\.exe)?\s+queue\b`),

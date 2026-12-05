@@ -101,6 +101,7 @@ paths:
         "204":
           description: Ended; cleanup runs and the next turn starts.
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/StateError" }
 
   /turns/check:
@@ -140,6 +141,9 @@ paths:
     put:
       operationId: setPriority
       summary: Switch Editor priority (§5.4).
+      description: >
+        Switching to user during a compile, setup or turns makes the round stop
+        at the next safe boundary (stopping); members without a turn stay awaiting-test.
       parameters:
         - $ref: "#/components/parameters/Participant"
       requestBody:
@@ -158,6 +162,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Status" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /rounds/current:
     get:
@@ -174,16 +179,21 @@ paths:
   /rounds/current/run:
     post:
       operationId: runRound
-      summary: Start a round waiting in waiting-run (user priority, "Run now").
+      summary: Run a round whose barrier is met now ("Run now").
+      description: >
+        Starts a round waiting in waiting-run, or skips the notice under agents
+        priority. The round compiles once the engine check passes (§5.4); for a
+        round compiling but waiting on the engine, it checks the engine again now.
       parameters:
         - $ref: "#/components/parameters/Participant"
       responses:
         "200":
-          description: The round, now compiling.
+          description: The round, about to compile.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Round" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/StateError" }
 
@@ -191,6 +201,14 @@ paths:
     post:
       operationId: abortRound
       summary: Abort the round; with now, also an emergency stop (§5.4).
+      description: >
+        A round that has not started compiling is aborted at once. Otherwise it
+        is stopping: without now it ends at the next safe boundary (after the
+        compile, before setup, or after the current turn); with now, the turn
+        ends at once and is cleaned up, and a compile or setup script the engine
+        is running finishes, keeping the lock, with its result dropped.
+        Either way the lock is released and unfinished members stay or return to
+        awaiting-test, and the next round waits in waiting-run until runRound.
       parameters:
         - $ref: "#/components/parameters/Participant"
       requestBody:
@@ -202,11 +220,12 @@ paths:
                 now: { type: boolean, default: false }
       responses:
         "200":
-          description: The aborted round.
+          description: The aborted or stopping round.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Round" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /rounds:
@@ -288,7 +307,12 @@ components:
     StateError:
       description: >
         Not allowed now: invalid_state, not_your_turn, no_round,
-        reason_required, commit_info_required or editor_unreachable.
+        reason_required or commit_info_required.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Only a human may use the engine controls (forbidden; CLI exit code 2).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -372,6 +396,14 @@ components:
           format: date-time
           description: Under agents priority, when the round compiles, after the notice (§5.4).
         closedAt: { type: string, format: date-time }
+        stopping:
+          type: boolean
+          description: >
+            The round ends at the next safe boundary: it was aborted, or the
+            priority switched to user, after it started compiling.
+        editorSafetyPending:
+          type: boolean
+          description: The lock is held until the Editor confirms it is safe.
 
     CompileError:
       type: object
@@ -482,7 +514,7 @@ components:
           properties:
             code:
               type: string
-              enum: [not_found, bad_request, invalid_state, not_your_turn, no_round, reason_required, commit_info_required, editor_unreachable, not_built]
+              enum: [not_found, bad_request, forbidden, invalid_state, not_your_turn, no_round, reason_required, commit_info_required]
             message: { type: string }
 
     Event:
@@ -601,15 +633,15 @@ components:
     TurnOwnershipEndedData:
       type: object
       additionalProperties: false
-      description: The task's reported or timed-out turn no longer grants Editor access; cleanup may still be running.
+      description: The task's turn no longer grants Editor access; cleanup may still be running.
       required: [round, task, endedBy]
       properties:
         round: { type: integer }
         task: { type: string }
         endedBy:
           type: string
-          enum: [agent, timeout]
-          x-enum-varnames: [TurnOwnershipEndedDataEndedByAgent, TurnOwnershipEndedDataEndedByTimeout]
+          enum: [agent, timeout, human, emergency-stop]
+          x-enum-varnames: [TurnOwnershipEndedDataEndedByAgent, TurnOwnershipEndedDataEndedByTimeout, TurnOwnershipEndedDataEndedByHuman, TurnOwnershipEndedDataEndedByEmergencyStop]
     TurnEndedData:
       type: object
       description: Turn cleanup finished. This also ends Editor ownership if it had not already ended.
@@ -629,7 +661,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [dialog, unreachable, auto-refresh]
+          enum: [dialog, unreachable, auto-refresh, unsafe]
         dialog: { $ref: "#/components/schemas/Dialog" }
         detail: { type: string }
     EditorHealthChangedData:
