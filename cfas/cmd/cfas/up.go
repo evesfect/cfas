@@ -22,7 +22,7 @@ import (
 func up(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	from := fs.String("repo", ".", "a folder in the game repository")
+	from := fs.String("repo", ".", "a folder in the configured repository")
 	if fs.Parse(args) != nil || fs.NArg() > 0 {
 		fmt.Fprint(stderr, usage)
 		return 1
@@ -93,7 +93,7 @@ func up(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fun
 func restart(args []string, stderr io.Writer, lookup func() (state, error), stop func() int, start func(string) int) int {
 	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	from := fs.String("repo", "", "a folder in the game repository")
+	from := fs.String("repo", "", "a folder in the configured repository")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return 0
 	} else if err != nil || fs.NArg() != 0 {
@@ -233,7 +233,7 @@ func sameDir(a, b string) bool {
 	return os.SameFile(sa, sb)
 }
 
-// findRepo returns the game repository: the nearest folder, from dir upwards, that holds cfas.yaml.
+// findRepo returns the nearest folder, from dir upwards, that holds cfas.yaml.
 func findRepo(dir string) (string, error) {
 	start, err := filepath.Abs(dir)
 	if err != nil {
@@ -244,7 +244,8 @@ func findRepo(dir string) (string, error) {
 			return dir, nil
 		}
 		if filepath.Dir(dir) == dir {
-			return "", fmt.Errorf("no cfas.yaml in %s or any folder above it: run cfas up in the game repository, or pass --repo", start)
+			return "", fmt.Errorf("No cfas.yaml found in %s or its parent folders.\n"+
+				"Open your repository and run cfas init to set up CFAS.", start)
 		}
 	}
 }

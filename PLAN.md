@@ -365,7 +365,7 @@ Commands run one at a time; read-only calls answer during rounds.
   - PostToolUse on writes → `workreg record-edit`.
   - Activity → `workreg activity`: UserPromptSubmit, PreToolUse and PostToolUse → working; Stop → idle; PermissionRequest and Notification → needs-input (Notification `idle_prompt` → idle); SessionEnd → gone.
 - **Permission rules** (Claude Code): deny the forbidden git commands (§5.1), `Bash(unity *recompile*)`, `Bash(unity *refresh*)` and the PowerShell tool. Codex has no deny rules; its hook does the same.
-- **`cfas init --owner <name> <game repo>`** writes the files in §3.3, with `cfas.yaml` from a template (only if absent) so only the systems map needs filling in. A rerun updates only CFAS's parts: the marked block in CLAUDE.md and AGENTS.md, its own commands and skills, and its hook entries and deny rules merged into the settings files. It lists the human steps: trust the folder in Claude Code and Codex, trust the Codex hooks with `/hooks`, and start Codex with `--sandbox danger-full-access` (inside its sandbox, `unity` and `codex queue` need approval).
+- **`cfas init`** finds the root of the current Git repository and writes the files in §3.3. It creates `cfas.yaml` only if absent, with a default human identity so the user only needs to fill in the systems map. A rerun updates only CFAS's parts: the marked block in CLAUDE.md and AGENTS.md, its own commands and skills, and its hook entries and deny rules merged into the settings files. It lists the human steps: trust the folder in Claude Code and Codex, trust the Codex hooks with `/hooks`, and start Codex with `--sandbox danger-full-access` (inside its sandbox, `unity` and `codex queue` need approval).
 
 ### 6.5 `monitor`
 
@@ -383,7 +383,7 @@ Commands run one at a time; read-only calls answer during rounds.
 | `cfas` (no subcommand) | Start the services if needed, then open the monitor. Closing the monitor leaves the services running. |
 | `up [--repo]`, `down`, `restart [--repo]`, `status` | Run, stop, restart and check the services |
 | `register [-n <name>] [--shell\|--human <name>]`, `unregister`, `whoami` | Take part |
-| `init <game repo>` | Onboard a game repo (§6.4) |
+| `init` | Set up CFAS in the current Git repository (§6.4) |
 | `agents` | Every agent: name, what it is doing, its task |
 | `tui [--view <view>] [--no-color]` | Open the terminal monitor without changing service state |
 | `priority agents\|user` | Set the engine priority |

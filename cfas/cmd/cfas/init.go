@@ -45,11 +45,23 @@ func (c cli) initRepo(args []string) int {
 	fl := flag.NewFlagSet("init", flag.ContinueOnError)
 	fl.SetOutput(c.stderr)
 	owner := fl.String("owner", "", "the human who approves, rejects and answers (cfas.yaml owner)")
-	if fl.Parse(args) != nil || fl.NArg() != 1 {
-		fmt.Fprintln(c.stderr, "usage: cfas init --owner <name> <game repo>")
+	if fl.Parse(args) != nil || fl.NArg() > 1 {
+		fmt.Fprintln(c.stderr, "usage: cfas init [--owner <name>] [<repo-path>]")
 		return 1
 	}
-	repo, err := filepath.Abs(fl.Arg(0))
+	var repo string
+	var err error
+	if fl.NArg() == 0 {
+		var root []byte
+		root, err = exec.CommandContext(c.ctx, "git", "-c", "core.quotePath=false", "rev-parse", "--show-toplevel").Output()
+		if err != nil {
+			fmt.Fprintln(c.stderr, "cfas init: open your Git repository and run cfas init there")
+			return 1
+		}
+		repo = filepath.FromSlash(strings.TrimRight(string(root), "\r\n"))
+	} else {
+		repo, err = filepath.Abs(fl.Arg(0))
+	}
 	if err == nil {
 		err = c.initFiles(repo, *owner)
 	}
@@ -116,7 +128,7 @@ func (c cli) initFiles(repo, owner string) error {
 	}
 	fmt.Fprintf(c.stdout, `
 Next:
-  1. Fill in workreg.systems in cfas.yaml, then commit the files above.
+  1. Configure workreg.systems in %s for your repository.
   2. Claude Code: start it in the repo and trust the folder.
   3. Codex: start it with --sandbox danger-full-access (in its sandbox, unity and codex queue
      need approval), trust the folder, and trust the CFAS hooks with /hooks.
@@ -125,7 +137,7 @@ Next:
 Unity's auto-refresh stays off under CFAS, so the Editor does not see changes made on disk
 outside it. After pulling, checking out or reverting files, press Ctrl+R (Assets > Refresh)
 before saving or entering Play Mode, or the Editor can save stale settings over them.
-`)
+`, filepath.Join(repo, "cfas.yaml"))
 	if len(missing) > 0 {
 		fmt.Fprintf(c.stdout, `  Not on PATH yet: %s. Without cfas every hook silently does nothing. After adding
   them, restart what runs the agents so it sees the new PATH: open terminals, Herdr's
@@ -187,6 +199,9 @@ func (w writer) config(owner string) error {
 		}
 		fmt.Fprintf(w.out, "%-9s %s\n", "kept", "cfas.yaml")
 		return nil
+	}
+	if owner == "" {
+		owner = "owner"
 	}
 	if !humanName.MatchString(owner) {
 		return errors.New("--owner must name the human who approves (letters, digits, '.', '_' or '-')")

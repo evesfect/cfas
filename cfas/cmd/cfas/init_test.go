@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -111,10 +112,37 @@ func TestInit(t *testing.T) {
 	}
 }
 
+func TestInitWithoutArguments(t *testing.T) {
+	for _, tc := range []struct{ name, wantOwner string }{
+		{"new configuration", "owner"},
+		{"existing configuration", "eve"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := filepath.Join(t.TempDir(), "project")
+			sub := filepath.Join(repo, "subfolder")
+			if err := os.MkdirAll(sub, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v: %s", err, out)
+			}
+			if tc.wantOwner != "owner" {
+				write(repo, "cfas.yaml", "project: project\nowner: eve\n")
+			}
+			t.Chdir(sub)
+			if code, out := initCmd(t); code != 0 {
+				t.Fatalf("init: %s", out)
+			}
+			if got, err := ownerOf(repo); err != nil || got != "human:"+tc.wantOwner {
+				t.Fatalf("owner = %q, %v; want human:%s", got, err, tc.wantOwner)
+			}
+		})
+	}
+}
+
 func TestInitRefusals(t *testing.T) {
 	t.Parallel()
 	for name, setup := range map[string]func(repo string){
-		"no owner":                    func(string) {},
 		"settings that are not JSON":  func(repo string) { write(repo, ".claude/settings.json", "{oops") },
 		"someone else's approve":      func(repo string) { write(repo, ".claude/commands/approve.md", "ship it") },
 		"a CLAUDE.md with one marker": func(repo string) { write(repo, "CLAUDE.md", blockBegin+"\n") },
@@ -122,9 +150,7 @@ func TestInitRefusals(t *testing.T) {
 		repo := t.TempDir()
 		setup(repo)
 		args := []string{"--owner", "eve", repo}
-		if name == "no owner" {
-			args = []string{repo}
-		}
+
 		if code, _ := initCmd(t, args...); code != 1 {
 			t.Errorf("%s: exit %d, want 1", name, code)
 		}

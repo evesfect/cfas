@@ -28,14 +28,13 @@ commands:
   agents                                show agents, activity and active tasks
   unregister                            end the caller's binding
   whoami                                print the caller's participant ID
-  up [--repo <folder>]                  start workreg and validator in the background for   
-                                        the game repository: the nearest folder holding
-                                        cfas.yaml, from the current folder (or --repo) upwards
+  up [--repo <folder>]                  start workreg and validator for the nearest folder
+                                        with cfas.yaml, starting from here (or --repo)
   down                                  stop them
-  restart [--repo <folder>]             restart CFAS for the running game repository
-  status                                show the game repository and each service's health
+  restart [--repo <folder>]             restart CFAS for the running repository
+  status                                show the repository and each service's health
   tui [--view <view>] [--no-color]      open the read-only terminal monitor
-  init --owner <name> <game repo>       onboard a game repository: cfas.yaml, agent
+  init                                  set up CFAS in the current Git repository: cfas.yaml, agent
                                         instructions, skills, /approve and /reject, hooks
   hook claude|codex <event>             run by the hooks cfas init installs
 

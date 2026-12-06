@@ -120,7 +120,8 @@ The participant comes from `--as`, `CFAS_ID`, `--session` or the agent session, 
 ## Onboarding a game repository
 
 ```bash
-cfas init --owner <your name> <game repository>
+cd <repository>
+cfas init
 ```
 
-It writes `cfas.yaml` (only if absent), the CFAS section of `CLAUDE.md` and `AGENTS.md`, the `cfas` skill, `/approve` and `/reject` (Codex: `$approve`, `$reject`), and merges its hooks and deny rules into `.claude/settings.json` and `.codex/hooks.json`. The hooks run `cfas hook`, so `cfas`, `workreg` and `validator` must be on PATH (`make build` puts them in `bin/`). Rerunning it updates only CFAS's parts. It prints the remaining steps, such as trusting the folder and the Codex hooks.
+It finds the root of the current Git repository and writes `cfas.yaml` (only if absent), the CFAS section of `CLAUDE.md` and `AGENTS.md`, the `cfas` skill, `/approve` and `/reject` (Codex: `$approve`, `$reject`), and merges its hooks and deny rules into `.claude/settings.json` and `.codex/hooks.json`. A new config uses `owner` as the local human identity unless you override it with `--owner`. The hooks run `cfas hook`, so `cfas`, `workreg` and `validator` must be on PATH (`make build` puts them in `bin/`). Rerunning it preserves the config and updates only CFAS's parts. It prints the remaining steps, such as trusting the folder and the Codex hooks.

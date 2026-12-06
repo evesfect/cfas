@@ -186,15 +186,20 @@ func TestFindRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
-		name, from, want string
+		name, from, want, wantErr string
 	}{
-		{"the repository itself", repo, repo},
-		{"a folder inside it", sub, repo},
-		{"a folder with no cfas.yaml above it", root, ""},
+		{"the repository itself", repo, repo, ""},
+		{"a folder inside it", sub, repo, ""},
+		{"a folder with no cfas.yaml above it", root, "", "No cfas.yaml found in " + root + " or its parent folders.\n" +
+			"Open your repository and run cfas init to set up CFAS."},
 	} {
 		got, err := findRepo(tt.from)
-		if got != tt.want || (err == nil) != (tt.want != "") {
-			t.Errorf("%s: got %q, %v; want %q", tt.name, got, err, tt.want)
+		var message string
+		if err != nil {
+			message = err.Error()
+		}
+		if got != tt.want || message != tt.wantErr {
+			t.Errorf("%s: got %q, %q; want %q, %q", tt.name, got, message, tt.want, tt.wantErr)
 		}
 	}
 }
