@@ -29,9 +29,14 @@ type Validator struct {
 	Turn struct {
 		MaxMinutes int `yaml:"maxMinutes"`
 	} `yaml:"turn"`
+	Budget struct {
+		MaxFailedRoundsPerTask int `yaml:"maxFailedRoundsPerTask"`
+	} `yaml:"budget"`
 	Results struct {
 		MaxDiagnosticLinesPerTask int `yaml:"maxDiagnosticLinesPerTask"`
 	} `yaml:"results"`
+	// NotifyCommand runs once for each new attention event; "" runs nothing.
+	NotifyCommand string `yaml:"notifyCommand"`
 	// Unity is required only with engine: unity.
 	Unity struct {
 		ProjectPath           string `yaml:"projectPath"`
@@ -48,10 +53,15 @@ func Load(path string) (Config, error) {
 	return Parse(data)
 }
 
-// Parse validates cfas.yaml content. Every value is required: the cfas init
-// template writes them, so a missing one is a mistake, not a default.
+// DefaultMaxFailedRoundsPerTask is the retry budget of a cfas.yaml that does not set one.
+const DefaultMaxFailedRoundsPerTask = 3
+
+// Parse validates cfas.yaml content. Every value is required, except the retry
+// budget and notifyCommand, which a cfas.yaml from an earlier cfas init lacks:
+// the template writes the rest, so a missing one is a mistake, not a default.
 func Parse(data []byte) (Config, error) {
 	var c Config
+	c.Validator.Budget.MaxFailedRoundsPerTask = DefaultMaxFailedRoundsPerTask
 	if err := yaml.Unmarshal(data, &c); err != nil {
 		return Config{}, fmt.Errorf("cfas.yaml: %w", err)
 	}
@@ -71,6 +81,8 @@ func Parse(data []byte) (Config, error) {
 		return Config{}, errors.New("cfas.yaml: validator.round.attentionAfterMinutes must be positive")
 	case v.Turn.MaxMinutes <= 0:
 		return Config{}, errors.New("cfas.yaml: validator.turn.maxMinutes must be positive")
+	case v.Budget.MaxFailedRoundsPerTask <= 0:
+		return Config{}, errors.New("cfas.yaml: validator.budget.maxFailedRoundsPerTask must be positive")
 	case v.Results.MaxDiagnosticLinesPerTask <= 0:
 		return Config{}, errors.New("cfas.yaml: validator.results.maxDiagnosticLinesPerTask must be positive")
 	case v.Engine == "unity" && !filepath.IsLocal(v.Unity.ProjectPath):

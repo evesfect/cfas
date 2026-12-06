@@ -35,6 +35,7 @@ const (
 	ConflictErrorErrorCodeBadRequest         ConflictErrorErrorCode = "bad_request"
 	ConflictErrorErrorCodeCommitInfoRequired ConflictErrorErrorCode = "commit_info_required"
 	ConflictErrorErrorCodeConflict           ConflictErrorErrorCode = "conflict"
+	ConflictErrorErrorCodeForbidden          ConflictErrorErrorCode = "forbidden"
 	ConflictErrorErrorCodeHeld               ConflictErrorErrorCode = "held"
 	ConflictErrorErrorCodeInvalidTransition  ConflictErrorErrorCode = "invalid_transition"
 	ConflictErrorErrorCodeNotFound           ConflictErrorErrorCode = "not_found"
@@ -46,6 +47,7 @@ const (
 	ErrorErrorCodeBadRequest         ErrorErrorCode = "bad_request"
 	ErrorErrorCodeCommitInfoRequired ErrorErrorCode = "commit_info_required"
 	ErrorErrorCodeConflict           ErrorErrorCode = "conflict"
+	ErrorErrorCodeForbidden          ErrorErrorCode = "forbidden"
 	ErrorErrorCodeHeld               ErrorErrorCode = "held"
 	ErrorErrorCodeInvalidTransition  ErrorErrorCode = "invalid_transition"
 	ErrorErrorCodeNotFound           ErrorErrorCode = "not_found"
@@ -146,13 +148,22 @@ type AuditReport struct {
 type BlockRequest struct {
 	Question *string `json:"question,omitempty"`
 	Reason   *string `json:"reason,omitempty"`
+
+	// RetryBudget Validator-issued retry-budget question for one task and failure generation.
+	RetryBudget *RetryBudget `json:"retryBudget,omitempty"`
 }
 
 // Blocker defines model for Blocker.
 type Blocker struct {
 	Answer *string     `json:"answer,omitempty"`
 	Kind   BlockerKind `json:"kind"`
-	Text   string      `json:"text"`
+
+	// RetryBudget Validator-issued retry-budget question for one task and failure generation.
+	RetryBudget *RetryBudget `json:"retryBudget,omitempty"`
+
+	// RetryGrant One attempt authorized by a human answering the matching budget question with the exact token retry.
+	RetryGrant *RetryGrant `json:"retryGrant,omitempty"`
+	Text       string      `json:"text"`
 }
 
 // BlockerKind defines model for Blocker.Kind.
@@ -344,6 +355,19 @@ type Registration struct {
 	Session *string `json:"session,omitempty"`
 }
 
+// RetryBudget Validator-issued retry-budget question for one task and failure generation.
+type RetryBudget struct {
+	Generation int    `json:"generation"`
+	Id         string `json:"id"`
+}
+
+// RetryGrant One attempt authorized by a human answering the matching budget question with the exact token retry.
+type RetryGrant struct {
+	// Budget Validator-issued retry-budget question for one task and failure generation.
+	Budget    RetryBudget   `json:"budget"`
+	Responder ParticipantId `json:"responder"`
+}
+
 // ScopeChange defines model for ScopeChange.
 type ScopeChange struct {
 	Add        *[]ScopeEntry `json:"add,omitempty"`
@@ -373,8 +397,17 @@ type StateChange struct {
 	Note *string `json:"note,omitempty"`
 
 	// Ref Opaque reference set by the caller (validator passes the test reference, §5.8).
-	Ref   *string   `json:"ref,omitempty"`
-	State TaskState `json:"state"`
+	Ref *string `json:"ref,omitempty"`
+
+	// RetryBudgetGeneration Validator-only generation of a hard-limit failure. Publishing the failure also gates future readiness, and replaying the generation is idempotent.
+	RetryBudgetGeneration *int `json:"retryBudgetGeneration,omitempty"`
+
+	// RetryGrant One attempt authorized by a human answering the matching budget question with the exact token retry.
+	RetryGrant *RetryGrant `json:"retryGrant,omitempty"`
+	State      TaskState   `json:"state"`
+
+	// TurnPublication Validator-only identity of an idempotent transition out of a test turn.
+	TurnPublication *string `json:"turnPublication,omitempty"`
 }
 
 // Task defines model for Task.
@@ -468,17 +501,25 @@ type TaskState string
 
 // TaskStateChangedData defines model for TaskStateChangedData.
 type TaskStateChangedData struct {
-	From  TaskState      `json:"from"`
-	Note  *string        `json:"note,omitempty"`
-	Owner *ParticipantId `json:"owner,omitempty"`
-	Ref   *string        `json:"ref,omitempty"`
-	To    TaskState      `json:"to"`
+	From                  TaskState      `json:"from"`
+	Note                  *string        `json:"note,omitempty"`
+	Owner                 *ParticipantId `json:"owner,omitempty"`
+	Ref                   *string        `json:"ref,omitempty"`
+	RetryBudgetGeneration *int           `json:"retryBudgetGeneration,omitempty"`
+
+	// RetryGrant One attempt authorized by a human answering the matching budget question with the exact token retry.
+	RetryGrant      *RetryGrant `json:"retryGrant,omitempty"`
+	To              TaskState   `json:"to"`
+	TurnPublication *string     `json:"turnPublication,omitempty"`
 }
 
 // TaskUnblockedData defines model for TaskUnblockedData.
 type TaskUnblockedData struct {
 	Answer *string        `json:"answer,omitempty"`
 	Owner  *ParticipantId `json:"owner,omitempty"`
+
+	// RetryGrant One attempt authorized by a human answering the matching budget question with the exact token retry.
+	RetryGrant *RetryGrant `json:"retryGrant,omitempty"`
 }
 
 // WaitResult defines model for WaitResult.
@@ -508,6 +549,9 @@ type TaskId = string
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
+
+// Forbidden defines model for Forbidden.
+type Forbidden = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
@@ -606,6 +650,9 @@ type ApproveTaskParams struct {
 // UnblockJSONBody defines parameters for Unblock.
 type UnblockJSONBody struct {
 	Answer *string `json:"answer,omitempty"`
+
+	// RetryBudget Validator-issued retry-budget question for one task and failure generation.
+	RetryBudget *RetryBudget `json:"retryBudget,omitempty"`
 }
 
 // UnblockParams defines parameters for Unblock.
@@ -3961,7 +4008,7 @@ type BlockResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
-	JSON403      *NotRegistered
+	JSON403      *Forbidden
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -4141,7 +4188,7 @@ type ChangeStateResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Task
 	JSON400      *BadRequest
-	JSON403      *NotRegistered
+	JSON403      *Forbidden
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -5333,7 +5380,7 @@ func ParseBlockResponse(rsp *http.Response) (*BlockResponse, error) {
 		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest NotRegistered
+		var dest Forbidden
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5679,7 +5726,7 @@ func ParseChangeStateResponse(rsp *http.Response) (*ChangeStateResponse, error) 
 		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest NotRegistered
+		var dest Forbidden
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

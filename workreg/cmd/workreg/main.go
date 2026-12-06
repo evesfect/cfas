@@ -27,6 +27,7 @@ import (
 	"github.com/evesfect/cfas/workreg/internal/api"
 	"github.com/evesfect/cfas/workreg/internal/config"
 	"github.com/evesfect/cfas/workreg/internal/git"
+	"github.com/evesfect/cfas/workreg/internal/notify"
 	"github.com/evesfect/cfas/workreg/internal/server"
 	"github.com/evesfect/cfas/workreg/internal/store"
 )
@@ -513,8 +514,20 @@ func (c cli) unblock(args []string) int {
 	}) {
 		return 1
 	}
-	r, err := c.client.UnblockWithResponse(c.ctx, args[0], &api.UnblockParams{XCfasParticipant: c.as},
-		api.UnblockJSONRequestBody{Answer: optional(answer)})
+	body := api.UnblockJSONRequestBody{Answer: optional(answer)}
+	if answer == "retry" {
+		t, err := c.client.GetTaskWithResponse(c.ctx, args[0])
+		if err != nil {
+			return c.fail(err)
+		}
+		if t.JSON200 == nil {
+			return c.result(t.StatusCode(), t.Body, func() {})
+		}
+		if t.JSON200.Blocker != nil {
+			body.RetryBudget = t.JSON200.Blocker.RetryBudget
+		}
+	}
+	r, err := c.client.UnblockWithResponse(c.ctx, args[0], &api.UnblockParams{XCfasParticipant: c.as}, body)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -751,6 +764,13 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if cmd := cfg.Workreg.NotifyCommand; cmd != "" {
+		run := func(ctx context.Context, event []byte) error { return notify.Command(ctx, cmd, event) }
+		if err := notify.Start(ctx, s, run, log); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	svc := server.New(s, cfg, git.New(root), time.Now)
 	go func() {
 		tick := time.NewTicker(sweepInterval)

@@ -104,7 +104,8 @@ cfas/
 - **Launching:** `cfas up` finds the game repo (the nearest folder upwards with `cfas.yaml`, or `--repo`). It starts a detached supervisor that runs `workreg` and `validator`, logs to `logs/<service>.log`, and restarts a crashed service with a growing delay. On Windows a kill-on-close job object ensures nothing outlives it. `cfas down` stops it; `cfas status` shows the repo and each service's health. One CFAS runs per machine.
 - **Contracts:** OpenAPI files in `contracts/`. Go servers and clients are generated with `oapi-codegen`. Generated code is committed, and CI fails if it differs.
 - **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3`; `bmatcuk/doublestar/v4` for globs; git through the `git` command. Domain rules are plain functions without I/O.
-- **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes):
+- **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes, except `budget`, which defaults to 3, and `notifyCommand`, so a `cfas.yaml` from an earlier `cfas init` still works):
+- **`notifyCommand`:** each service runs its own once for each attention event it records while running, with the event's JSON envelope on stdin, through `cmd /S /C` on Windows and `sh -c` elsewhere, as written, one at a time with a one-minute shell timeout. A command that starts descendants owns their lifecycle. Events recorded before the service started are never sent. A failing command is logged; it holds up nothing and the event stays in the history. `""` sends nothing.
 
 ```yaml
 project: mygame
@@ -163,7 +164,7 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 
 ### 4.3 Round and engine (`validator`)
 
-- **Round:** `open → [waiting-run] → compiling → setup → turns → closed`; any state can go to `aborted`. `waiting-run` happens only under user priority. One round at a time.
+- **Round:** `open → [waiting-run] → compiling → setup → turns → closed`; any state can go to `aborted`. `waiting-run` happens under user priority, and for the first round after an abort. One round at a time.
 - **Restart:** `validator` keeps rounds in its database and resumes the open round where it stopped: a compile or setup in progress runs again (both are idempotent), and a turn continues until its deadline. A hold it placed but did not record is lifted.
 - **Engine:** the priority is `user` or `agents` (persisted); the lock is `idle` or `round:<id>`.
 
@@ -215,9 +216,11 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 | When the barrier is met | The round waits in `waiting-run` with one attention event until the user runs it | Starts after a `noticeSeconds` heads-up (a `round.notice` event), even if you are using the engine; a member withdrawing during it stops it |
 | Your engine | Never touched by automation | Used by `validator` and by agents in their turns |
 
-- Switching to `user` mid-round stops at the next safe boundary; members without a turn go back to `awaiting-test`.
-- **Emergency stop:** ends the turn, stops what it started, releases the lock, and returns the unfinished members to `awaiting-test`.
-- **Before each round** the engine check runs; a problem (unreachable, dialog, auto-refresh on) makes the round wait or abort with an attention event. `validator` never kills or restarts the engine.
+- Switching to `user` mid-round stops at the next safe boundary (after the current operation or turn, before the next one); members without a turn go back to `awaiting-test`.
+- **Abort** (`round abort`): a round that has not compiled ends at once; otherwise it stops at the next safe boundary, like switching to `user`.
+- **Emergency stop** (`round abort --now`): ends the turn at once, so its agent may no longer drive the engine, cleans it up, releases the lock, and returns the unfinished members to `awaiting-test`; the ended turn is not a failure. A compile or setup script already running in the engine is never interrupted: the lock is kept until it finishes, and its result is dropped. After a timeout or service restart, uncertain completion keeps the lock held and raises attention until the Editor confirms it is safe.
+- After an abort, with or without `--now`, the next round waits in `waiting-run` for an explicit run even under `agents` priority. The requirement persists through preflight until engine operation admission. Withdrawing readiness cancels a pending request.
+- **Before each round** the engine check runs; a problem (unreachable, dialog, auto-refresh on) makes the round wait, with one attention event per problem, and checks again every 30 seconds, or at once on `round run` once the user has fixed it. `validator` never kills or restarts the engine.
 
 ### 5.5 Compilation (`validator`)
 
@@ -232,7 +235,7 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 - **Setup scripts** change scenes, prefabs and assets persistently. For Unity, a script is a static C# entry point in `AgentScripts/<issue>/`, outside `Assets/`. They run one at a time after compiling, must be idempotent, may only touch the task's exclusive scope, and are committed with the task. A failing script fails only its task. Afterwards the write-hold is lifted.
 - **Turns** go one at a time in ready order. `validator` moves the task to `testing`, which wakes its agent.
 - In its turn, the agent tests only its own task. It may use any engine command except recompile and asset refresh, and starts and stops Play Mode itself. Unsaved changes are discarded afterwards.
-- A turn ends with `validator done`, or as failed after `turn.maxMinutes`.
+- A turn ends with `validator done`, as failed after `turn.maxMinutes`, or as failed with the user's reason on `turn end`.
 - Between turns the engine cleans up: stop Play Mode and scenarios, discard unsaved scene changes, reopen the prior scene.
 - The round closes after the last turn.
 
@@ -277,7 +280,7 @@ Approved-by: <human-participant-id>
 
 ### 5.9 Retry budget (`validator`)
 
-Failed compiles, setups and turns count against a task. After `maxFailedRoundsPerTask` failures, `ready` needs `--reason`; at twice that, the task moves to `blocked` with a question for the user. Agents get compact, task-specific diagnostics; full logs stay on disk.
+Failed compiles, setups and turns count against a task, including timed-out turns and turns the user ended; aborts and emergency stops do not, and a rejection is not a failure here. The count is never reset. After `maxFailedRoundsPerTask` failures, `ready` needs `--reason`; at twice that, and after each failure beyond it, the task moves to `blocked` with a question for the user. From then on `ready` requires a grant for the current failure generation. A human grants one attempt by answering the matching budget question with the exact lowercase token `retry` in the agent's session or with `cfas answer <task> retry`. The grant is consumed when readiness is accepted. Any other answer unblocks the agent, and a subsequent `ready` asks for a fresh grant. Agents get compact, task-specific diagnostics; full logs stay on disk.
 
 ### 5.10 Questions (`workreg`)
 
@@ -335,7 +338,7 @@ Failed compiles, setups and turns count against a task. After `maxFailedRoundsPe
 | `RunSetup(file, entry)` | §5.6 | error |
 | `BeginTurn` | Before a turn | What `CleanupTurn` restores (the open scene), stored with the turn |
 | `CleanupTurn(state)` | Between turns | error |
-| `Stop` | Emergency stop | error |
+| (emergency stop) | Lets a running `Compile` or `RunSetup` finish, then `CleanupTurn` for an ended turn | — |
 | `Classify(command)` | `turn-check` | `read-only` \| `driving` \| `forbidden` |
 
 **`fake`:** a simulator with configurable errors, setup results, dialogs and delays, for tests.
@@ -349,7 +352,8 @@ Failed compiles, setups and turns count against a task. After `maxFailedRoundsPe
 | `Compile` | `unity recompile --timeout <compileTimeoutMinutes>`, which refreshes, recompiles and waits through the domain reload itself. Exit 0 compiled; 6 with `failed` or `errors` is a failed compile; any other failure is an engine error and the compile is retried. Error paths are made relative to the repo |
 | `RunSetup` | `script run --file <absolute> --entry`. Exit 1 or 6 with an error is the script's failure; the CLI's retryable exits are engine errors |
 | `BeginTurn` | `script eval` reads the active scene's path |
-| `CleanupTurn`, `Stop` | `editor.playmode stop`, `editor.playmode stop_scenario`, then `script eval` reopens the stored scene (`OpenScene`, discarding changes; a new scene if it was untitled), refusing while Play Mode is still exiting |
+| `CleanupTurn` | `editor.playmode stop`, `editor.playmode stop_scenario`, then `script eval` reopens the stored scene (`OpenScene`, discarding changes; a new scene if it was untitled), refusing during active tests, imports, compilation or Play Mode. |
+| `ConfirmSafe` | Terminal `script recompile_status` for an interrupted compile and a main-thread `script eval` that checks for compilation, imports, Play Mode transitions and active tests |
 | `Classify` | Each `unity` call in the command line; the strictest wins. Read-only: `unity status`, `editor status`, listings, `script eval`, `--help`. Forbidden: any recompile or refresh, `unity test\|run\|build\|open\|close`. Everything else drives the Editor |
 
 Commands run one at a time; read-only calls answer during rounds.

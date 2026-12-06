@@ -263,7 +263,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/StateChange" }
       responses:
-        "403": { $ref: "#/components/responses/NotRegistered" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "200":
           description: The task in its new state.
           content:
@@ -335,7 +335,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/BlockRequest" }
       responses:
-        "403": { $ref: "#/components/responses/NotRegistered" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "200":
           description: The blocked task.
           content:
@@ -347,6 +347,7 @@ paths:
     delete:
       operationId: unblock
       summary: Unblock the task, answering its question if it asked one.
+      description: A retry grant requires a human answer of retry to the live matching budget question. Each challenge can authorize only one grant.
       parameters:
         - $ref: "#/components/parameters/Participant"
       requestBody:
@@ -356,6 +357,7 @@ paths:
               type: object
               properties:
                 answer: { type: string }
+                retryBudget: { $ref: "#/components/schemas/RetryBudget" }
       responses:
         "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
@@ -677,6 +679,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: This operation requires the validator service.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     StateError:
       description: The task's state does not allow this (invalid_transition or commit_info_required).
       content:
@@ -818,6 +825,15 @@ components:
         ref:
           type: string
           description: Opaque reference set by the caller (validator passes the test reference, §5.8).
+        turnPublication:
+          type: string
+          description: Validator-only identity of an idempotent transition out of a test turn.
+        retryBudgetGeneration:
+          type: integer
+          minimum: 1
+          description: Validator-only generation of a hard-limit failure. Publishing the failure also gates future readiness, and replaying the generation is idempotent.
+        retryGrant:
+          $ref: "#/components/schemas/RetryGrant"
 
     CommitInfo:
       type: object
@@ -839,6 +855,24 @@ components:
       properties:
         reason: { type: string, minLength: 1 }
         question: { type: string, minLength: 1 }
+        retryBudget:
+          $ref: "#/components/schemas/RetryBudget"
+
+    RetryBudget:
+      type: object
+      description: Validator-issued retry-budget question for one task and failure generation.
+      required: [id, generation]
+      properties:
+        id: { type: string, minLength: 1 }
+        generation: { type: integer, minimum: 1 }
+
+    RetryGrant:
+      type: object
+      description: One attempt authorized by a human answering the matching budget question with the exact token retry.
+      required: [budget, responder]
+      properties:
+        budget: { $ref: "#/components/schemas/RetryBudget" }
+        responder: { $ref: "#/components/schemas/ParticipantId" }
 
     Blocker:
       type: object
@@ -847,6 +881,8 @@ components:
         kind: { type: string, enum: [reason, question] }
         text: { type: string }
         answer: { type: string }
+        retryBudget: { $ref: "#/components/schemas/RetryBudget" }
+        retryGrant: { $ref: "#/components/schemas/RetryGrant" }
 
     TaskRef:
       type: object
@@ -972,7 +1008,7 @@ components:
           properties:
             code:
               type: string
-              enum: [not_found, bad_request, invalid_transition, conflict, held, commit_info_required, not_registered]
+              enum: [not_found, bad_request, invalid_transition, conflict, held, commit_info_required, not_registered, forbidden]
             message: { type: string }
 
     ConflictError:
@@ -1057,6 +1093,9 @@ components:
         to: { $ref: "#/components/schemas/TaskState" }
         note: { type: string }
         ref: { type: string }
+        turnPublication: { type: string }
+        retryBudgetGeneration: { type: integer, minimum: 1 }
+        retryGrant: { $ref: "#/components/schemas/RetryGrant" }
     TaskScopeChangedData:
       type: object
       required: [scope]
@@ -1076,6 +1115,7 @@ components:
       properties:
         owner: { $ref: "#/components/schemas/ParticipantId" }
         answer: { type: string }
+        retryGrant: { $ref: "#/components/schemas/RetryGrant" }
     TaskApprovedData:
       type: object
       required: [commit, approvedBy]

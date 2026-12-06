@@ -352,6 +352,12 @@ func loadValidator(ctx context.Context, c *validator.ClientWithResponses) Snapsh
 	s.Round = []string{"No active round  ·  Editor lock: " + st.Lock}
 	if round := st.Round; round != nil {
 		s.Round = []string{fmt.Sprintf("Round %d · %s  ·  Editor lock: %s", round.Id, round.State, st.Lock)}
+		if round.Stopping != nil && *round.Stopping {
+			s.Round = append(s.Round, "Stops at the next safe boundary")
+		}
+		if round.EditorSafetyPending != nil && *round.EditorSafetyPending {
+			s.Attention = append(s.Attention, "Editor lock held pending safe confirmation")
+		}
 		if len(round.WaitingFor) > 0 {
 			s.Round = append(s.Round, "Waiting for: "+strings.Join(round.WaitingFor, ", "))
 		}

@@ -22,16 +22,16 @@ const (
 	EditorAttentionDataKindAutoRefresh EditorAttentionDataKind = "auto-refresh"
 	EditorAttentionDataKindDialog      EditorAttentionDataKind = "dialog"
 	EditorAttentionDataKindUnreachable EditorAttentionDataKind = "unreachable"
+	EditorAttentionDataKindUnsafe      EditorAttentionDataKind = "unsafe"
 )
 
 // Defines values for ErrorErrorCode.
 const (
 	ErrorErrorCodeBadRequest         ErrorErrorCode = "bad_request"
 	ErrorErrorCodeCommitInfoRequired ErrorErrorCode = "commit_info_required"
-	ErrorErrorCodeEditorUnreachable  ErrorErrorCode = "editor_unreachable"
+	ErrorErrorCodeForbidden          ErrorErrorCode = "forbidden"
 	ErrorErrorCodeInvalidState       ErrorErrorCode = "invalid_state"
 	ErrorErrorCodeNoRound            ErrorErrorCode = "no_round"
-	ErrorErrorCodeNotBuilt           ErrorErrorCode = "not_built"
 	ErrorErrorCodeNotFound           ErrorErrorCode = "not_found"
 	ErrorErrorCodeNotYourTurn        ErrorErrorCode = "not_your_turn"
 	ErrorErrorCodeReasonRequired     ErrorErrorCode = "reason_required"
@@ -94,8 +94,10 @@ const (
 
 // Defines values for TurnOwnershipEndedDataEndedBy.
 const (
-	TurnOwnershipEndedDataEndedByAgent   TurnOwnershipEndedDataEndedBy = "agent"
-	TurnOwnershipEndedDataEndedByTimeout TurnOwnershipEndedDataEndedBy = "timeout"
+	TurnOwnershipEndedDataEndedByAgent         TurnOwnershipEndedDataEndedBy = "agent"
+	TurnOwnershipEndedDataEndedByEmergencyStop TurnOwnershipEndedDataEndedBy = "emergency-stop"
+	TurnOwnershipEndedDataEndedByHuman         TurnOwnershipEndedDataEndedBy = "human"
+	TurnOwnershipEndedDataEndedByTimeout       TurnOwnershipEndedDataEndedBy = "timeout"
 )
 
 // Defines values for TurnReportEndedBy.
@@ -214,9 +216,12 @@ type ReadyRequest struct {
 type Round struct {
 	ClosedAt    *time.Time `json:"closedAt,omitempty"`
 	CurrentTurn *Turn      `json:"currentTurn,omitempty"`
-	Id          int        `json:"id"`
-	Members     []Member   `json:"members"`
-	OpenedAt    time.Time  `json:"openedAt"`
+
+	// EditorSafetyPending The lock is held until the Editor confirms it is safe.
+	EditorSafetyPending *bool     `json:"editorSafetyPending,omitempty"`
+	Id                  int       `json:"id"`
+	Members             []Member  `json:"members"`
+	OpenedAt            time.Time `json:"openedAt"`
 
 	// Queue Members still to get a turn, in order.
 	Queue []string `json:"queue"`
@@ -224,6 +229,9 @@ type Round struct {
 	// StartsAt Under agents priority, when the round compiles, after the notice (§5.4).
 	StartsAt *time.Time `json:"startsAt,omitempty"`
 	State    RoundState `json:"state"`
+
+	// Stopping The round ends at the next safe boundary: it was aborted, or the priority switched to user, after it started compiling.
+	Stopping *bool `json:"stopping,omitempty"`
 
 	// WaitingFor Members the barrier is still waiting for.
 	WaitingFor []string `json:"waitingFor"`
@@ -354,7 +362,7 @@ type TurnEndedData struct {
 // TurnEndedDataEndedBy released means the task was released during its turn, which leaves no result.
 type TurnEndedDataEndedBy string
 
-// TurnOwnershipEndedData The task's reported or timed-out turn no longer grants Editor access; cleanup may still be running.
+// TurnOwnershipEndedData The task's turn no longer grants Editor access; cleanup may still be running.
 type TurnOwnershipEndedData struct {
 	EndedBy TurnOwnershipEndedDataEndedBy `json:"endedBy"`
 	Round   int                           `json:"round"`
@@ -391,6 +399,9 @@ type Task = string
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
+
+// Forbidden defines model for Forbidden.
+type Forbidden = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
@@ -1972,6 +1983,7 @@ type SetPriorityResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Status
 	JSON400      *BadRequest
+	JSON403      *Forbidden
 }
 
 // Status returns HTTPResponse.Status
@@ -2040,6 +2052,7 @@ type AbortRoundResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Round
 	JSON400      *BadRequest
+	JSON403      *Forbidden
 	JSON404      *NotFound
 }
 
@@ -2064,6 +2077,7 @@ type RunRoundResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *Round
 	JSON400      *BadRequest
+	JSON403      *Forbidden
 	JSON404      *NotFound
 	JSON409      *StateError
 }
@@ -2229,6 +2243,7 @@ type EndTurnByHumanResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON400      *BadRequest
+	JSON403      *Forbidden
 	JSON409      *StateError
 }
 
@@ -2484,6 +2499,13 @@ func ParseSetPriorityResponse(rsp *http.Response) (*SetPriorityResponse, error) 
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	}
 
 	return response, nil
@@ -2576,6 +2598,13 @@ func ParseAbortRoundResponse(rsp *http.Response) (*AbortRoundResponse, error) {
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -2615,6 +2644,13 @@ func ParseRunRoundResponse(rsp *http.Response) (*RunRoundResponse, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest NotFound
@@ -2874,6 +2910,13 @@ func ParseEndTurnByHumanResponse(rsp *http.Response) (*EndTurnByHumanResponse, e
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest StateError

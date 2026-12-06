@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/evesfect/cfas/workreg/internal/api"
+	"github.com/evesfect/cfas/workreg/internal/task"
 )
 
 func open(t *testing.T) *Store {
@@ -59,7 +60,7 @@ func TestUnblockWakesOnlyWhenSomeoneElseUnblocks(t *testing.T) {
 		if _, err := s.Block(ctx, "T1", api.Blocker{Kind: api.Reason, Text: "waiting for art"}, "claude:1", at); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.Unblock(ctx, "T1", "", tc.by, at); err != nil {
+		if _, err := s.Unblock(ctx, "T1", "", nil, tc.by, at); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok, _ := s.Wake(ctx, "T1"); ok != tc.wake {
@@ -68,6 +69,125 @@ func TestUnblockWakesOnlyWhenSomeoneElseUnblocks(t *testing.T) {
 		if _, ok, _ := s.Wake(ctx, "T1"); ok {
 			t.Errorf("%s: an unblock woke the agent twice", tc.name)
 		}
+	}
+}
+
+func TestRetryAnswerCannotReplay(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"before consumption", "after consumption", "after reopening"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			ctx, at := context.Background(), time.Unix(0, 0)
+			path := filepath.Join(t.TempDir(), "workreg.db")
+			s, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			const owner, validator, human = "claude:1", "service:validator", "human:eve"
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = s.Claim(ctx, "game", owner, 1, nil, false, at)
+			must(err)
+			_, err = s.SetCommitInfo(ctx, "T1", api.CommitInfo{Summary: "Fix bug"}, owner, at)
+			must(err)
+			budget := api.RetryBudget{Id: "first", Generation: 4}
+			blocker := api.Blocker{Kind: api.Question, Text: "Retry?", RetryBudget: &budget}
+			_, err = s.Block(ctx, "T1", blocker, validator, at)
+			must(err)
+			granted, err := s.Unblock(ctx, "T1", "retry", &budget, human, at)
+			must(err)
+			grant := granted.Blocker.RetryGrant
+			if grant == nil {
+				t.Fatal("first answer did not mint a grant")
+			}
+			wantState := api.TaskStateImplementing
+			if step != "before consumption" {
+				_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateAwaitingTest, RetryGrant: grant}, validator, at)
+				must(err)
+				wantState = api.TaskStateAwaitingTest
+				grant = nil
+			}
+			if step == "after reopening" {
+				must(s.Close())
+				s, err = Open(path)
+				must(err)
+			}
+			if _, err := s.Unblock(ctx, "T1", "retry", &budget, human, at); !errors.Is(err, task.ErrInvalidTransition) {
+				t.Errorf("replayed answer: got %v, want state conflict", err)
+			}
+			current, err := s.Task(ctx, "T1")
+			must(err)
+			if current.State != wantState || (current.Blocker.RetryGrant == nil) != (grant == nil) {
+				t.Errorf("replay changed state or grant: %+v", current)
+			}
+			if step == "after reopening" {
+				if current.State == api.TaskStateAwaitingTest {
+					_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateImplementing}, validator, at)
+					must(err)
+				}
+				if _, err := s.Block(ctx, "T1", blocker, validator, at); !errors.Is(err, task.ErrInvalidTransition) {
+					t.Errorf("reissued consumed challenge: got %v, want state conflict", err)
+				}
+				_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateBlocked}, owner, at)
+				must(err)
+				if _, err := s.Unblock(ctx, "T1", "retry", &budget, human, at); !errors.Is(err, task.ErrInvalidTransition) {
+					t.Errorf("answered retained blocker: got %v, want state conflict", err)
+				}
+				// Older stores could reissue the same challenge after it was consumed.
+				must(s.write(ctx, func(tx *sql.Tx) error {
+					return appendEvent(ctx, tx, at, "task.blocked", "game", "T1", true, api.TaskBlockedData{Blocker: blocker})
+				}))
+				if _, err := s.Unblock(ctx, "T1", "retry", &budget, human, at); !errors.Is(err, task.ErrInvalidTransition) {
+					t.Errorf("answered previously consumed challenge: got %v, want state conflict", err)
+				}
+				if _, err := s.Unblock(ctx, "T1", "", nil, owner, at); err != nil {
+					t.Fatal(err)
+				}
+				fresh := api.RetryBudget{Id: "fresh", Generation: budget.Generation}
+				blocker.RetryBudget = &fresh
+				_, err = s.Block(ctx, "T1", blocker, validator, at)
+				must(err)
+				next, err := s.Unblock(ctx, "T1", "retry", &fresh, human, at)
+				must(err)
+				if next.Blocker.RetryGrant == nil || next.Blocker.RetryGrant.Budget != fresh {
+					t.Fatal("fresh challenge did not authorize another grant")
+				}
+			}
+		})
+	}
+}
+
+func TestUnblockRequiresBlockedState(t *testing.T) {
+	t.Parallel()
+	for _, state := range []api.TaskState{api.TaskStateAwaitingTest, api.TaskStateFailed} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			ctx, at := context.Background(), time.Unix(0, 0)
+			s := open(t)
+			const owner = "claude:1"
+			if _, err := s.Claim(ctx, "game", owner, 1, nil, false, at); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SetCommitInfo(ctx, "T1", api.CommitInfo{Summary: "Fix bug"}, owner, at); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateAwaitingTest}, owner, at); err != nil {
+				t.Fatal(err)
+			}
+			if state == api.TaskStateFailed {
+				if _, err := s.ChangeState(ctx, "T1", api.StateChange{State: state}, "service:validator", at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.Unblock(ctx, "T1", "", nil, owner, at); !errors.Is(err, task.ErrInvalidTransition) {
+				t.Fatalf("unblock from %s: got %v, want state conflict", state, err)
+			}
+		})
 	}
 }
 

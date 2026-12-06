@@ -21,7 +21,19 @@ type Fake struct {
 	Classes map[string]Class
 	// Calls records each operation: "compile", "setup <entry>", "begin", "cleanup <state>".
 	Calls []string
+	// health is what Check reports once SetHealth set it; before that the Editor is usable.
+	health *api.EditorHealth
 }
+
+// SetHealth sets what Check reports from now on.
+func (f *Fake) SetHealth(h api.EditorHealth) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.health = &h
+}
+
+// Release lets every compile held by Gate, and every later one, through.
+func (f *Fake) Release() { close(f.Gate) }
 
 func (f *Fake) record(call string) {
 	f.mu.Lock()
@@ -37,6 +49,11 @@ func (f *Fake) Recorded() []string {
 }
 
 func (f *Fake) Check(context.Context) (api.EditorHealth, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.health != nil {
+		return *f.health, nil
+	}
 	return api.EditorHealth{Reachable: true}, nil
 }
 
@@ -78,6 +95,9 @@ func (f *Fake) CleanupTurn(_ context.Context, state string) error {
 	f.record("cleanup " + state)
 	return nil
 }
+
+// ConfirmSafe succeeds because the fake has no background Editor work.
+func (f *Fake) ConfirmSafe(context.Context, string) error { return nil }
 
 func (f *Fake) Classify(command string) Class {
 	if c, ok := f.Classes[command]; ok {

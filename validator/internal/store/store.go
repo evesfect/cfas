@@ -189,6 +189,13 @@ func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 	return v, err
 }
 
+// LastSeq is the sequence number of the latest event, or 0.
+func (s *Store) LastSeq(ctx context.Context) (int64, error) {
+	var seq int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq)
+	return seq, err
+}
+
 // Events returns the events after a sequence number, oldest first.
 func (s *Store) Events(ctx context.Context, after int64) ([]api.Event, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT seq, ts, type, project, task, attention, data FROM events WHERE seq > ? ORDER BY seq`, after)
