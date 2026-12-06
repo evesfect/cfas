@@ -65,6 +65,8 @@ type Settings struct {
 	Priority    api.Priority
 	// Testing says whether a task may pass without an Editor turn (§5.6).
 	Testing api.TestingPolicy
+	// Save writes a switched priority or testing mode to cfas.yaml; nil keeps it in memory.
+	Save func(key, mode string) error
 }
 
 // Round is a round as the store keeps it.
@@ -213,16 +215,6 @@ func New(ctx context.Context, s *store.Store, repo, workregURL string, eng engin
 	})
 	if err != nil {
 		return nil, err
-	}
-	if p, err := s.Setting(ctx, "priority"); err != nil {
-		return nil, err
-	} else if p != "" {
-		sc.priority = api.Priority(p)
-	}
-	if m, err := s.Setting(ctx, "testing"); err != nil {
-		return nil, err
-	} else if m != "" && (m != string(api.Custom) || deref(sc.set.Testing.Rule) != "") { // a rule removed from cfas.yaml ends custom
-		sc.set.Testing.Mode = api.TestingMode(m)
 	}
 	if v, err := s.Setting(ctx, runRequiredKey); err != nil {
 		return nil, err

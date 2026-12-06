@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -57,7 +60,7 @@ func TestParseDefaults(t *testing.T) {
 		notify      string
 		testing     Policy
 	}{
-		{"older cfas.yaml", "", 3, "", Policy{Mode: "strict"}},
+		{"older cfas.yaml", "", 3, "", Policy{Mode: "balanced"}},
 		{"set", "  budget: { maxFailedRoundsPerTask: 5 }\n  notifyCommand: notify-send cfas\n  testing: balanced\n", 5, "notify-send cfas", Policy{Mode: "balanced"}},
 	} {
 		c, err := Parse([]byte(`project: game
@@ -77,4 +80,47 @@ validator:
 			t.Errorf("%s: budget %d, notifyCommand %q, testing %+v", tc.name, v.Budget.MaxFailedRoundsPerTask, v.NotifyCommand, v.Testing)
 		}
 	}
+}
+
+// §6.6: priority and testing switched at runtime are written to cfas.yaml.
+func TestSetMode(t *testing.T) {
+	t.Parallel()
+	const file = `project: game
+validator:
+  engine: fake
+  roots: [Assets]
+  priority: agents             # agents | user
+  testing: { mode: custom, rule: "a rule" }
+  noticeSeconds: 10
+  round: { attentionAfterMinutes: 45 }
+  turn: { maxMinutes: 20 }
+  budget: { maxFailedRoundsPerTask: 3 }
+  results: { maxDiagnosticLinesPerTask: 20 }
+`
+	for _, tc := range []struct{ key, mode, want string }{
+		{"priority", "user", "  priority: user             # agents | user\n  testing:"},
+		{"testing", "strict", "  testing: { mode: strict, rule: \"a rule\" }\n  noticeSeconds: 10\n"},
+	} {
+		path := repoFile(t, file)
+		if err := SetMode(path, "validator", tc.key, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(path); !strings.Contains(string(got), tc.want) {
+			t.Errorf("%s: wrote %q", tc.key, got)
+		}
+	}
+}
+
+// repoFile is path of a new cfas.yaml holding content, in a new git repository.
+func repoFile(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	path := filepath.Join(dir, "cfas.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

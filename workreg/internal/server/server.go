@@ -34,6 +34,10 @@ type Server struct {
 	outcome sync.Mutex
 	// WaitWindow is how long a wait request is held open before it answers "no change yet".
 	WaitWindow time.Duration
+	// SaveApproval writes a switched approval mode to cfas.yaml; nil keeps it in memory.
+	SaveApproval func(mode string) error
+	// approval guards cfg.Workreg.Approval.Mode, which a human may switch at runtime.
+	approval sync.Mutex
 }
 
 // New returns a server. now supplies the time for every change.
@@ -154,18 +158,14 @@ func (s *Server) ListProjects(ctx context.Context, _ api.ListProjectsRequestObje
 }
 
 func (s *Server) project(ctx context.Context) (api.Project, error) {
-	mode, err := s.approvalMode(ctx)
 	return api.Project{Name: s.cfg.Project, Repo: s.repo.Dir,
-		Approval: &api.ApprovalPolicy{Mode: api.ApprovalMode(mode), Rule: optional(s.cfg.Workreg.Approval.Rule)}}, err
+		Approval: &api.ApprovalPolicy{Mode: api.ApprovalMode(s.approvalMode()), Rule: optional(s.cfg.Workreg.Approval.Rule)}}, nil
 }
 
-// approvalMode is the mode a human set at runtime, or else cfas.yaml's.
-func (s *Server) approvalMode(ctx context.Context) (string, error) {
-	mode, err := s.store.ApprovalMode(ctx)
-	if mode == "" || mode == string(api.Custom) && s.cfg.Workreg.Approval.Rule == "" { // a rule removed from cfas.yaml ends custom
-		mode = s.cfg.Workreg.Approval.Mode
-	}
-	return mode, err
+func (s *Server) approvalMode() string {
+	s.approval.Lock()
+	defer s.approval.Unlock()
+	return s.cfg.Workreg.Approval.Mode
 }
 
 // SetApproval switches the approval mode (§5.8); custom needs cfas.yaml's rule.
@@ -180,8 +180,20 @@ func (s *Server) SetApproval(ctx context.Context, r api.SetApprovalRequestObject
 	case mode == api.Custom && s.cfg.Workreg.Approval.Rule == "":
 		return api.SetApproval400JSONResponse{BadRequestJSONResponse: bad("custom needs workreg.approval.rule in cfas.yaml")}, nil
 	}
-	if err := s.store.SetApprovalMode(ctx, s.cfg.Project, string(mode), s.now()); err != nil {
-		return nil, err
+	s.approval.Lock()
+	changed := s.cfg.Workreg.Approval.Mode != string(mode)
+	if changed && s.SaveApproval != nil {
+		if err := s.SaveApproval(string(mode)); err != nil {
+			s.approval.Unlock()
+			return nil, err
+		}
+	}
+	s.cfg.Workreg.Approval.Mode = string(mode)
+	s.approval.Unlock()
+	if changed {
+		if err := s.store.ApprovalChanged(ctx, s.cfg.Project, string(mode), s.now()); err != nil {
+			return nil, err
+		}
 	}
 	p, err := s.project(ctx)
 	if err != nil {
@@ -297,11 +309,7 @@ func (s *Server) ChangeState(ctx context.Context, r api.ChangeStateRequestObject
 	if (r.Body.TurnPublication != nil || r.Body.RetryGrant != nil || r.Body.RetryBudgetGeneration != nil || r.Body.SkipApproval != nil) && by != "service:validator" {
 		return api.ChangeState403JSONResponse{ForbiddenJSONResponse: api.ForbiddenJSONResponse(apiError(api.ErrorErrorCodeForbidden, "only validator may publish turns, gate retries, consume retry grants or pass on an approval choice"))}, nil
 	}
-	mode, err := s.approvalMode(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ask := asksApproval(mode, deref(r.Body.SkipApproval))
+	ask := asksApproval(s.approvalMode(), deref(r.Body.SkipApproval))
 	t, err := s.store.ChangeState(ctx, r.Id, *r.Body, by, ask, s.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):

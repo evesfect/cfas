@@ -121,6 +121,9 @@ type env struct {
 	wrURL   string
 	data    string
 	stop    func()
+	// saved stands in for cfas.yaml: the modes a human switched, which a restart keeps.
+	savedMu sync.Mutex
+	saved   map[string]string
 }
 
 // newEnv runs a real workreg on a new git repository and a scheduler with eng.
@@ -183,7 +186,25 @@ func (e *env) start(options ...workreg.ClientOption) {
 		e.t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sched, err := New(ctx, st, e.repo, e.wrURL, e.driver, e.clock, settings(), filepath.Join(e.data, "evidence"), log)
+	set := settings()
+	e.savedMu.Lock()
+	if p := e.saved["priority"]; p != "" {
+		set.Priority = api.Priority(p)
+	}
+	if m := e.saved["testing"]; m != "" {
+		set.Testing.Mode = api.TestingMode(m)
+	}
+	e.savedMu.Unlock()
+	set.Save = func(key, mode string) error {
+		e.savedMu.Lock()
+		defer e.savedMu.Unlock()
+		if e.saved == nil {
+			e.saved = map[string]string{}
+		}
+		e.saved[key] = mode
+		return nil
+	}
+	sched, err := New(ctx, st, e.repo, e.wrURL, e.driver, e.clock, set, filepath.Join(e.data, "evidence"), log)
 	if err != nil {
 		e.t.Fatal(err)
 	}

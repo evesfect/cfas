@@ -767,7 +767,8 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	cfg, err := config.Load(filepath.Join(root, "cfas.yaml"))
+	cfgPath := filepath.Join(root, "cfas.yaml")
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -793,6 +794,7 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 		}
 	}
 	svc := server.New(s, cfg, git.New(root), time.Now)
+	svc.SaveApproval = func(mode string) error { return config.SetMode(cfgPath, "workreg", "approval", mode) }
 	go func() {
 		tick := time.NewTicker(sweepInterval)
 		defer tick.Stop()

@@ -149,7 +149,7 @@ func TestSetTesting(t *testing.T) {
 		if tc.rule != "" {
 			continue // the restarted scheduler reads the test settings, which have no rule
 		}
-		// The mode outlives a restart; cfas.yaml only gives the starting value.
+		// The switch is saved to cfas.yaml, so it outlives a restart.
 		e.restart()
 		st, err := e.client.GetStatusWithResponse(ctx)
 		if err != nil || st.JSON200 == nil || st.JSON200.Testing.Mode != want {

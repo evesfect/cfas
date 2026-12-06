@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"errors"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -192,22 +193,37 @@ func TestSetApproval(t *testing.T) {
 		c := cfg
 		c.Workreg.Approval = config.Policy{Mode: "manual", Rule: tc.rule}
 		e := startWith(t, c, db, repo, time.Second)
+		var saved []string
+		e.srv.SaveApproval = func(mode string) error { saved = append(saved, mode); return nil }
 		r, err := e.client.SetApprovalWithResponse(ctx, &api.SetApprovalParams{XCfasParticipant: as(tc.by)}, api.SetApprovalJSONRequestBody{Mode: tc.mode})
 		if err != nil || r.StatusCode() != tc.status {
 			t.Errorf("%s: %v %d %s", tc.name, err, r.StatusCode(), r.Body)
 			continue
 		}
-		want := api.Manual
+		want, wantSaved := api.Manual, ""
 		if tc.status == 200 {
-			want = tc.mode
+			want, wantSaved = tc.mode, string(tc.mode)
 		}
-		// The mode outlives a restart; cfas.yaml only gives the starting value.
-		again := startWith(t, c, db, repo, time.Second)
-		p, err := again.client.ListProjectsWithResponse(ctx)
+		// The switch is written to cfas.yaml, so it outlives a restart.
+		if got := strings.Join(saved, ","); got != wantSaved {
+			t.Errorf("%s: saved %q, want %q", tc.name, got, wantSaved)
+		}
+		p, err := e.client.ListProjectsWithResponse(ctx)
 		if err != nil || p.JSON200 == nil || (*p.JSON200)[0].Approval.Mode != want {
-			t.Errorf("%s: after restart %v %s, want %s", tc.name, err, p.Body, want)
+			t.Errorf("%s: %v %s, want %s", tc.name, err, p.Body, want)
 		}
 	}
+	t.Run("a failed write keeps the mode", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.srv.SaveApproval = func(string) error { return errors.New("read-only") }
+		if r, _ := e.client.SetApprovalWithResponse(ctx, &api.SetApprovalParams{XCfasParticipant: as("human:eve")}, api.SetApprovalJSONRequestBody{Mode: api.Auto}); r.StatusCode() != 500 {
+			t.Errorf("status %d", r.StatusCode())
+		}
+		if p, _ := e.client.ListProjectsWithResponse(ctx); (*p.JSON200)[0].Approval.Mode == api.Auto {
+			t.Error("mode switched without being saved")
+		}
+	})
 }
 
 func TestSwitchedApprovalAppliesToTheNextPass(t *testing.T) {

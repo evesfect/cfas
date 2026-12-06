@@ -106,7 +106,7 @@ cfas/
 - **Launching:** `cfas up` finds the game repo (the nearest folder upwards with `cfas.yaml`, or `--repo`). It starts a detached supervisor that runs `workreg` and `validator`, logs to `logs/<service>.log`, and restarts a crashed service with a growing delay. On Windows a kill-on-close job object ensures nothing outlives it. `cfas down` stops it; `cfas status` shows the repo and each service's health. One CFAS runs per machine.
 - **Contracts:** OpenAPI files in `contracts/`. Go servers and clients are generated with `oapi-codegen`. Generated code is committed, and CI fails if it differs.
 - **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3`; `bmatcuk/doublestar/v4` for globs; git through the `git` command. Domain rules are plain functions without I/O.
-- **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes, except `budget`, which defaults to 3, `testing`, which defaults to `strict`, and `notifyCommand`, so a `cfas.yaml` from an earlier `cfas init` still works; workreg's `issues` defaults to `required` and `approval` to `manual`, and an old `commit` key is ignored):
+- **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes, except `budget`, which defaults to 3, `testing`, which defaults to `balanced`, and `notifyCommand`, so a `cfas.yaml` from an earlier `cfas init` still works; workreg's `issues` defaults to `optional` and `approval` to `balanced`, and an old `commit` key is ignored. A mode switched at runtime (`priority`, `approval`, `testing`) is written back to it by its service, changing only that value, so `cfas.yaml` is the one place every setting lives; a hand edit takes effect when the services restart):
 - **`notifyCommand`:** each service runs its own once for each attention event it records while running, with the event's JSON envelope on stdin, through `cmd /S /C` on Windows and `sh -c` elsewhere, as written, one at a time with a one-minute shell timeout. A command that starts descendants owns their lifecycle. Events recorded before the service started are never sent. A failing command is logged; it holds up nothing and the event stays in the history. `""` sends nothing.
 
 ```yaml
@@ -117,15 +117,15 @@ workreg:
     combat: ["Assets/Game/Combat/**"]
     ui:     ["Assets/Game/UI/**"]
   exclusive: ["**/*.unity", "**/*.prefab", "**/*.asset", "ProjectSettings/**", "Packages/manifest.json"]
-  issues: required             # required | optional (§5.1)
-  approval: manual             # manual | balanced | auto, or { mode: custom, rule: "..." } (§5.8)
+  issues: optional             # optional | required (§5.1)
+  approval: balanced           # balanced | manual | auto, or { mode: custom, rule: "..." } (§5.8)
   staleAfterHours: 6
   notifyCommand: ""
 validator:
   engine: unity                # unity | fake
   roots: [Assets, Packages, ProjectSettings]
-  priority: agents             # default; changed at runtime (§5.4)
-  testing: strict              # strict | balanced, or { mode: custom, rule: "..." } (§5.6)
+  priority: agents             # agents | user; changed at runtime (§5.4)
+  testing: balanced            # balanced | strict, or { mode: custom, rule: "..." } (§5.6)
   noticeSeconds: 10
   round:   { attentionAfterMinutes: 45 }
   turn:    { maxMinutes: 20 }
@@ -171,7 +171,7 @@ Entering `awaiting-test` requires a commit message (§5.8). A task keeps its sco
 
 - **Round:** `open → [waiting-run] → compiling → setup → turns → closed`; any state can go to `aborted`. `waiting-run` happens under user priority, and for the first round after an abort. One round at a time.
 - **Restart:** `validator` keeps rounds in its database and resumes the open round where it stopped: a compile or setup in progress runs again (both are idempotent), and a turn continues until its deadline. A hold it placed but did not record is lifted.
-- **Engine:** the priority is `user` or `agents` (persisted); the lock is `idle` or `round:<id>`.
+- **Engine:** the priority is `user` or `agents` (kept in `cfas.yaml`); the lock is `idle` or `round:<id>`.
 
 ## 5. Workflow and policies
 
@@ -239,7 +239,7 @@ Entering `awaiting-test` requires a commit message (§5.8). A task keeps its sco
 ### 5.6 Setup scripts and turns (`validator`)
 
 - **Setup scripts** change scenes, prefabs and assets persistently. For Unity, a script is a static C# entry point in `AgentScripts/<issue>/` (`AgentScripts/<task-id>/` for a task without an issue), outside `Assets/`. They run one at a time after compiling, must be idempotent, may only touch the task's exclusive scope, and are committed with the task. A failing script fails only its task. Afterwards the write-hold is lifted.
-- **Testing mode** (`validator.testing`) decides whether a task may pass without an Editor turn. The round always compiles it and runs its setup script. `strict`: every task gets a turn and `ready --no-turn` is refused. `balanced`: the agent decides, and `--no-turn` needs a reason. `custom`: the agent follows the user's `rule`, and `--no-turn` needs a reason. A task that skips its turn moves from `awaiting-test` to `awaiting-approval` once setup is done, and its result records the reason.
+- **Testing mode** (`validator.testing`) decides whether a task may pass without an Editor turn. The round always compiles it and runs its setup script. `strict`: every task gets a turn and `ready --no-turn` is refused. `balanced` (default): the agent decides, and `--no-turn` needs a reason. `custom`: the agent follows the user's `rule`, and `--no-turn` needs a reason. A task that skips its turn moves from `awaiting-test` to `awaiting-approval` once setup is done, and its result records the reason.
 - **Turns** go one at a time in ready order. `validator` moves the task to `testing`, which wakes its agent.
 - In its turn, the agent tests only its own task. It may use any engine command except recompile and asset refresh, and starts and stops Play Mode itself. Unsaved changes are discarded afterwards.
 - A turn ends with `validator done`, as failed after `turn.maxMinutes`, or as failed with the user's reason on `turn end`.
@@ -269,9 +269,9 @@ Entering `awaiting-test` requires a commit message (§5.8). A task keeps its sco
 
   | Mode | A passed task |
   |---|---|
-  | `manual` (default) | Waits for the user |
+  | `manual` | Waits for the user |
   | `auto` | Is committed at once |
-  | `balanced` | Waits, unless the agent passed `--skip-approval "<why>"` to `validator done` (or to `validator ready --no-turn`) |
+  | `balanced` (default) | Waits, unless the agent passed `--skip-approval "<why>"` to `validator done` (or to `validator ready --no-turn`) |
   | `custom` | As `balanced`, with the agent following the user's `rule` |
 
   `validator` passes the agent's choice through; `workreg` applies the mode and keeps the choice and reason in the task's history. A commit made without waiting is recorded as approved by `service:workreg`. If it fails, the task stays `awaiting-approval` with an attention event.
@@ -305,7 +305,7 @@ Failed compiles, setups and turns count against a task, including timed-out turn
 | `activity <event>` (hooks) | `POST /participants/:id/activity` |
 | `list [--active] [--mine]`, `show T` | `GET /tasks`, `GET /tasks/:id` |
 | `claim --issue N\|--title <words> --systems/--paths [--mode] [--force]` | `POST /tasks`; `GET /projects` for the approval mode |
-| (`cfas approval <mode>`) | `PUT /approval`: a human switches the mode; workreg keeps it over cfas.yaml's, which is the start value. `custom` needs cfas.yaml's rule |
+| (`cfas approval <mode>`) | `PUT /approval`: a human switches the mode, which workreg writes to cfas.yaml. `custom` needs cfas.yaml's rule |
 | `conflicts` | `POST /conflicts/check` |
 | `scope add\|remove` | `PATCH /tasks/:id/scope` |
 | `status T <state>` | `PATCH /tasks/:id/state` |
@@ -330,7 +330,7 @@ Failed compiles, setups and turns count against a task, including timed-out turn
 | `turn-check <command>` (hook) | `GET /turns/check?participant=&command=` |
 | `status` | `GET /status`: round, members and readiness, who the barrier waits for, current turn and queue, lock, priority, testing mode, engine health |
 | `priority user\|agents` | `PUT /priority` |
-| (`cfas testing <mode>`) | `PUT /testing`: a human switches the mode; validator keeps it over cfas.yaml's, which is the start value. `custom` needs cfas.yaml's rule |
+| (`cfas testing <mode>`) | `PUT /testing`: a human switches the mode, which validator writes to cfas.yaml. `custom` needs cfas.yaml's rule |
 | `round show\|run\|abort [--now]` | `GET /rounds/current`, `POST /rounds/current/{run,abort}` |
 | `history` | `GET /rounds`, `GET /events` |
 | — | `GET /evidence/:file` |

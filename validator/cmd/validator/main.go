@@ -433,7 +433,8 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	cfg, err := config.Load(filepath.Join(root, "cfas.yaml"))
+	cfgPath := filepath.Join(root, "cfas.yaml")
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -482,6 +483,7 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 		MaxFailures:    v.Budget.MaxFailedRoundsPerTask,
 		Priority:       api.Priority(v.Priority),
 		Testing:        api.TestingPolicy{Mode: api.TestingMode(v.Testing.Mode), Rule: optional(v.Testing.Rule)},
+		Save:           func(key, mode string) error { return config.SetMode(cfgPath, "validator", key, mode) },
 	}
 	sc, err := scheduler.New(ctx, s, root, workregURL, eng, scheduler.RealClock{}, set, filepath.Join(*data, "evidence"), log)
 	if err != nil {

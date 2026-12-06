@@ -1011,22 +1011,9 @@ func deref[T any](p *T) T {
 	return *p
 }
 
-// ApprovalMode returns the approval mode a human set at runtime, or "" when none was set.
-func (s *Store) ApprovalMode(ctx context.Context) (string, error) {
-	var mode string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'approval'`).Scan(&mode)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return mode, err
-}
-
-// SetApprovalMode saves the approval mode and records the change.
-func (s *Store) SetApprovalMode(ctx context.Context, project, mode string, now time.Time) error {
+// ApprovalChanged records a switch of the approval mode, which cfas.yaml keeps.
+func (s *Store) ApprovalChanged(ctx context.Context, project, mode string, now time.Time) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES('approval', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, mode); err != nil {
-			return err
-		}
 		return appendEvent(ctx, tx, now, "approval.changed", project, "", false, api.ApprovalChangedData{Mode: api.ApprovalMode(mode)})
 	})
 }

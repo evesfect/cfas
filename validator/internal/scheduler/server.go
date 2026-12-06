@@ -479,6 +479,10 @@ func (s *Scheduler) SetPriority(ctx context.Context, r api.SetPriorityRequestObj
 	}
 	s.mu.Lock()
 	if s.priority != p {
+		if err := s.saveMode("priority", string(p)); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
 		rd := s.round
 		stop := p == api.User && rd != nil && (rd.State == api.Compiling || rd.State == api.Setup || rd.State == api.Turns)
 		cancelRun := p == api.User && rd != nil && rd.RunRequested
@@ -489,9 +493,6 @@ func (s *Scheduler) SetPriority(ctx context.Context, r api.SetPriorityRequestObj
 			updated.RunRequested = false
 		}
 		err := s.store.Update(ctx, func(tx *store.Tx) error {
-			if err := tx.Set("priority", string(p)); err != nil {
-				return err
-			}
 			if stop || cancelRun {
 				if err := tx.Put(store.Rounds, rd.ID, updated); err != nil {
 					return err
@@ -517,6 +518,14 @@ func (s *Scheduler) SetPriority(ctx context.Context, r api.SetPriorityRequestObj
 	return api.SetPriority200JSONResponse(st.(api.GetStatus200JSONResponse)), nil
 }
 
+// saveMode writes a switched mode to cfas.yaml, which keeps it across restarts.
+func (s *Scheduler) saveMode(key, mode string) error {
+	if s.set.Save == nil {
+		return nil
+	}
+	return s.set.Save(key, mode)
+}
+
 // SetTesting switches the testing mode (§5.6); custom needs cfas.yaml's rule.
 // Readiness already declared keeps the choice it was declared under.
 func (s *Scheduler) SetTesting(ctx context.Context, r api.SetTestingRequestObject) (api.SetTestingResponseObject, error) {
@@ -535,10 +544,11 @@ func (s *Scheduler) SetTesting(ctx context.Context, r api.SetTestingRequestObjec
 		return api.SetTesting400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiError(api.ErrorErrorCodeBadRequest, "custom needs validator.testing.rule in cfas.yaml"))}, nil
 	}
 	if s.set.Testing.Mode != mode {
+		if err := s.saveMode("testing", string(mode)); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
 		err := s.store.Update(ctx, func(tx *store.Tx) error {
-			if err := tx.Set("testing", string(mode)); err != nil {
-				return err
-			}
 			return tx.Event(s.clock.Now(), api.EventTypeTestingChanged, "", false, api.TestingChangedData{Mode: mode})
 		})
 		if err != nil {
