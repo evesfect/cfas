@@ -88,6 +88,14 @@ func (m *monitorModel) moveTimeline(key string) {
 }
 
 func (m monitorModel) timeline(w, h int) []string {
+	title := "SCHEDULER TIMELINE"
+	if w < 32 && w >= 14 {
+		title = "TIMELINE"
+	}
+	return m.timelineRows(w, h, title)
+}
+
+func (m monitorModel) timelineRows(w, h int, title string) []string {
 	zoom := monitorZooms[m.zoom]
 	refs, index := m.spanRefs()
 	mode := "LIVE"
@@ -95,11 +103,7 @@ func (m monitorModel) timeline(w, h int) []string {
 		mode = "HISTORY"
 	}
 	status := m.paint(" "+mode+" ", monitorCyan, true) + m.dim("  "+zoom.label)
-	title := m.paint("SCHEDULER TIMELINE", "", true)
-	if w < 32 && w >= 14 {
-		title = m.paint("TIMELINE", "", true)
-	}
-	rows := []string{monitorRow(title, status, w)}
+	rows := []string{monitorRow(m.paint(title, "", true), status, w)}
 	if h == 1 {
 		return rows
 	}
