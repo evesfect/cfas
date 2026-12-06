@@ -400,7 +400,7 @@ They are thin calls to the services' endpoints, made as the user (`--as human:<n
 
 One list, in order. Each step builds on the last and ends working, tested (fake engine, real git and SQLite in temporary folders) and checked live where it says so.
 
-**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`, steps 1–3.
+**Done:** Unity CLI and agent-CLI verification (`docs/findings/`), contracts, `workreg`, registration, `cfas up`/`down`/`status`, steps 1–5.
 
 **1 · Cut and validator core** (done)
 - Delete `hub/`, `hub-web/`, `contracts/hub.openapi.yaml`, the GitHub code and `docs/findings/herdr.md`. `cfas up` runs workreg and validator.
@@ -416,11 +416,11 @@ One list, in order. Each step builds on the last and ends working, tested (fake 
 - Activity hooks and `workreg activity`; participant names (`cfas register -n`); `cfas agents`; the terminal monitor (§6.5) with persistent in-TUI attention.
 - **Done when:** the monitor shows each agent by name with what it is doing (never just `implementing` when it asked, needs input or has ended), the round and the turns live, and shows why the user is needed. With the fake engine, the timeline shows overlapping implementation states, barrier waiting, one shared compile, and named, non-overlapping Editor turns. Closing the TUI leaves CFAS running.
 
-**4 · Control**
+**4 · Control** (done)
 - `user` priority with run now, the emergency stop, `turn end`, and the `cfas` human commands (`priority`, `round`, `turn`, `approve`, `reject`, `answer`, `review`); the monitor's engine controls.
 - **Done when:** under `user` priority no round runs until the user starts it; the emergency stop returns unfinished members to `awaiting-test`; every `cfas` command and monitor control works against the fake engine.
 
-**5 · Robustness**
+**5 · Robustness** (done)
 - Retry budget, stale claims, the pre-round engine check's attention events, `notifyCommand`.
 - **Done when:** fake-engine tests cover each.
 
