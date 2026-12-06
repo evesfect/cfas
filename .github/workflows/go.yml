@@ -2,9 +2,9 @@ name: go
 
 on:
   push:
-    paths: ["cfas/**", "workreg/**", "validator/**", "agent-kit/**", "contracts/**", ".github/workflows/go.yml"]
+    paths: ["cfas/**", "workreg/**", "validator/**", "agent-kit/**", "contracts/**", "scripts/**", "LICENSE", ".github/workflows/go.yml"]
   pull_request:
-    paths: ["cfas/**", "workreg/**", "validator/**", "agent-kit/**", "contracts/**", ".github/workflows/go.yml"]
+    paths: ["cfas/**", "workreg/**", "validator/**", "agent-kit/**", "contracts/**", "scripts/**", "LICENSE", ".github/workflows/go.yml"]
 
 jobs:
   check:
@@ -26,3 +26,19 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test ./...
+
+  release-smoke:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cfas/go.mod
+          cache-dependency-path: "**/go.sum"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/test_release.py

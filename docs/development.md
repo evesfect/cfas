@@ -43,6 +43,19 @@ npx --yes @redocly/cli@2.86.0 lint workreg.openapi.yaml validator.openapi.yaml
 
 After changing a contract, run `go generate ./...` in the modules that use it and commit the regenerated code.
 
+## Preparing a release
+
+From the CFAS checkout you want to release, run `python scripts/prepare-release.py dist/vX.Y.Z` (Python 3.12+ and Go 1.27+). Use a new output directory. The script cross-builds Windows and Linux x64 bundles, each with `cfas`, `workreg`, and `validator` together, and writes `SHA256SUMS`, `install.ps1`, and `install.sh`. Upload all five files to the same GitHub release. The script does not tag or publish anything.
+
+Once the release is published, users can install without Go or Make. These commands run the hosted installer; only run them if you trust the source. Stop a running CFAS with `cfas down` before updating.
+
+- Windows (from PowerShell): `irm https://github.com/evesfect/cfas/releases/latest/download/install.ps1 | iex`. Installs to `%LOCALAPPDATA%\CFAS\bin` and adds it to user PATH. Open a new terminal to use CFAS.
+- Linux: `curl -fsSL https://github.com/evesfect/cfas/releases/latest/download/install.sh | sh`. Installs to `~/.local/bin`; add it to PATH if it isn't already there.
+
+The installers use the latest published release by default and verify its archive against `SHA256SUMS` before extracting it. Set `CFAS_RELEASE_URL` to a specific release's download directory to pin the version. Unity and its CLI are separate prerequisites for running against a real Editor.
+
+Run `python scripts/test_release.py` to check both bundles and smoke-test the installer for the host OS against a local HTTP server.
+
 ## Running everything
 
 From the repository root:
