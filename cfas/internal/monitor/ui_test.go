@@ -19,9 +19,9 @@ func TestMonitorOverview(t *testing.T) {
 		w, h     int
 		contains []string
 	}{
-		{"wide", 110, 24, []string{"AGENTS", "Nova", "claude", "NEEDS YOU", "Awaiting approval", "ROUND", "Barrier waiting", "2 need you", "Priority: agents", "Validator stale"}},
-		{"stacked", 44, 20, []string{"AGENTS", "NEEDS YOU", "ROUND", "2 need you", "stale"}},
-		{"short", 32, 3, []string{"AGENTS", "Nova", "2 need you", "stale"}},
+		{"wide", 110, 24, []string{"AGENTS", "Nova", "claude", "NEEDS YOU", "Awaiting approval", "ROUND", "Barrier waiting", "2 need you", "Priority: agents", "○ Validator"}},
+		{"stacked", 44, 20, []string{"AGENTS", "NEEDS YOU", "ROUND", "2 need you", "○ Validator"}},
+		{"short", 32, 3, []string{"AGENTS", "2 need you", "○ Validator"}},
 		{"tiny", 1, 1, []string{"A"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,17 +87,58 @@ func TestMonitorAttentionPersistsAcrossViews(t *testing.T) {
 
 func TestMonitorServiceStates(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, status string }{{"startup", "connecting"}, {"healthy", "up"}, {"offline", "down"}, {"stale", "stale"}} {
+	for _, tc := range []struct{ name, status, dot, color string }{
+		{"startup", "connecting", "○", "31"},
+		{"healthy", "up", "●", "32"},
+		{"offline", "down", "○", "31"},
+		{"stale", "stale", "○", "31"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMonitor("overview", false, nil)
+			m = sendMonitor(m, snapshotMsg(Snapshot{Workreg: "up", Validator: "down", Engine: tc.status}))
+			for _, w := range []int{110, 30, 20, 11} {
+				m = sendMonitor(m, tea.WindowSizeMsg{Width: w, Height: 16})
+				frame := m.View().Content
+				assertMonitorFits(t, frame, w, 16)
+				for _, want := range []string{"\x1b[32m●\x1b[m Workreg", "\x1b[31m●\x1b[m Validator", "\x1b[" + tc.color + "m●\x1b[m Editor"} {
+					if !strings.Contains(frame, want) {
+						t.Errorf("missing %q at width %d:\n%s", want, w, frame)
+					}
+				}
+				m.noColor = true
+				plain := m.View().Content
+				m.noColor = false
+				if !strings.Contains(plain, tc.dot+" Editor") || strings.Contains(plain, "Editor ") || strings.Contains(plain, "last checked") {
+					t.Errorf("unexpected Editor label at width %d:\n%s", w, plain)
+				}
+			}
+		})
+	}
+}
+
+func TestMonitorServiceHealthInShortWindows(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		w, h int
+		want []string
+	}{
+		{"two labels rows and footer", 20, 3, []string{"● Workreg", "○ Validator", "● Editor", "0 need you"}},
+		{"three labels rows and footer", 11, 4, []string{"● Workreg", "○ Validator", "● Editor", "0! /"}},
+		{"three labels rows and agent panel", 11, 5, []string{"● Workreg", "○ Validator", "● Editor", "AGENTS", "0! /"}},
+		{"not enough rows for labels", 11, 3, []string{"● ○ ●", "AGENTS", "0! /"}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := newMonitor("overview", true, nil)
-			if tc.name != "startup" {
-				m = sendMonitor(m, snapshotMsg(Snapshot{Workreg: "up", Validator: "up", Engine: tc.status}))
-			}
-			for _, w := range []int{110, 30} {
-				m = sendMonitor(m, tea.WindowSizeMsg{Width: w, Height: 16})
-				if frame := m.View().Content; !strings.Contains(frame, tc.status) {
-					t.Errorf("missing %q at width %d:\n%s", tc.status, w, frame)
+			m = sendMonitor(m, snapshotMsg(Snapshot{Workreg: "up", Validator: "down", Engine: "up"}))
+			m = sendMonitor(m, tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
+			frame := m.View().Content
+			assertMonitorFits(t, frame, tc.w, tc.h)
+			for _, want := range tc.want {
+				if !strings.Contains(frame, want) {
+					t.Errorf("missing %q:\n%s", want, frame)
 				}
 			}
 		})
@@ -112,7 +153,7 @@ func TestMonitorClosedFeedRetainsSnapshot(t *testing.T) {
 	m := newMonitor("overview", true, updates)
 	next, command := m.Update(m.waitForSnapshot()())
 	m = sendMonitor(next.(monitorModel), command())
-	for _, want := range []string{"Connection stale", "Nova", "1 need you"} {
+	for _, want := range []string{"○ Workreg", "○ Validator", "○ Editor", "Nova", "1 need you"} {
 		if !strings.Contains(m.View().Content, want) {
 			t.Errorf("missing %q:\n%s", want, m.View().Content)
 		}

@@ -31,12 +31,3 @@ func TestOverviewShowsReasonForTheAffectedTask(t *testing.T) {
 		})
 	}
 }
-
-func TestEditorHealthLabelIsLastChecked(t *testing.T) {
-	t.Parallel()
-	m := newMonitor("overview", true, nil)
-	m.snapshot = Snapshot{Workreg: "up", Validator: "up", Engine: "up"}
-	if got := m.services(110); !strings.Contains(got, "Editor last checked: up") {
-		t.Fatalf("service status = %q", got)
-	}
-}

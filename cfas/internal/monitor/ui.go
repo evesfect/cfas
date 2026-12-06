@@ -312,46 +312,32 @@ func (m monitorModel) overview(w, h int) []string {
 	return append(append(agents, attention...), m.panel("ROUND", round, w, room-len(attention))...)
 }
 
-func (m monitorModel) services(w int) string {
-	if m.closed {
-		if w < len("Connection stale") {
-			return m.paint("stale", monitorWarn, false)
-		}
-		return m.paint("Connection stale", monitorWarn, false)
-	}
-	var full, short, issues []string
-	for _, service := range [...]struct{ name, short, status string }{{"Workreg", "WR", m.snapshot.Workreg}, {"Validator", "VA", m.snapshot.Validator}, {"Editor last checked:", "ED last:", m.snapshot.Engine}} {
-		status, color := monitorText(service.status), monitorWarn
-		switch status {
-		case "up":
+func (m monitorModel) services(w int, labels bool) []string {
+	var rows []string
+	var row string
+	for _, service := range [...]struct{ name, status string }{
+		{"Workreg", m.snapshot.Workreg}, {"Validator", m.snapshot.Validator}, {"Editor", m.snapshot.Engine},
+	} {
+		dot, color := "●", "1"
+		if !m.closed && service.status == "up" {
 			color = monitorOK
-		case "", "connecting":
-			status, color = "connecting", monitorMute
+		} else if m.noColor {
+			dot = "○"
 		}
-		full = append(full, m.paint("●", color, false)+" "+service.name+" "+status)
-		compact := m.paint(service.short+" "+status, color, false)
-		short = append(short, compact)
-		if status != "up" {
-			issues = append(issues, compact)
+		indicator := m.paint(dot, color, false)
+		if labels && w >= len("Validator")+2 {
+			indicator += " " + service.name
 		}
-	}
-	if r := strings.Join(full, "  "); ansi.StringWidth(r) <= w {
-		return r
-	}
-	if r := strings.Join(short, " · "); ansi.StringWidth(r) <= w {
-		return r
-	}
-	if len(issues) == 0 {
-		return m.paint("Services up", monitorOK, false)
-	}
-	if m.snapshot.Workreg == m.snapshot.Validator && m.snapshot.Validator == m.snapshot.Engine {
-		status := monitorText(m.snapshot.Workreg)
-		if status == "" {
-			status = "connecting"
+		if row != "" && ansi.StringWidth(row)+1+ansi.StringWidth(indicator) > w {
+			rows = append(rows, row)
+			row = ""
 		}
-		return m.paint("Services "+status, monitorWarn, false)
+		if row != "" {
+			row += " "
+		}
+		row += indicator
 	}
-	return strings.Join(issues, " · ")
+	return append(rows, row)
 }
 
 func (m monitorModel) footer(w int) string {
@@ -369,13 +355,6 @@ func (m monitorModel) footer(w int) string {
 		hint = "/"
 	}
 	budget := w - ansi.StringWidth(hint) - 1
-	if m.h < 7 {
-		if room := budget - ansi.StringWidth(left) - 2; room > 0 {
-			if health := m.services(room); ansi.StringWidth(health) <= room {
-				left += "  " + health
-			}
-		}
-	}
 	if w >= 52 && m.snapshot.Priority != "" {
 		left += m.dim("   Priority: " + monitorText(m.snapshot.Priority))
 	}
@@ -387,26 +366,34 @@ func (m monitorModel) View() tea.View {
 	w, h := m.w, m.h
 	var rows []string
 	var hits []monitorHit
+	services := m.services(w, true)
+	bottom := 0
+	if h >= 3 {
+		bottom = 1
+	}
 	if h >= 7 {
 		heading := m.paint(" CFAS ", monitorCyan, true)
 		if m.snapshot.Project != "" {
 			heading += "  " + monitorText(m.snapshot.Project)
 		}
-		services := m.services(w)
-		if ansi.StringWidth(heading)+ansi.StringWidth(services)+1 <= w {
-			rows = append(rows, monitorRow(heading, services, w))
+		if len(services) == 1 && ansi.StringWidth(heading)+ansi.StringWidth(services[0])+1 <= w {
+			rows = append(rows, monitorRow(heading, services[0], w))
 		} else {
-			rows = append(rows, heading, services)
+			rows = append(append(rows, heading), services...)
+		}
+	} else {
+		room := h - 1 // Keep the footer, or a body row when there is no footer.
+		if len(services) > room {
+			services = m.services(w, false)
+		}
+		if len(services) <= room {
+			rows = append(rows, services...)
 		}
 	}
-	if h >= 5 {
+	if h >= 5 && len(rows)+bottom+1 < h {
 		tabs, targets := m.tabs(w, len(rows))
 		rows = append(rows, tabs)
 		hits = append(hits, targets...)
-	}
-	bottom := 0
-	if h >= 3 {
-		bottom = 1
 	}
 	room := h - len(rows) - bottom
 	if m.picker {
