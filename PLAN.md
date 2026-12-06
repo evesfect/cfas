@@ -8,9 +8,11 @@
 
 ## 1. Goal
 
-Several coding agents (Claude Code, Codex CLI) work at the same time in **one project, one git working tree and one running engine (Unity Editor), on one PC**. Each agent implements a whole task, then waits **without model calls**. Ready changes are compiled together, and each agent then tests its own work in the engine in its turn. A human approves each task before it is committed.
+Several coding agents (Claude Code, Codex CLI) work at the same time in **one project, one git working tree and one running engine (Unity Editor), on one PC**. Each agent implements a whole task, then waits **without model calls**. Ready changes are compiled together, and each agent then tests its own work in the engine in its turn, unless the testing mode lets it skip the turn. CFAS commits each finished task, after the user's approval when the approval mode asks for it (§5.8).
 
 CFAS is used by agents that are **already running** and have registered. How they were started is not CFAS's concern. The user keeps working with agents in their own terminals. CFAS makes that clearer: it shows who needs the user and why, and the user answers, approves or rejects by typing to that agent (§5.8).
+
+CFAS does not impose a way of working: issue numbers, commit message style, approval and testing are each a project's choice in `cfas.yaml` (§3.5).
 
 **CFAS is:**
 1. `workreg`, the work registry: participants, claims, scopes, conflicts, task state, agent activity, waiting and waking, approval, commits.
@@ -24,7 +26,7 @@ CFAS is used by agents that are **already running** and have registered. How the
 2. No model calls happen while a task waits for a turn, an answer or approval.
 3. Fewer than 1 engine compilation per completed task.
 4. Automation follows the priority setting (§5.4) every time.
-5. Every commit follows the commit format (§5.8) and was approved by a human.
+5. Every commit follows the project's approval mode (§5.8): under `manual`, a human approved it.
 
 ## 2. Principles
 
@@ -32,8 +34,8 @@ CFAS is used by agents that are **already running** and have registered. How the
 2. **Two services, clear boundaries:** each owns its concern and data, and talks to the other only through its public API (§3.2).
 3. **Opt-in:** only processes that ran `cfas register` take part. Others are refused by the CLIs and ignored by the hooks.
 4. **Deterministic:** no LLM in coordination, and no polling loops. Agents wait on a long-poll that returns when they are needed.
-5. **Humans decide:** a human approves every commit and sets the engine priority. Decisions about a task are made in that agent's own session (§5.8) or with `cfas`.
-6. **The monitor shows, it doesn't manage:** it shows state and offers only the engine controls (priority, run, abort, end turn). It never approves, rejects or answers, and never shows commands to copy.
+5. **Humans decide:** the user chooses how much agents decide alone (the approval and testing modes) and sets the engine priority. Decisions about a task are made in that agent's own session (§5.8) or with `cfas`.
+6. **The monitor shows, it doesn't manage:** it shows state and offers only the engine controls (priority, run, abort, end turn) and the approval and testing modes. It never approves, rejects or answers, and never shows commands to copy.
 7. **Engines behind one interface:** rounds, barrier and turns are engine-independent; an adapter (Unity first) does compile, setup and cleanup. The Unity adapter uses only the Unity CLI (`unity`) and the project's `com.unity.pipeline`.
 8. **Local only:** everything runs on the development PC and binds to `127.0.0.1`.
 9. **Working core first:** the steps in §7 get the core loop working end to end before anything else, and the trial comes last.
@@ -57,7 +59,7 @@ CFAS is used by agents that are **already running** and have registered. How the
 | **Owns** | Participants (with optional names) and their agent-session bindings, agent activity (display only), tasks, scopes, task state, write-holds, questions, commit info, approvals, commits, waiting | Priority, engine lock, rounds, turns, compile and setup results, turn reports, evidence |
 | **Depends on** | git, file system | `workreg` API, an engine |
 | **Called by** | agents, humans, hooks, `cfas`, `validator`, `monitor` (reads) | agents, humans, hooks, `cfas`, `monitor` (reads and engine controls) |
-| **Knows nothing about** | engines, rounds, turns | git, commit format |
+| **Knows nothing about** | engines, rounds, turns | git, commit messages, the approval mode |
 | **Never does** | Talk to the engine; decide whether work passes | Write to git; store task state itself; contact agents |
 
 `workreg` is engine-agnostic. `validator` is the only engine-aware part, and only its adapters know a specific engine. It resolves participants, reads round members, sets holds and moves task state through `workreg`'s API.
@@ -104,7 +106,7 @@ cfas/
 - **Launching:** `cfas up` finds the game repo (the nearest folder upwards with `cfas.yaml`, or `--repo`). It starts a detached supervisor that runs `workreg` and `validator`, logs to `logs/<service>.log`, and restarts a crashed service with a growing delay. On Windows a kill-on-close job object ensures nothing outlives it. `cfas down` stops it; `cfas status` shows the repo and each service's health. One CFAS runs per machine.
 - **Contracts:** OpenAPI files in `contracts/`. Go servers and clients are generated with `oapi-codegen`. Generated code is committed, and CI fails if it differs.
 - **Go:** standard library `net/http`, `log/slog` and `flag`; `go.yaml.in/yaml/v3`; `bmatcuk/doublestar/v4` for globs; git through the `git` command. Domain rules are plain functions without I/O.
-- **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes, except `budget`, which defaults to 3, and `notifyCommand`, so a `cfas.yaml` from an earlier `cfas init` still works):
+- **`cfas.yaml`** (each service reads only its own section; validator requires every value in its section, which the `cfas init` template writes, except `budget`, which defaults to 3, `testing`, which defaults to `strict`, and `notifyCommand`, so a `cfas.yaml` from an earlier `cfas init` still works; workreg's `issues` defaults to `required` and `approval` to `manual`, and an old `commit` key is ignored):
 - **`notifyCommand`:** each service runs its own once for each attention event it records while running, with the event's JSON envelope on stdin, through `cmd /S /C` on Windows and `sh -c` elsewhere, as written, one at a time with a one-minute shell timeout. A command that starts descendants owns their lifecycle. Events recorded before the service started are never sent. A failing command is logged; it holds up nothing and the event stays in the history. `""` sends nothing.
 
 ```yaml
@@ -115,13 +117,15 @@ workreg:
     combat: ["Assets/Game/Combat/**"]
     ui:     ["Assets/Game/UI/**"]
   exclusive: ["**/*.unity", "**/*.prefab", "**/*.asset", "ProjectSettings/**", "Packages/manifest.json"]
-  commit: { types: [feat, fix, refactor, perf, test, art, chore, docs] }
+  issues: required             # required | optional (§5.1)
+  approval: manual             # manual | balanced | auto, or { mode: custom, rule: "..." } (§5.8)
   staleAfterHours: 6
   notifyCommand: ""
 validator:
   engine: unity                # unity | fake
   roots: [Assets, Packages, ProjectSettings]
   priority: agents             # default; changed at runtime (§5.4)
+  testing: strict              # strict | balanced, or { mode: custom, rule: "..." } (§5.6)
   noticeSeconds: 10
   round:   { attentionAfterMinutes: 45 }
   turn:    { maxMinutes: 20 }
@@ -149,6 +153,7 @@ validator:
 IDs are `T<n>`. Transitions:
 - `implementing ⇄ blocked`
 - `implementing → awaiting-test → testing → {failed | awaiting-approval}`
+- `awaiting-test → awaiting-approval` (passed without a turn, §5.6)
 - `awaiting-test → failed` (compile or setup errors)
 - `awaiting-test → implementing` (readiness withdrawn)
 - `testing → awaiting-test` (emergency stop)
@@ -156,7 +161,7 @@ IDs are `T<n>`. Transitions:
 - `awaiting-approval → {done | failed}`
 - anything except `done` and `released` → `released`
 
-Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope until `done` or `released`.
+Entering `awaiting-test` requires a commit message (§5.8). A task keeps its scope until `done` or `released`.
 
 ### 4.2 Agent activity (`workreg`, display only)
 
@@ -173,17 +178,18 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 ### 5.1 Agent workflow
 
 0. The user invokes `/cfas` (Claude Code) or `$cfas` (Codex) to join for this session. The skill runs `cfas register` and only proceeds on success. Use `workreg list --mine` to resume an existing task rather than claiming again.
-1. Read the task and get its positive issue number from the user if missing.
-2. Claim a new task with `workreg claim --issue N --systems ... [--paths ...]`. Exit code 2 is a conflict: report the holders and stop. A failed claim has no task ID to block.
+1. Read the task. Under `issues: required`, get its positive issue number from the user if missing; under `optional`, use one if the task has it, otherwise a title of one or two words.
+2. Claim a new task with `workreg claim --issue N|--title "<words>" --systems ... [--paths ...]`. The claim prints the project's approval mode and rule. Exit code 2 is a conflict: report the holders and stop. A failed claim has no task ID to block.
 3. Implement the whole task. Run `workreg scope add` before touching paths outside the scope.
    - Never hand-edit scene, prefab or asset YAML: write an idempotent setup script (§5.6).
    - Outside your turn, engine commands are read-only (`unity status`, `editor status`, listing, read-only `script eval`).
    - Never switch, rebase, stash, reset, commit or push.
 4. Self-check statically, and cover every acceptance criterion.
-5. Describe and declare ready: `workreg describe T --type --summary --notes`, then `validator ready T [--setup <file>:<entry>]`.
+5. Describe and declare ready: `workreg describe T --message "..."` (the commit message, written the way the repository writes them), then `validator ready T [--setup <file>:<entry>] [--no-turn "<why>"]` (§5.6; `validator status` shows the testing mode and rule).
 6. Wait: `workreg wait T` (§5.7).
 7. Act on the wait's `reason`:
-   - `testing`: test your own behaviour, then `validator done T --passed|--failed --report "..." [--evidence ...]`. After a passed turn, tell the user in one short message what was done and tested, the diff size, and that they can run `/approve` or `/reject <what to fix>`; then wait again.
+   - `testing`: test your own behaviour, then `validator done T --passed|--failed --report "..." [--evidence ...] [--skip-approval "<why>"]` (§5.8), and wait again.
+   - `approval`: tell the user in one short message what was done and tested, the diff size, and that they can run `/approve` or `/reject <what to fix>`; then wait again.
    - `failed`: read `validator result T` or the feedback, fix only that, and declare ready again.
    - `answered`: continue.
    - `done` or `released`: stop.
@@ -232,7 +238,8 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 
 ### 5.6 Setup scripts and turns (`validator`)
 
-- **Setup scripts** change scenes, prefabs and assets persistently. For Unity, a script is a static C# entry point in `AgentScripts/<issue>/`, outside `Assets/`. They run one at a time after compiling, must be idempotent, may only touch the task's exclusive scope, and are committed with the task. A failing script fails only its task. Afterwards the write-hold is lifted.
+- **Setup scripts** change scenes, prefabs and assets persistently. For Unity, a script is a static C# entry point in `AgentScripts/<issue>/` (`AgentScripts/<task-id>/` for a task without an issue), outside `Assets/`. They run one at a time after compiling, must be idempotent, may only touch the task's exclusive scope, and are committed with the task. A failing script fails only its task. Afterwards the write-hold is lifted.
+- **Testing mode** (`validator.testing`) decides whether a task may pass without an Editor turn. The round always compiles it and runs its setup script. `strict`: every task gets a turn and `ready --no-turn` is refused. `balanced`: the agent decides, and `--no-turn` needs a reason. `custom`: the agent follows the user's `rule`, and `--no-turn` needs a reason. A task that skips its turn moves from `awaiting-test` to `awaiting-approval` once setup is done, and its result records the reason.
 - **Turns** go one at a time in ready order. `validator` moves the task to `testing`, which wakes its agent.
 - In its turn, the agent tests only its own task. It may use any engine command except recompile and asset refresh, and starts and stops Play Mode itself. Unsaved changes are discarded afterwards.
 - A turn ends with `validator done`, as failed after `turn.maxMinutes`, or as failed with the user's reason on `turn end`.
@@ -247,8 +254,9 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 |---|---|---|
 | `testing` | Moved to `testing` | What to test |
 | `failed` | Compile or setup errors, or a rejection | `validator result T`, or the feedback |
+| `approval` | Reached `awaiting-approval` and waits for the user; returned once | Tell the user and wait again |
 | `answered` | Unblocked by someone else | The answer |
-| `done` / `released` | Approved, or released | Stop |
+| `done` / `released` | Committed, or released | Stop |
 
 - **Claude Code:** the agent runs the wait as a background command and ends its turn; Claude Code wakes it when the command exits.
 - **Codex:** when `CODEX_THREAD_ID` is set, `workreg wait` wakes the agent on return with `codex queue --thread <id> --message "[cfas wake] <result>"`. The prefix tells the wake-up from a user reply (§5.10).
@@ -257,26 +265,23 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 
 ### 5.8 Approval and commits (`workreg`)
 
-- The agent tells the user its task passed its test (§5.1 step 7). The user reviews it in the conversation, or with `cfas review <agent>` (diff, summary, turn report).
+- **Approval mode** (`workreg.approval`) decides whether a passed task waits for the user:
+
+  | Mode | A passed task |
+  |---|---|
+  | `manual` (default) | Waits for the user |
+  | `auto` | Is committed at once |
+  | `balanced` | Waits, unless the agent passed `--skip-approval "<why>"` to `validator done` (or to `validator ready --no-turn`) |
+  | `custom` | As `balanced`, with the agent following the user's `rule` |
+
+  `validator` passes the agent's choice through; `workreg` applies the mode and keeps the choice and reason in the task's history. A commit made without waiting is recorded as approved by `service:workreg`. If it fails, the task stays `awaiting-approval` with an attention event.
+- A task that waits tells its agent through the wait (`approval`), and the agent tells the user (§5.1 step 7). The user reviews it in the conversation, or with `cfas review <agent>` (diff, message, turn report).
 - **In the agent's session** the user runs `/approve` or `/reject <feedback>` (in Codex `$approve`, `$reject <feedback>`). These are real commands that agent-kit installs: Claude Code commands, Codex skills only the user can invoke. Submitting one fires the agent-kit `UserPromptSubmit` hook, which calls workreg as the human owner and stops the command from reaching the model, so the model never approves its own work.
 - From any terminal: `cfas approve <agent|task>…`, `cfas reject <agent|task> "<feedback>"`.
-- **Approve** stages exactly the task's changed files, commits with the message below, and releases the scope (`done`). Commits run one at a time.
+- **Approve** stages exactly the task's changed files, commits them with the task's message exactly as the agent wrote it, and releases the scope (`done`). Commits run one at a time. CFAS adds nothing to the message and checks nothing; the repository's own conventions apply.
 - **Reject** makes the task `failed`, and its wait returns with the feedback.
 - The user pushes and pulls; pulling happens only when no round is compiling or in turns.
 
-```
-<type>(<system>): <summary> (#<issue>)
-
-<notes: 1–5 bullet lines>
-
-Issue: #<issue>
-Task: <task-id>
-Agent: <participant-id>
-Tested: <test reference from validator, "validator round <n>">
-Approved-by: <human-participant-id>
-```
-
-`type` comes from `workreg.commit.types`. `(<system>)` is omitted for a task without one. The summary is imperative and at most 72 characters.
 
 ### 5.9 Retry budget (`validator`)
 
@@ -299,11 +304,12 @@ Failed compiles, setups and turns count against a task, including timed-out turn
 | (`cfas register`/`unregister`) | `POST /participants`, `DELETE /participants/:id/binding`, `GET /participants`, `GET /participants/resolve?agentSession=` |
 | `activity <event>` (hooks) | `POST /participants/:id/activity` |
 | `list [--active] [--mine]`, `show T` | `GET /tasks`, `GET /tasks/:id` |
-| `claim --issue N --systems/--paths [--mode] [--force]` | `POST /tasks` |
+| `claim --issue N\|--title <words> --systems/--paths [--mode] [--force]` | `POST /tasks`; `GET /projects` for the approval mode |
+| (`cfas approval <mode>`) | `PUT /approval`: a human switches the mode; workreg keeps it over cfas.yaml's, which is the start value. `custom` needs cfas.yaml's rule |
 | `conflicts` | `POST /conflicts/check` |
 | `scope add\|remove` | `PATCH /tasks/:id/scope` |
 | `status T <state>` | `PATCH /tasks/:id/state` |
-| `describe T` | `PUT /tasks/:id/commit-info` |
+| `describe T --message` | `PUT /tasks/:id/commit-info` |
 | `wait T` | `GET /tasks/:id/wait` |
 | `blocker` / `unblock` | `POST` / `DELETE /tasks/:id/blocker` |
 | `audit`, `owner <path>` | `GET /audit`, `GET /owners?path=` |
@@ -317,13 +323,14 @@ Failed compiles, setups and turns count against a task, including timed-out turn
 | CLI | REST |
 |---|---|
 | `serve [--engine unity\|fake]` | — |
-| `ready T [--setup] [--reason]`, `cancel T` | `POST` / `DELETE /tasks/:task/ready` |
-| `done T --passed\|--failed --report [--evidence]` | `POST /turns/current/done` |
+| `ready T [--setup] [--reason] [--no-turn] [--skip-approval]`, `cancel T` | `POST` / `DELETE /tasks/:task/ready` |
+| `done T --passed\|--failed --report [--evidence] [--skip-approval]` | `POST /turns/current/done` |
 | `turn end` (human) | `POST /turns/current/end` |
 | `result T [--full]` | `GET /tasks/:task/result` |
 | `turn-check <command>` (hook) | `GET /turns/check?participant=&command=` |
-| `status` | `GET /status`: round, members and readiness, who the barrier waits for, current turn and queue, lock, priority, engine health |
+| `status` | `GET /status`: round, members and readiness, who the barrier waits for, current turn and queue, lock, priority, testing mode, engine health |
 | `priority user\|agents` | `PUT /priority` |
+| (`cfas testing <mode>`) | `PUT /testing`: a human switches the mode; validator keeps it over cfas.yaml's, which is the start value. `custom` needs cfas.yaml's rule |
 | `round show\|run\|abort [--now]` | `GET /rounds/current`, `POST /rounds/current/{run,abort}` |
 | `history` | `GET /rounds`, `GET /events` |
 | — | `GET /evidence/:file` |
@@ -365,19 +372,20 @@ Commands run one at a time; read-only calls answer during rounds.
 - **Hooks** (Claude Code and Codex) quietly skip execution if CFAS is not installed. Otherwise `cfas hook claude|codex <event>` reads the payload on stdin and only applies CFAS behavior to enrolled sessions. A joined session must pause coordinated work if CFAS cannot check it:
   - UserPromptSubmit → the `/approve` and `/reject` commands approve or reject the session's one task awaiting approval as `human:<owner>` (cfas.yaml `owner`), and are not passed to the model. Any other user reply unblocks the session's `blocked` tasks. CFAS's own wake-ups (`<task-notification>`, `[cfas wake]`) are not replies.
   - PreToolUse on file writes (`Write|Edit|MultiEdit|NotebookEdit`; Codex `apply_patch`) → `workreg hold-check`.
-  - PreToolUse on shell commands → refuse the forbidden git commands (§5.1) and anything acting as a human or as CFAS (`workreg approve|reject|release|recover`, `cfas approve|reject|answer`, `--as human:`, `cfas hook`, `codex queue`); a command that calls `unity` → `validator` turn check (refused if validator is down). Text matching guards well-meaning agents; it is not a sandbox.
+  - PreToolUse on shell commands → refuse the forbidden git commands (§5.1) and anything acting as a human or as CFAS (`workreg approve|reject|release|recover`, `cfas approve|reject|answer|priority|approval|testing|round|turn`, `--as human:`, `cfas hook`, `codex queue`); a command that calls `unity` → `validator` turn check (refused if validator is down). Text matching guards well-meaning agents; it is not a sandbox.
   - PostToolUse on writes → `workreg record-edit`.
   - Activity → `workreg activity`: UserPromptSubmit, PreToolUse and PostToolUse → working; Stop → idle; PermissionRequest and Notification → needs-input (Notification `idle_prompt` → idle); SessionEnd → gone.
 - **`cfas init`** finds the root of the current Git repository and writes the files in §3.3. It creates `cfas.yaml` only if absent. A rerun refreshes CFAS's commands, skills and hooks, and removes its legacy marked instructions. Since old shared denies have no ownership marker, remove matching rules only with explicit confirmation via `--remove-legacy-denies` or by hand. Uncoordinated sessions follow normal repo rules but must not edit the same checkout or use its Editor during active CFAS work.
 
 ### 6.5 `monitor`
 
-`cfas tui [--view <view>] [--no-color]` opens a Go terminal monitor. It attaches to workreg and validator through REST snapshots and resumable SSE, marks retained data stale when a service disconnects, and never starts or stops the services. Step 3 is read-only.
+`cfas tui [--view <view>]` opens a Go terminal monitor. It attaches to workreg and validator through REST snapshots and resumable SSE, marks retained data stale when a service disconnects, and never starts or stops the services. Step 3 is read-only.
 
-- **Overview:** Agents is the highest-priority panel, followed by Needs You and Round. Show display name, dim agent type, activity and task; show issue and scope in the agent details. Show service health, last-checked Editor health, priority, lock, barrier readiness, compile and setup results, current turn and queue. Smaller windows stack or collapse panels by priority; wider windows use the available width. Keep the gaps between panels minimal.
-- **Timeline:** show round phases, exclusive Editor ownership, and simultaneous recorded task states and agent activity on a shared time axis. `Implementing` can be a task state without a report of current activity. Mark unknown history instead of inferring it. Up/down changes the visible time window; left/right inspects spans. On small windows preserve the round and Editor lanes before optional details.
-- **Navigation:** Tab cycles the main tabs and wraps. A compact bottom bar keeps attention visible and `/` opens a filterable command picker for the main tabs, details, holds, audit, events, help, and quitting. Needs You shows reasons such as an approval, question, input prompt, waiting round, engine dialog or stale claim. Step 3 does not send desktop notifications or alert after the TUI closes.
-- Step 4 adds engine controls through validator as the owner. Task decisions stay outside the TUI.
+- **Overview:** Agents is the highest-priority panel, followed by Needs You and Round. Show display name, dim agent type, activity and task; show the issue (or title) and scope in the agent details. Show service health, last-checked Editor health, priority, lock, barrier readiness, compile and setup results, current turn and queue. Smaller windows stack or collapse panels by priority; wider windows use the available width. Keep the gaps between panels minimal.
+- **Timeline:** one lane per agent on a shared time axis, each a colored line with a thin mark where a span ends: work, wait, approval, compile (its task is in the round's compile) and testing (its Editor turn); idle is grey and not in the legend. A short label (work, wait, testing, approval, question, …) sits at the right end of its span, and is left out where it does not fit, never cut; the compile color needs none. A plain `✓` (`done`) between two thin marks shows where its task was committed. Markers cross every lane where a compile or the test turns start and end; underneath, the markers continue onto a thin line under the lanes and through a row under it that names each, centered between its markers in its color: the longest of `compile`, `comp`, `c` or `tests`, `test`, `t` that fits. No span is selected until ←/→; the selected span is a cut line with its label in capitals, and its box keeps the full details; Esc clears it. A one-line legend `● work  ● wait  ● approval  ● compile  ● testing` follows. `/labels` and `/legend` toggle the text and the legend, both on by default and not saved. `Implementing` can be a task state without a report of current activity. Mark unknown history instead of inferring it. Up/down changes the visible time window; left/right inspects spans. On small windows keep the selected lane visible.
+- **Navigation:** Tab cycles the main tabs and wraps. A compact bottom bar shows `priority:<p>  approval:<a>  testing:<t>` (narrow windows drop testing, then approval) and `/` opens a filterable command picker for the main tabs, details, holds, audit, events, help, and quitting. Needs You shows reasons such as an approval, question, input prompt, waiting round, engine dialog or stale claim. Step 3 does not send desktop notifications or alert after the TUI closes.
+- Step 4 adds engine controls through validator as the owner. `/approval` and `/testing` list their modes to pick from; a refusal shows in the bottom bar. Task decisions stay outside the TUI.
+- The Round panel marks a member without an Editor turn `compile only` on its one row. `/events` shows a commit's hash and, when it was made without the user, `approval skipped` with the agent's reason; `/agents` shows that for the agent's last commit until it claims again.
 
 ### 6.6 `cfas` commands
 
@@ -388,8 +396,9 @@ Commands run one at a time; read-only calls answer during rounds.
 | `register [-n <name>] [--shell\|--human <name>]`, `unregister`, `whoami` | Take part |
 | `init` | Set up CFAS in the current Git repository (§6.4) |
 | `agents` | Every agent: name, what it is doing, its task |
-| `tui [--view <view>] [--no-color]` | Open the terminal monitor without changing service state |
+| `tui [--view <view>]` | Open the terminal monitor without changing service state |
 | `priority agents\|user` | Set the engine priority |
+| `approval manual\|balanced\|auto\|custom`, `testing strict\|balanced\|custom` | Switch the approval and testing modes |
 | `round run\|abort [--now]`, `turn end` | Engine controls |
 | `approve <agent\|task>…`, `reject <agent\|task> "<feedback>"`, `answer <agent\|task> "<answer>"` | Task decisions, as the user |
 | `review <agent\|task>` | The task's diff, summary and turn report |
@@ -435,6 +444,6 @@ Not built unless this document is changed first:
 - GitHub integration of any kind in CFAS (agents may use `gh` themselves).
 - A web hub or hub server; task decisions (approve, reject, answer) or commands to copy in the monitor; remote access, logins, roles, multiple users.
 - Metrics beyond the five success criteria; dashboards and statistics pages.
-- A supervisor LLM or LLM-based checks; polling loops.
+- A supervisor LLM or LLM-based checks; polling loops. (An agent's own choice under the `balanced` and `custom` modes is the agent's, not CFAS's.)
 - Worktrees, copies or second engine instances; Unity batch commands (`unity test`/`run`/`build`) for rounds; cloud execution; containers.
-- A custom Unity communication layer or MCP server; a custom test format; automatic commits without approval.
+- A custom Unity communication layer or MCP server; a custom test format; a commit message format.

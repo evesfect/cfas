@@ -35,6 +35,9 @@ validator:
 		{"unity needs its section", "engine: fake", "engine: unity", "projectPath"},
 		{"unity", "engine: fake", "engine: unity\n  unity: { projectPath: Game, compileTimeoutMinutes: 10 }", ""},
 		{"an absolute project path", "engine: fake", "engine: unity\n  unity: { projectPath: /game, compileTimeoutMinutes: 10 }", "projectPath"},
+		{"an unknown testing mode", "priority: agents", "priority: agents\n  testing: sometimes", "testing"},
+		{"custom testing without a rule", "priority: agents", "priority: agents\n  testing: custom", "testing"},
+		{"custom testing", "priority: agents", "priority: agents\n  testing: { mode: custom, rule: test UI changes }", ""},
 		{"no compile timeout", "engine: fake", "engine: unity\n  unity: { projectPath: ., compileTimeoutMinutes: 0 }", "compileTimeoutMinutes"},
 	} {
 		_, err := Parse([]byte(strings.Replace(valid, tc.from, tc.to, 1)))
@@ -52,9 +55,10 @@ func TestParseDefaults(t *testing.T) {
 		name, extra string
 		budget      int
 		notify      string
+		testing     Policy
 	}{
-		{"older cfas.yaml", "", 3, ""},
-		{"set", "  budget: { maxFailedRoundsPerTask: 5 }\n  notifyCommand: notify-send cfas\n", 5, "notify-send cfas"},
+		{"older cfas.yaml", "", 3, "", Policy{Mode: "strict"}},
+		{"set", "  budget: { maxFailedRoundsPerTask: 5 }\n  notifyCommand: notify-send cfas\n  testing: balanced\n", 5, "notify-send cfas", Policy{Mode: "balanced"}},
 	} {
 		c, err := Parse([]byte(`project: game
 validator:
@@ -69,8 +73,8 @@ validator:
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if v := c.Validator; v.Budget.MaxFailedRoundsPerTask != tc.budget || v.NotifyCommand != tc.notify {
-			t.Errorf("%s: budget %d, notifyCommand %q", tc.name, v.Budget.MaxFailedRoundsPerTask, v.NotifyCommand)
+		if v := c.Validator; v.Budget.MaxFailedRoundsPerTask != tc.budget || v.NotifyCommand != tc.notify || v.Testing != tc.testing {
+			t.Errorf("%s: budget %d, notifyCommand %q, testing %+v", tc.name, v.Budget.MaxFailedRoundsPerTask, v.NotifyCommand, v.Testing)
 		}
 	}
 }

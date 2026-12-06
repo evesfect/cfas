@@ -8,10 +8,10 @@ description: Join CFAS in this session when the user explicitly invokes this ski
 # Working with CFAS
 
 1. Run `cfas register` only on the user's explicit opt-in. If it fails, explain why the session did not join. Don't start the coordinated task or silently switch to editing without CFAS. If you have not opted in, do not check for CFAS or change your normal workflow.
-2. Run `workreg list --mine`. Resume the existing task if this is a follow-up; don't claim it again. For a new task, get its positive issue number from the user if missing and read the task. Claim before making changes. If a claim conflicts, report the holders to the user and stop; there is no task ID to block.
+2. Run `workreg list --mine`. Resume the existing task if this is a follow-up; don't claim it again. For a new task, read it and claim with its issue number, or with a title of one or two words when the project allows tasks without an issue (claim says if an issue is required). Claim before making changes; the claim prints the project's approval mode. If a claim conflicts, report the holders to the user and stop; there is no task ID to block.
 3. Implement within your scope. Before editing outside it, use `workreg scope add`. Use an idempotent setup script rather than editing scene, prefab or asset YAML by hand. Check your changes against the acceptance criteria.
-4. Describe the task, then declare it ready. Wait: {{.Wait}}
-5. On `testing`, use your Editor turn to test, stop Play Mode, then run `validator done`. If it passed, report what changed and was tested and ask the user to run `{{.Approve}}` or `{{.Reject}} <what to fix>`; wait again. On `failed`, read the result or rejection and fix the reported problem before declaring ready again. On `answered`, resume. On `done` or `released`, stop.
+4. Describe the task with its commit message, then declare it ready. Wait: {{.Wait}}
+5. On `testing`, use your Editor turn to test, stop Play Mode, run `validator done`, and wait again. On `approval`, report what changed and was tested and ask the user to run `{{.Approve}}` or `{{.Reject}} <what to fix>`; wait again. On `failed`, read the result or rejection and fix the reported problem before declaring ready again. On `answered`, resume. On `done` or `released`, stop.
 6. If you need a decision on a claimed task, run `workreg blocker T --question "..."`, ask the user, and end your turn. If CFAS becomes unavailable after joining, pause coordinated work and tell the user what needs restoring.
 
 While joined, never switch, rebase, stash, reset, commit, push, approve, reject or release yourself, or act as a human (`--as human:...`). Do not mix uncoordinated edits or Editor use into the checkout during active CFAS work.
@@ -21,19 +21,20 @@ While joined, never switch, rebase, stash, reset, commit, push, approve, reject 
 
 ## Tasks (`workreg`)
 - `workreg list [--active] [--mine]`, `workreg show T`
-- `workreg claim --issue N [--systems a,b] [--paths p,q] [--mode write|exclusive|read]`. Systems are named in `cfas.yaml`.
+- `workreg claim --issue N | --title "<one or two words>" [--systems a,b] [--paths p,q] [--mode write|exclusive|read]`. Systems are named in `cfas.yaml`.
 - `workreg conflicts --systems a,b` checks before claiming.
 - `workreg scope add T --paths p` before touching a path outside your scope; `workreg scope remove T <glob>`.
 - `workreg owner <path>` names the task that owns a path; `workreg audit [T]` lists changed files by owner.
-- `workreg describe T --type <type> --summary "<imperative, at most 72 characters>" --notes "- line\n- line"`. The types are in `cfas.yaml` (`workreg.commit.types`). This becomes the commit message.
+- `workreg describe T --message "..."` sets the commit message, committed exactly as written. Write it the way this repository writes commit messages.
 - `workreg blocker T --question "..."` when you need the user; `--reason "..."` when something outside your task stops you.
 - `workreg wait T`: {{.Wait}}
 
 ## Rounds and turns (`validator`)
-- `validator ready T [--setup AgentScripts/<issue>/<File>.cs:Type.Method]` declares the task ready for the next round; `validator cancel T` withdraws it.
+- `validator ready T [--setup AgentScripts/<issue or task>/<File>.cs:Type.Method] [--no-turn "<why>"]` declares the task ready for the next round; `validator cancel T` withdraws it. The round always compiles it. `--no-turn` skips the Editor turn when the testing mode allows it (`validator status` shows the mode and rule): `strict` never, `balanced` when you judge the change needs no runtime test, `custom` as the rule says.
 - A round compiles every ready task together, runs setup scripts, then gives each task one turn in the Editor, in ready order.
 - `validator result T [--full]` shows compile errors, the setup error or the turn report.
 - `validator done T --passed|--failed --report "..." [--evidence file,file]` ends your turn.
+- Under the `balanced` and `custom` approval modes, add `--skip-approval "<why>"` to a passing `validator done` (or to `validator ready --no-turn`) when the change needs no review by the user: `balanced` when it has no design choice or behaviour change the user would want to see, `custom` as the rule says. Without it, the task waits for the user's approval.
 - `validator status` shows the round, who it waits for and whose turn it is.
 
 ## The Unity Editor

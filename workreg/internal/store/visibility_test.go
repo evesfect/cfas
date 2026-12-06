@@ -25,7 +25,7 @@ func TestVisibilityEvents(t *testing.T) {
 	if err := s.RecordEdit(ctx, "game", "Assets/UI.cs", p.Id, at); err != nil {
 		t.Fatal(err)
 	}
-	task, err := s.Claim(ctx, "game", p.Id, 1, []api.ScopeEntry{{Glob: "Assets/**", Mode: api.Write}}, false, at)
+	task, err := s.Claim(ctx, "game", p.Id, issue(1), "", []api.ScopeEntry{{Glob: "Assets/**", Mode: api.Write}}, false, at)
 	if err != nil {
 		t.Fatal(err)
 	}

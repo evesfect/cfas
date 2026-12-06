@@ -139,19 +139,6 @@ func TestHoldCheckExitCodes(t *testing.T) {
 	}
 }
 
-func TestSplitNotes(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string][]string{
-		`- Dash on Shift\n- 0.5s cooldown`: {"Dash on Shift", "0.5s cooldown"}, // literal \n, as in §5.1's example
-		"- one\n\n- two\n":                 {"one", "two"},
-		"single":                           {"single"},
-	} {
-		if got := splitNotes(in); !slices.Equal(got, want) {
-			t.Errorf("splitNotes(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // swap sets *p to v and returns a function that restores it.
 func swap[T any](p *T, v T) func() {
 	old := *p

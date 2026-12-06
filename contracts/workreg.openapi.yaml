@@ -24,6 +24,29 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Project" }
 
+  /approval:
+    put:
+      operationId: setApproval
+      summary: Switch the approval mode (§5.8); custom needs a rule in cfas.yaml.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { $ref: "#/components/schemas/ApprovalMode" }
+      responses:
+        "200":
+          description: The project with its new approval mode.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
   /participants:
     get:
       operationId: listParticipants
@@ -170,7 +193,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
     post:
       operationId: claimTask
-      summary: Claim an issue with a scope (atomic).
+      summary: Claim a task with a scope (atomic).
       parameters:
         - $ref: "#/components/parameters/Participant"
       requestBody:
@@ -278,7 +301,7 @@ paths:
       - $ref: "#/components/parameters/TaskId"
     put:
       operationId: describeTask
-      summary: Set the commit type, summary and notes; runs the scope audit.
+      summary: Set the commit message; runs the scope audit.
       parameters:
         - $ref: "#/components/parameters/Participant"
       requestBody:
@@ -289,7 +312,7 @@ paths:
       responses:
         "403": { $ref: "#/components/responses/NotRegistered" }
         "200":
-          description: The task with its commit info and the scope audit.
+          description: The task with its commit message and the scope audit.
           content:
             application/json:
               schema:
@@ -759,6 +782,21 @@ components:
         repo:
           type: string
           description: Absolute path on the service host to the Git checkout Workreg serves.
+        approval: { $ref: "#/components/schemas/ApprovalPolicy" }
+
+    ApprovalPolicy:
+      type: object
+      description: workreg.approval in cfas.yaml (§5.8).
+      required: [mode]
+      properties:
+        mode: { $ref: "#/components/schemas/ApprovalMode" }
+        rule:
+          type: string
+          description: The user's rule, for the custom mode.
+
+    ApprovalMode:
+      type: string
+      enum: [manual, balanced, auto, custom]
 
     TaskState:
       type: string
@@ -780,9 +818,12 @@ components:
 
     ClaimRequest:
       type: object
-      required: [issue]
+      description: An issue, required under workreg.issues required; without one, a title.
       properties:
         issue: { type: integer, minimum: 1 }
+        title:
+          type: string
+          description: A short name for a task without an issue.
         systems:
           type: array
           items: { type: string }
@@ -834,20 +875,17 @@ components:
           description: Validator-only generation of a hard-limit failure. Publishing the failure also gates future readiness, and replaying the generation is idempotent.
         retryGrant:
           $ref: "#/components/schemas/RetryGrant"
+        skipApproval:
+          type: string
+          description: Validator-only, on a pass. The agent's reason to commit without waiting for the user; the approval mode decides whether it applies (§5.8).
 
     CommitInfo:
       type: object
-      required: [type, summary, notes]
+      required: [message]
       properties:
-        type:
+        message:
           type: string
-          description: One of workreg.commit.types in cfas.yaml.
-        summary: { type: string, minLength: 1, maxLength: 72 }
-        notes:
-          type: array
-          minItems: 1
-          maxItems: 5
-          items: { type: string, minLength: 1 }
+          description: The commit message, committed exactly as given.
 
     BlockRequest:
       type: object
@@ -886,19 +924,21 @@ components:
 
     TaskRef:
       type: object
-      required: [id, issue, owner]
+      required: [id, owner]
       properties:
         id: { type: string }
         issue: { type: integer }
+        title: { type: string }
         owner: { $ref: "#/components/schemas/ParticipantId" }
 
     Task:
       type: object
-      required: [id, project, issue, owner, state, scope, stale, createdAt, updatedAt]
+      required: [id, project, owner, state, scope, stale, createdAt, updatedAt]
       properties:
         id: { type: string }
         project: { type: string }
         issue: { type: integer }
+        title: { type: string }
         owner: { $ref: "#/components/schemas/ParticipantId" }
         state: { $ref: "#/components/schemas/TaskState" }
         scope:
@@ -956,7 +996,7 @@ components:
       properties:
         reason:
           type: string
-          enum: [testing, failed, answered, done, released]
+          enum: [testing, failed, approval, answered, done, released]
         next:
           type: string
           description: What to do next (§5.7).
@@ -1048,7 +1088,9 @@ components:
             - participant.activity
             - edit.recorded
             - task.fresh
-          x-enum-varnames: [TaskClaimed, TaskStateChanged, TaskScopeChanged, TaskBlocked, TaskUnblocked, TaskApproved, TaskRejected, TaskReleased, TaskStale, TaskRecovered, HoldPlaced, HoldLifted, ParticipantRegistered, ParticipantUnregistered, ParticipantActivityChanged, EditRecorded, TaskFresh]
+            - task.commit_failed
+            - approval.changed
+          x-enum-varnames: [TaskClaimed, TaskStateChanged, TaskScopeChanged, TaskBlocked, TaskUnblocked, TaskApproved, TaskRejected, TaskReleased, TaskStale, TaskRecovered, HoldPlaced, HoldLifted, ParticipantRegistered, ParticipantUnregistered, ParticipantActivityChanged, EditRecorded, TaskFresh, TaskCommitFailed, ApprovalChanged]
         project: { type: string }
         task: { type: string }
         attention: { type: boolean }
@@ -1071,6 +1113,8 @@ components:
             - $ref: "#/components/schemas/ParticipantActivityData"
             - $ref: "#/components/schemas/EditRecordedData"
             - $ref: "#/components/schemas/TaskFreshData"
+            - $ref: "#/components/schemas/TaskCommitFailedData"
+            - $ref: "#/components/schemas/ApprovalChangedData"
 
     EditRecordedData:
       type: object
@@ -1096,6 +1140,7 @@ components:
         turnPublication: { type: string }
         retryBudgetGeneration: { type: integer, minimum: 1 }
         retryGrant: { $ref: "#/components/schemas/RetryGrant" }
+        skipApproval: { type: string }
     TaskScopeChangedData:
       type: object
       required: [scope]
@@ -1156,11 +1201,23 @@ components:
       required: [owner]
       properties:
         owner: { $ref: "#/components/schemas/ParticipantId" }
+    TaskCommitFailedData:
+      type: object
+      description: A commit made without waiting for the user failed; the task waits for approval.
+      required: [error]
+      properties:
+        owner: { $ref: "#/components/schemas/ParticipantId" }
+        error: { type: string }
     HoldPlacedData:
       type: object
       required: [hold]
       properties:
         hold: { $ref: "#/components/schemas/Hold" }
+    ApprovalChangedData:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: "#/components/schemas/ApprovalMode" }
     HoldLiftedData:
       type: object
       required: [holdId]

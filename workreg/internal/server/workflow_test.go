@@ -16,21 +16,31 @@ var ctx = context.Background()
 
 func claimPaths(e env, owner string, issue int, force bool, paths ...string) (*api.ClaimTaskResponse, error) {
 	return e.client.ClaimTaskWithResponse(ctx, &api.ClaimTaskParams{XCfasParticipant: as(owner)},
-		api.ClaimTaskJSONRequestBody{Issue: issue, Paths: &paths, Force: &force})
+		api.ClaimTaskJSONRequestBody{Issue: &issue, Paths: &paths, Force: &force})
 }
 
 func describe(t *testing.T, e env, id, by string) *api.DescribeTaskResponse {
 	t.Helper()
 	r, err := e.client.DescribeTaskWithResponse(ctx, id, &api.DescribeTaskParams{XCfasParticipant: as(by)},
-		api.DescribeTaskJSONRequestBody{Type: "feat", Summary: "Add menu", Notes: []string{"Menu opens on Esc", "- Closes on click"}})
+		api.DescribeTaskJSONRequestBody{Message: menuMessage})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
+// menuMessage is a commit message as an agent writes it; CFAS commits it unchanged.
+const menuMessage = "feat(ui): Add menu (#12)\n\n# Menu opens on Esc\n"
+
 // toAwaitingApproval describes a task and moves it through its test turn.
 func toAwaitingApproval(t *testing.T, e env, id, by string) {
+	t.Helper()
+	passTurn(t, e, id, by, nil)
+}
+
+// passTurn describes a task and publishes a passed test turn with the agent's
+// approval choice, returning the task's state after workreg applied the approval mode.
+func passTurn(t *testing.T, e env, id, by string, skip *string) api.Task {
 	t.Helper()
 	describe(t, e, id, by)
 	for _, s := range []api.TaskState{api.TaskStateAwaitingTest, api.TaskStateTesting} {
@@ -39,10 +49,11 @@ func toAwaitingApproval(t *testing.T, e env, id, by string) {
 		}
 	}
 	r, err := e.client.ChangeStateWithResponse(ctx, id, &api.ChangeStateParams{XCfasParticipant: as("service:validator")},
-		api.ChangeStateJSONRequestBody{State: api.TaskStateAwaitingApproval, Ref: ptr("round 1, turn 1")})
+		api.ChangeStateJSONRequestBody{State: api.TaskStateAwaitingApproval, Ref: ptr("round 1, turn 1"), SkipApproval: skip})
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("→ awaiting-approval: %v %s", err, r.Body)
 	}
+	return *r.JSON200
 }
 
 func wait(t *testing.T, e env, id string) *api.WaitForTaskResponse {
@@ -60,12 +71,12 @@ func TestClaimConflicts(t *testing.T) {
 	claim(t, e, "claude:1", 1, "ui")
 
 	r, err := e.client.ClaimTaskWithResponse(ctx, &api.ClaimTaskParams{XCfasParticipant: as("claude:2")},
-		api.ClaimTaskJSONRequestBody{Issue: 2, Systems: &[]string{"ui"}})
+		api.ClaimTaskJSONRequestBody{Issue: ptr(2), Systems: &[]string{"ui"}})
 	if err != nil || r.JSON409 == nil || r.JSON409.Error.Code != api.ConflictErrorErrorCodeConflict ||
 		len(r.JSON409.Conflicts) == 0 || r.JSON409.Conflicts[0].Task.Id != "T1" {
 		t.Fatalf("overlapping claim: %v %d %s", err, r.StatusCode(), r.Body)
 	}
-	dry, err := e.client.CheckConflictsWithResponse(ctx, api.CheckConflictsJSONRequestBody{Issue: 2, Paths: &[]string{"Assets/UI/Menu.cs"}})
+	dry, err := e.client.CheckConflictsWithResponse(ctx, api.CheckConflictsJSONRequestBody{Paths: &[]string{"Assets/UI/Menu.cs"}})
 	if err != nil || dry.JSON200 == nil || len(dry.JSON200.Conflicts) != 1 {
 		t.Fatalf("dry run: %v %s", err, dry.Body)
 	}
@@ -219,11 +230,6 @@ func TestDescribeAudits(t *testing.T) {
 		}
 	}
 
-	bad, err := e.client.DescribeTaskWithResponse(ctx, "T1", &api.DescribeTaskParams{XCfasParticipant: as("claude:1")},
-		api.DescribeTaskJSONRequestBody{Type: "chore", Summary: "x", Notes: []string{"x"}})
-	if err != nil || bad.StatusCode() != 400 {
-		t.Errorf("unknown commit type: %v %d", err, bad.StatusCode())
-	}
 	r := describe(t, e, "T1", "claude:1")
 	if r.JSON200 == nil {
 		t.Fatalf("describe: %s", r.Body)
@@ -349,9 +355,8 @@ func TestApproveCommitsExactlyTaskFiles(t *testing.T) {
 	if !slices.Equal(files, []string{"Assets/UI/Menu.cs", "Assets/UI/Menu.cs.meta"}) {
 		t.Errorf("committed files = %v", files)
 	}
-	wantMsg := "feat(ui): Add menu (#12)\n\n- Menu opens on Esc\n- Closes on click\n\nIssue: #12\nTask: T1\nAgent: claude:1\nTested: round 1, turn 1\nApproved-by: human:eve\n"
-	if msg := gitRun(t, e.repo, "log", "-1", "--format=%B"); strings.TrimRight(msg, "\n") != strings.TrimRight(wantMsg, "\n") {
-		t.Errorf("message:\n%s\nwant:\n%s", msg, wantMsg)
+	if msg := gitRun(t, e.repo, "cat-file", "commit", hash); !strings.HasSuffix(msg, "\n\n"+menuMessage) {
+		t.Errorf("commit:\n%s\nwant the message exactly:\n%s", msg, menuMessage)
 	}
 	if status := gitRun(t, e.repo, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(status, "A  Staged.txt") ||
 		!strings.Contains(status, " M README.md") || !strings.Contains(status, "?? Assets/Game/Combat/Hit.cs") {

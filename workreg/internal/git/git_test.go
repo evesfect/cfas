@@ -73,7 +73,8 @@ func TestCommitOnlyGivenPathsInDirtyTree(t *testing.T) {
 	write(t, r.Dir, "other.txt", "someone else's work")
 	run(t, r.Dir, "add", "other.txt") // a human's staged change must stay out of the commit
 
-	hash, err := r.Commit(context.Background(), []string{"a.txt", "task/new.txt", "b.txt"}, "feat: task\n\nbody\n")
+	const message = "Fix #12 jump\n\n# not a comment\n\n\nbody  \n"
+	hash, err := r.Commit(context.Background(), []string{"a.txt", "task/new.txt", "b.txt"}, message)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestCommitOnlyGivenPathsInDirtyTree(t *testing.T) {
 	if !slices.Equal(files, []string{"a.txt", "b.txt", "task/new.txt"}) {
 		t.Errorf("committed files = %v", files)
 	}
-	if msg := run(t, r.Dir, "log", "-1", "--format=%B"); !strings.HasPrefix(msg, "feat: task\n\nbody") {
+	if msg := run(t, r.Dir, "cat-file", "commit", hash); !strings.HasSuffix(msg, "\n\n"+message) {
 		t.Errorf("message = %q", msg)
 	}
 	if status := run(t, r.Dir, "status", "--porcelain"); strings.TrimSpace(status) != "A  other.txt" {

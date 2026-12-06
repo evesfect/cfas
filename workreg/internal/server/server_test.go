@@ -32,7 +32,7 @@ var cfg = config.Config{
 			"audio":  {"Assets/Audio/**"},
 		},
 		Exclusive:       []string{"**/*.unity"},
-		Commit:          config.Commit{Types: []string{"feat", "fix"}},
+		Issues:          "required",
 		StaleAfterHours: 6,
 	},
 }
@@ -67,6 +67,12 @@ func registerAgents(t *testing.T, s *store.Store) {
 
 // start serves a store at dbPath over the git repository repo; the server and store close with the test.
 func start(t *testing.T, dbPath, repo string, waitWindow time.Duration) env {
+	t.Helper()
+	return startWith(t, cfg, dbPath, repo, waitWindow)
+}
+
+// startWith is start with another configuration.
+func startWith(t *testing.T, cfg config.Config, dbPath, repo string, waitWindow time.Duration) env {
 	t.Helper()
 	s, err := store.Open(dbPath)
 	if err != nil {
@@ -137,7 +143,7 @@ func as(p string) api.Participant { return api.Participant(p) }
 func claim(t *testing.T, e env, owner string, issue int, systems ...string) api.Task {
 	t.Helper()
 	r, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as(owner)},
-		api.ClaimTaskJSONRequestBody{Issue: issue, Systems: &systems})
+		api.ClaimTaskJSONRequestBody{Issue: &issue, Systems: &systems})
 	if err != nil || r.JSON201 == nil {
 		t.Fatalf("claim: %v %s", err, body(r))
 	}
@@ -189,7 +195,7 @@ func TestClaimExpandsSystems(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	task := claim(t, e, "claude:1", 12, "ui")
-	if task.Id != "T1" || task.State != api.TaskStateImplementing || task.Owner != "claude:1" || task.Project != "game" || task.Issue != 12 {
+	if task.Id != "T1" || task.State != api.TaskStateImplementing || task.Owner != "claude:1" || task.Project != "game" || *task.Issue != 12 {
 		t.Fatalf("task = %+v", task)
 	}
 	var globs []string
@@ -213,12 +219,12 @@ func TestClaimRejectsBadRequests(t *testing.T) {
 	e := newEnv(t)
 	unknown := []string{"network"}
 	r, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as("claude:1")},
-		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &unknown})
+		api.ClaimTaskJSONRequestBody{Issue: ptr(1), Systems: &unknown})
 	if err != nil || r.StatusCode() != 400 || errorCode(t, r.Body) != api.ErrorErrorCodeBadRequest {
 		t.Errorf("unknown system: %v %d %s", err, r.StatusCode(), r.Body)
 	}
 	bad, err := e.client.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as("bot:1")},
-		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &[]string{"ui"}})
+		api.ClaimTaskJSONRequestBody{Issue: ptr(1), Systems: &[]string{"ui"}})
 	if err != nil || bad.StatusCode() != 400 || errorCode(t, bad.Body) != api.ErrorErrorCodeBadRequest {
 		t.Errorf("malformed participant: %v %d %s", err, bad.StatusCode(), bad.Body)
 	}
@@ -393,7 +399,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	srv := httptest.NewServer(server.New(s, cfg, git.New(repo), time.Now).Handler())
 	first, _ := api.NewClientWithResponses(srv.URL)
 	if r, err := first.ClaimTaskWithResponse(context.Background(), &api.ClaimTaskParams{XCfasParticipant: as("claude:1")},
-		api.ClaimTaskJSONRequestBody{Issue: 1, Systems: &[]string{"ui"}}); err != nil || r.JSON201 == nil {
+		api.ClaimTaskJSONRequestBody{Issue: ptr(1), Systems: &[]string{"ui"}}); err != nil || r.JSON201 == nil {
 		t.Fatalf("claim: %v", err)
 	}
 	srv.Close()

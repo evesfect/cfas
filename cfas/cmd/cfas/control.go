@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/evesfect/cfas/cfas/internal/agentview"
 	"github.com/evesfect/cfas/cfas/internal/validator"
 	"github.com/evesfect/cfas/cfas/internal/workreg"
 )
@@ -193,6 +194,52 @@ func (c cli) engine(cmd string, args []string) int {
 	return 0
 }
 
+// mode runs approval <mode> and testing <mode>, the policies a human switches at runtime.
+func (c cli) mode(cmd string, args []string) int {
+	who, rest, ok := c.humanFlags(flag.NewFlagSet(cmd, flag.ContinueOnError), args)
+	if !ok || len(rest) != 1 || !slices.Contains(modes[cmd], rest[0]) {
+		fmt.Fprint(c.stderr, usage)
+		return 1
+	}
+	msg, err := modeControl(c.ctx, c.client, c.validator, who, cmd+"-"+rest[0])
+	if err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return exitFor(err)
+	}
+	fmt.Fprintln(c.stdout, msg)
+	return 0
+}
+
+// modes are the modes of each policy a human switches at runtime (§5.6, §5.8).
+var modes = map[string][]string{
+	"approval": {"manual", "balanced", "auto", "custom"},
+	"testing":  {"strict", "balanced", "custom"},
+}
+
+// modeControl runs approval-<mode> through workreg or testing-<mode> through
+// validator, as the human as, shared by the CLI and the monitor.
+func modeControl(ctx context.Context, w *workreg.ClientWithResponses, v *validator.ClientWithResponses, as, action string) (string, error) {
+	policy, mode, _ := strings.Cut(action, "-")
+	if policy == "approval" {
+		r, err := w.SetApprovalWithResponse(ctx, &workreg.SetApprovalParams{XCfasParticipant: workreg.Participant(as)}, workreg.SetApprovalJSONRequestBody{Mode: workreg.ApprovalMode(mode)})
+		if err != nil {
+			return "", err
+		}
+		if r.JSON200 == nil {
+			return "", refusal{r.StatusCode(), r.Body}
+		}
+		return "Approval: " + mode + ".", nil
+	}
+	r, err := v.SetTestingWithResponse(ctx, &validator.SetTestingParams{XCfasParticipant: as}, validator.SetTestingJSONRequestBody{Mode: validator.TestingMode(mode)})
+	if err != nil {
+		return "", err
+	}
+	if r.JSON200 == nil {
+		return "", refusal{r.StatusCode(), r.Body}
+	}
+	return "Testing: " + mode + ".", nil
+}
+
 var taskID = regexp.MustCompile(`^T[0-9]+$`)
 
 // task finds the task a human command names: a task ID, or the one active task of an
@@ -346,12 +393,9 @@ func (c cli) review(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(c.stdout, "%s · issue #%d · %s · %s\n", t.Id, t.Issue, t.Owner, t.State)
+	fmt.Fprintf(c.stdout, "%s · %s · %s · %s\n", t.Id, agentview.TaskLabel(t.Issue, t.Title), t.Owner, t.State)
 	if ci := t.CommitInfo; ci != nil {
-		fmt.Fprintf(c.stdout, "\n%s: %s\n", ci.Type, ci.Summary)
-		for _, n := range ci.Notes {
-			fmt.Fprintf(c.stdout, "  %s\n", n)
-		}
+		fmt.Fprintf(c.stdout, "\n%s\n", strings.TrimRight(ci.Message, "\n"))
 	}
 	if res, err := c.validator.GetResultWithResponse(c.ctx, t.Id, &validator.GetResultParams{}); err == nil && res.JSON200 != nil && res.JSON200.Turn != nil {
 		turn := res.JSON200.Turn

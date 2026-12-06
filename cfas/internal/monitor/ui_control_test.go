@@ -54,7 +54,7 @@ func TestMonitorEngineControls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var got []string
-			m := sendMonitor(newMonitor("overview", true, nil), snapshotMsg(Snapshot{Priority: tc.priority}))
+			m := sendMonitor(newMonitor("overview", nil), snapshotMsg(Snapshot{Priority: tc.priority}))
 			m.control = func(action string) (string, error) {
 				got = append(got, action)
 				if tc.fail {
@@ -65,7 +65,7 @@ func TestMonitorEngineControls(t *testing.T) {
 			for _, key := range tc.keys {
 				m = sendMonitor(m, monitorKey(key))
 			}
-			if frame := m.View().Content; tc.action == "priority-user" && !strings.Contains(frame, "Switch Editor priority to user") {
+			if frame := plain(m); tc.action == "priority-user" && !strings.Contains(frame, "Switch Editor priority to user") {
 				t.Errorf("the picker does not say which priority it sets:\n%s", frame)
 			}
 			next, cmd := m.Update(monitorKey("enter"))
@@ -76,16 +76,16 @@ func TestMonitorEngineControls(t *testing.T) {
 			if len(got) != 1 || got[0] != tc.action {
 				t.Errorf("control actions %v, want %s", got, tc.action)
 			}
-			if frame := m.View().Content; !strings.Contains(frame, tc.shown) || m.picker {
+			if frame := plain(m); !strings.Contains(frame, tc.shown) || m.picker {
 				t.Errorf("want %q after the control:\n%s", tc.shown, frame)
 			}
-			if m = sendMonitor(m, monitorKey("esc")); strings.Contains(m.View().Content, tc.shown) {
+			if m = sendMonitor(m, monitorKey("esc")); strings.Contains(plain(m), tc.shown) {
 				t.Error("the result stays after the next key")
 			}
 		})
 	}
 	for _, decision := range []string{"approve", "reject", "answer"} {
-		m := newMonitor("overview", true, nil)
+		m := newMonitor("overview", nil)
 		m.query = decision
 		if len(m.matchingCommands()) != 0 {
 			t.Errorf("the monitor offers %s", decision)
@@ -106,7 +106,7 @@ func TestMonitorStopOnResize(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m := newMonitor("overview", true, nil)
+			m := newMonitor("overview", nil)
 			var action string
 			m.control = func(name string) (string, error) {
 				action = name
@@ -116,11 +116,11 @@ func TestMonitorStopOnResize(t *testing.T) {
 				m = sendMonitor(m, monitorKey(key))
 			}
 			m = sendMonitor(m, tea.WindowSizeMsg{Width: tc.width, Height: 3})
-			frame := m.View().Content
+			frame := plain(m)
 			if strings.Contains(frame, "/stop") != tc.visible {
 				t.Errorf("picker visibility, want %t:\n%s", tc.visible, frame)
 			}
-			if tc.visible && strings.Count(frame, "○") != 3 {
+			if tc.visible && strings.Count(frame, "●") != 3 {
 				t.Errorf("picker hides service health:\n%s", frame)
 			}
 			_, cmd := m.Update(monitorKey("enter"))

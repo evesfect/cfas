@@ -35,9 +35,9 @@ const usage = `usage: validator [--json] [--as participant] [--session kind/id] 
 
 commands:
   serve [--repo dir] [--data dir] [--addr host:port] [--engine unity|fake]
-  ready <task> [--setup file:Type.Method] [--reason text]
+  ready <task> [--setup file:Type.Method] [--reason text] [--no-turn why [--skip-approval why]]
   cancel <task>
-  done <task> --passed|--failed --report text [--evidence file,file]
+  done <task> --passed|--failed --report text [--evidence file,file] [--skip-approval why]
   result <task> [--full]
   status
 
@@ -183,6 +183,8 @@ func (c cli) ready(args []string) int {
 	fs := flag.NewFlagSet("ready", flag.ContinueOnError)
 	setup := fs.String("setup", "", "setup script, file:Type.Method")
 	reason := fs.String("reason", "", "why it passes now; required once the retry budget is used up")
+	noTurn := fs.String("no-turn", "", "pass after compile and setup without an Editor turn, and why (testing mode permitting)")
+	skip := fs.String("skip-approval", "", "with --no-turn: why the commit needs no approval (approval mode permitting)")
 	task, ok := parse(fs, args)
 	if !ok {
 		return c.usageError()
@@ -190,6 +192,12 @@ func (c cli) ready(args []string) int {
 	body := api.ReadyRequest{}
 	if *reason != "" {
 		body.Reason = reason
+	}
+	if set(fs, "no-turn") {
+		body.NoTurn = noTurn
+	}
+	if *skip != "" {
+		body.SkipApproval = skip
 	}
 	if *setup != "" {
 		file, entry, ok := strings.Cut(*setup, ":")
@@ -213,6 +221,13 @@ func (c cli) ready(args []string) int {
 	})
 }
 
+// set reports whether the flag was given, even with an empty value.
+func set(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+	return given
+}
+
 func (c cli) cancel(args []string) int {
 	task, ok := parse(flag.NewFlagSet("cancel", flag.ContinueOnError), args)
 	if !ok {
@@ -231,11 +246,15 @@ func (c cli) done(args []string) int {
 	failed := fs.Bool("failed", false, "the test failed")
 	report := fs.String("report", "", "what was tested and what happened")
 	evidence := fs.String("evidence", "", "files to keep, comma-separated")
+	skip := fs.String("skip-approval", "", "on a pass: why the commit needs no approval (approval mode permitting)")
 	task, ok := parse(fs, args)
 	if !ok || *passed == *failed || *report == "" {
 		return c.usageError()
 	}
 	body := api.TurnDone{Task: task, Passed: *passed, Report: *report}
+	if *skip != "" {
+		body.SkipApproval = skip
+	}
 	if *evidence != "" {
 		files := strings.Split(*evidence, ",")
 		for i, f := range files {
@@ -251,7 +270,7 @@ func (c cli) done(args []string) int {
 	}
 	return c.show(nil, r.StatusCode(), r.Body, func() {
 		if *passed {
-			fmt.Fprintf(c.stdout, "%s passed its test and awaits the user's approval. Tell the user, then run: workreg wait %s\n", task, task)
+			fmt.Fprintf(c.stdout, "%s passed its test. Now run: workreg wait %s (it says whether the user's approval is needed)\n", task, task)
 		} else {
 			fmt.Fprintf(c.stdout, "%s failed its test. Fix it, then declare ready again.\n", task)
 		}
@@ -300,6 +319,11 @@ func (c cli) status(args []string) int {
 	return c.show(nil, r.StatusCode(), r.Body, func() {
 		st := r.JSON200
 		fmt.Fprintf(c.stdout, "priority %s, lock %s, engine reachable: %v\n", st.Priority, st.Lock, st.Editor.Reachable)
+		fmt.Fprintf(c.stdout, "testing: %s", st.Testing.Mode)
+		if st.Testing.Rule != nil {
+			fmt.Fprintf(c.stdout, ": %s", *st.Testing.Rule)
+		}
+		fmt.Fprintln(c.stdout)
 		if st.Round == nil {
 			fmt.Fprintln(c.stdout, "no round is open")
 			return
@@ -307,7 +331,7 @@ func (c cli) status(args []string) int {
 		rd := st.Round
 		fmt.Fprintf(c.stdout, "round %d: %s\n", rd.Id, rd.State)
 		for _, m := range rd.Members {
-			fmt.Fprintf(c.stdout, "  %s  #%d  %s  ready: %v  %s\n", m.Task, m.Issue, m.Owner, m.Ready, deref(m.Outcome))
+			fmt.Fprintf(c.stdout, "  %s  %s  %s  ready: %v  %s\n", m.Task, label(m.Issue, m.Title), m.Owner, m.Ready, deref(m.Outcome))
 		}
 		if len(rd.WaitingFor) > 0 {
 			fmt.Fprintf(c.stdout, "waiting for: %s\n", strings.Join(rd.WaitingFor, ", "))
@@ -457,6 +481,7 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 		MaxDiagnostics: v.Results.MaxDiagnosticLinesPerTask,
 		MaxFailures:    v.Budget.MaxFailedRoundsPerTask,
 		Priority:       api.Priority(v.Priority),
+		Testing:        api.TestingPolicy{Mode: api.TestingMode(v.Testing.Mode), Rule: optional(v.Testing.Rule)},
 	}
 	sc, err := scheduler.New(ctx, s, root, workregURL, eng, scheduler.RealClock{}, set, filepath.Join(*data, "evidence"), log)
 	if err != nil {
@@ -491,4 +516,19 @@ func dataDir(getenv func(string) string) string {
 		base = filepath.Join(home, ".local", "share")
 	}
 	return filepath.Join(base, "cfas")
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// label names a task by its issue, or by its title when it has none.
+func label(issue *int, title *string) string {
+	if issue != nil {
+		return fmt.Sprintf("#%d", *issue)
+	}
+	return deref(title)
 }

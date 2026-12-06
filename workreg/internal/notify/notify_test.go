@@ -29,7 +29,7 @@ func TestStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	task, err := s.Claim(ctx, "game", "claude:1", 1, []api.ScopeEntry{{Glob: "Assets/**", Mode: api.Write}}, false, at)
+	task, err := s.Claim(ctx, "game", "claude:1", issue(1), "", []api.ScopeEntry{{Glob: "Assets/**", Mode: api.Write}}, false, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,3 +101,5 @@ func TestCommand(t *testing.T) {
 		t.Error("a failing command reported no error")
 	}
 }
+
+func issue(n int) *int { return &n }

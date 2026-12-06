@@ -34,8 +34,10 @@ var (
 	schemaV4 string
 	//go:embed v5.sql
 	schemaV5 string
+	//go:embed v6.sql
+	schemaV6 string
 	// migrations[i] upgrades a database from user_version i to i+1.
-	migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5}
+	migrations = []string{schemaV1, schemaV2, schemaV3, schemaV4, schemaV5, schemaV6}
 )
 
 var errOutcomeAlreadyPublished = errors.New("outcome publication already resolved")
@@ -191,19 +193,20 @@ func (s *Store) change(ctx context.Context, id, by string, now time.Time, fn fun
 }
 
 // move changes a task's state after checking the §4.1 transition. Leaving failed
-// clears the rejection feedback, and any state change clears the stale flag.
+// clears the rejection feedback, and any state change clears the stale flag and
+// the pending approval wake.
 func move(ctx context.Context, tx *sql.Tx, seq int64, t api.Task, to task.State) error {
 	if err := task.Transition(task.State(t.State), to, t.CommitInfo != nil); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE tasks SET state = ?, stale = 0,
+	_, err := tx.ExecContext(ctx, `UPDATE tasks SET state = ?, stale = 0, approval_pending = 0,
 		rejection = CASE WHEN ? = 'failed' THEN rejection ELSE NULL END WHERE seq = ?`, to, to, seq)
 	return err
 }
 
-// Claim creates a task in implementing. Unless force is set, a scope that overlaps
-// another active task's scope is refused with a ConflictError.
-func (s *Store) Claim(ctx context.Context, project, owner string, issue int, entries []api.ScopeEntry, force bool, now time.Time) (api.Task, error) {
+// Claim creates a task in implementing, with an issue, a title or both. Unless force
+// is set, a scope that overlaps another active task's scope is refused with a ConflictError.
+func (s *Store) Claim(ctx context.Context, project, owner string, issue *int, title string, entries []api.ScopeEntry, force bool, now time.Time) (api.Task, error) {
 	var t api.Task
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if !force {
@@ -217,8 +220,8 @@ func (s *Store) Claim(ctx context.Context, project, owner string, issue int, ent
 			return err
 		}
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO tasks(project, issue, owner, state, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)`,
-			project, issue, owner, task.Implementing, stamp(now), stamp(now))
+			`INSERT INTO tasks(project, issue, title, owner, state, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			project, deref(issue), nullable(title), owner, task.Implementing, stamp(now), stamp(now)) // issue 0 is none
 		if err != nil {
 			return err
 		}
@@ -270,12 +273,14 @@ func (s *Store) ChangeScope(ctx context.Context, id string, add []api.ScopeEntry
 
 // ChangeState moves a task to another state following the §4.1 transitions.
 // A ref given on the move to awaiting-approval is kept as the task's test reference.
-func (s *Store) ChangeState(ctx context.Context, id string, change api.StateChange, by string, now time.Time) (api.Task, error) {
+// On that move, ask says the task waits for the user: its agent is woken once to tell
+// them, and the event asks for attention.
+func (s *Store) ChangeState(ctx context.Context, id string, change api.StateChange, by string, ask bool, now time.Time) (api.Task, error) {
 	to := task.State(change.State)
 	current, err := s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
 		if by != "service:validator" {
 			switch {
-			case t.State == api.TaskStateAwaitingTest && (to == task.Testing || to == task.Failed),
+			case t.State == api.TaskStateAwaitingTest && (to == task.Testing || to == task.Failed || to == task.AwaitingApproval),
 				t.State == api.TaskStateTesting && (to == task.Failed || to == task.AwaitingApproval || to == task.AwaitingTest):
 				return nil, ErrValidatorTransition
 			}
@@ -292,7 +297,8 @@ func (s *Store) ChangeState(ctx context.Context, id string, change api.StateChan
 			if already || t.State == api.TaskStateDone || t.State == api.TaskStateReleased {
 				return nil, errOutcomeAlreadyPublished
 			}
-			if t.State != api.TaskStateTesting {
+			passedWithoutTurn := t.State == api.TaskStateAwaitingTest && to == task.AwaitingApproval
+			if t.State != api.TaskStateTesting && !passedWithoutTurn {
 				return nil, fmt.Errorf("%w: %s has no test turn to publish", task.ErrInvalidTransition, id)
 			}
 		}
@@ -344,14 +350,17 @@ func (s *Store) ChangeState(ctx context.Context, id string, change api.StateChan
 		if err := move(ctx, tx, seq, t, to); err != nil {
 			return nil, err
 		}
-		if to == task.AwaitingApproval && change.Ref != nil && *change.Ref != "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET test_ref = ? WHERE seq = ?`, *change.Ref, seq); err != nil {
+		ask := ask && to == task.AwaitingApproval
+		if to == task.AwaitingApproval {
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET test_ref = COALESCE(NULLIF(?, ''), test_ref), approval_pending = ? WHERE seq = ?`,
+				deref(change.Ref), ask, seq); err != nil {
 				return nil, err
 			}
 		}
-		return &event{"task.state_changed", to == task.AwaitingApproval, api.TaskStateChangedData{
+		return &event{"task.state_changed", ask, api.TaskStateChangedData{
 			From: t.State, To: change.State, Note: change.Note, Ref: change.Ref, Owner: &t.Owner,
 			TurnPublication: change.TurnPublication, RetryGrant: change.RetryGrant, RetryBudgetGeneration: change.RetryBudgetGeneration,
+			SkipApproval: change.SkipApproval,
 		}}, nil
 	})
 	if errors.Is(err, errOutcomeAlreadyPublished) {
@@ -370,7 +379,7 @@ func retryGeneration(ctx context.Context, tx *sql.Tx, id string) (int, error) {
 	return generation, err
 }
 
-// SetCommitInfo stores the task's commit type, summary and notes.
+// SetCommitInfo stores the task's commit message.
 func (s *Store) SetCommitInfo(ctx context.Context, id string, info api.CommitInfo, by string, now time.Time) (api.Task, error) {
 	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
 		if !task.State(t.State).Active() {
@@ -513,6 +522,20 @@ func (s *Store) Approve(ctx context.Context, id, hash, by string, now time.Time)
 	})
 }
 
+// CommitFailed records that a commit made without the user failed: the task keeps
+// waiting for approval, and its agent is woken once to tell the user.
+func (s *Store) CommitFailed(ctx context.Context, id, reason, by string, now time.Time) (api.Task, error) {
+	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
+		if t.State != api.TaskStateAwaitingApproval {
+			return nil, fmt.Errorf("%w: task %s is %s, not awaiting-approval", task.ErrInvalidTransition, t.Id, t.State)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET approval_pending = 1 WHERE seq = ?`, seq); err != nil {
+			return nil, err
+		}
+		return &event{"task.commit_failed", true, api.TaskCommitFailedData{Error: reason, Owner: &t.Owner}}, nil
+	})
+}
+
 // Release moves a task to released, which frees its scope.
 func (s *Store) Release(ctx context.Context, id, by string, reverted bool, now time.Time) (api.Task, error) {
 	return s.change(ctx, id, by, now, func(tx *sql.Tx, seq int64, t api.Task) (*event, error) {
@@ -565,7 +588,8 @@ func (s *Store) SetStale(ctx context.Context, id string, stale bool, since, now 
 }
 
 // Wake reports whether a task needs its agent now (§5.7). It signals no subscribers,
-// because waits re-check on every signal. An unblock is reported to one wait only.
+// because waits re-check on every signal. An unblock or a wait for approval is
+// reported to one wait only.
 func (s *Store) Wake(ctx context.Context, id string) (task.WakeResult, bool, error) {
 	seq, err := lookup(ctx, s.db, id)
 	if err != nil {
@@ -574,10 +598,10 @@ func (s *Store) Wake(ctx context.Context, id string) (task.WakeResult, bool, err
 	var (
 		state              task.State
 		rejection, blocker sql.NullString
-		pending            bool
+		pending, approval  bool
 	)
-	if err := s.db.QueryRowContext(ctx, `SELECT state, rejection, blocker, unblock_pending FROM tasks WHERE seq = ?`, seq).
-		Scan(&state, &rejection, &blocker, &pending); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT state, rejection, blocker, unblock_pending, approval_pending FROM tasks WHERE seq = ?`, seq).
+		Scan(&state, &rejection, &blocker, &pending, &approval); err != nil {
 		return task.WakeResult{}, false, err
 	}
 	answer := ""
@@ -590,10 +614,11 @@ func (s *Store) Wake(ctx context.Context, id string) (task.WakeResult, bool, err
 			answer = *b.Answer
 		}
 	}
-	w, ok := task.Wake(id, state, rejection.String, pending, answer)
-	if ok && w.Reason == task.WakeAnswered {
-		// Only the wait that clears the flag reports the unblock.
-		res, err := s.db.ExecContext(ctx, `UPDATE tasks SET unblock_pending = 0 WHERE seq = ? AND unblock_pending = 1`, seq)
+	w, ok := task.Wake(id, state, rejection.String, pending, approval, answer)
+	flag := map[task.WakeReason]string{task.WakeAnswered: "unblock_pending", task.WakeApproval: "approval_pending"}[w.Reason]
+	if ok && flag != "" {
+		// Only the wait that clears the flag reports it.
+		res, err := s.db.ExecContext(ctx, `UPDATE tasks SET `+flag+` = 0 WHERE seq = ? AND `+flag+` = 1`, seq)
 		if err != nil {
 			return task.WakeResult{}, false, err
 		}
@@ -616,7 +641,7 @@ func (s *Store) ActiveEntries(ctx context.Context) ([]Owned, error) {
 }
 
 func activeEntries(ctx context.Context, q querier, exceptSeq int64) ([]Owned, error) {
-	rows, err := q.QueryContext(ctx, `SELECT t.seq, t.issue, t.owner, e.glob, e.mode, e.system
+	rows, err := q.QueryContext(ctx, `SELECT t.seq, NULLIF(t.issue, 0), t.title, t.owner, e.glob, e.mode, e.system
 		FROM scope_entries e JOIN tasks t ON t.seq = e.task_seq
 		WHERE t.state NOT IN ('done', 'released') AND t.seq != ? ORDER BY t.seq, e.rowid`, exceptSeq)
 	if err != nil {
@@ -630,7 +655,7 @@ func activeEntries(ctx context.Context, q querier, exceptSeq int64) ([]Owned, er
 			seq    int64
 			system sql.NullString
 		)
-		if err := rows.Scan(&seq, &o.Task.Issue, &o.Task.Owner, &o.Entry.Glob, &o.Entry.Mode, &system); err != nil {
+		if err := rows.Scan(&seq, &o.Task.Issue, &o.Task.Title, &o.Task.Owner, &o.Entry.Glob, &o.Entry.Mode, &system); err != nil {
 			return nil, err
 		}
 		o.Task.Id = fmt.Sprintf("T%d", seq)
@@ -892,8 +917,8 @@ func load(ctx context.Context, q querier, seq int64) (api.Task, error) {
 		commitInfo, blocker, testRef, hash sql.NullString
 	)
 	err := q.QueryRowContext(ctx,
-		`SELECT project, issue, owner, state, commit_info, blocker, test_ref, commit_hash, stale, created_at, updated_at FROM tasks WHERE seq = ?`, seq).
-		Scan(&t.Project, &t.Issue, &t.Owner, &t.State, &commitInfo, &blocker, &testRef, &hash, &t.Stale, &created, &updated)
+		`SELECT project, NULLIF(issue, 0), title, owner, state, commit_info, blocker, test_ref, commit_hash, stale, created_at, updated_at FROM tasks WHERE seq = ?`, seq).
+		Scan(&t.Project, &t.Issue, &t.Title, &t.Owner, &t.State, &commitInfo, &blocker, &testRef, &hash, &t.Stale, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Task{}, ErrNotFound
 	} else if err != nil {
@@ -976,4 +1001,32 @@ func nullable(s string) any {
 		return nil
 	}
 	return s
+}
+
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}
+
+// ApprovalMode returns the approval mode a human set at runtime, or "" when none was set.
+func (s *Store) ApprovalMode(ctx context.Context) (string, error) {
+	var mode string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'approval'`).Scan(&mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return mode, err
+}
+
+// SetApprovalMode saves the approval mode and records the change.
+func (s *Store) SetApprovalMode(ctx context.Context, project, mode string, now time.Time) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES('approval', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, mode); err != nil {
+			return err
+		}
+		return appendEvent(ctx, tx, now, "approval.changed", project, "", false, api.ApprovalChangedData{Mode: api.ApprovalMode(mode)})
+	})
 }

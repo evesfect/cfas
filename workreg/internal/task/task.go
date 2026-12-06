@@ -28,13 +28,13 @@ var States = []State{Implementing, Blocked, AwaitingTest, Testing, Failed, Await
 
 var (
 	ErrInvalidTransition  = errors.New("invalid transition")
-	ErrCommitInfoRequired = errors.New("commit info is required before awaiting-test")
+	ErrCommitInfoRequired = errors.New("a commit message is required before awaiting-test")
 )
 
 var next = map[State][]State{
 	Implementing:     {Blocked, AwaitingTest},
 	Blocked:          {Implementing},
-	AwaitingTest:     {Testing, Failed, Implementing},
+	AwaitingTest:     {Testing, Failed, Implementing, AwaitingApproval},
 	Testing:          {Failed, AwaitingApproval, AwaitingTest},
 	Failed:           {Implementing},
 	AwaitingApproval: {Done, Failed},

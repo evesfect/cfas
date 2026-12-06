@@ -2,6 +2,8 @@ package monitor
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,16 +31,23 @@ func TestRecordedTimeline(t *testing.T) {
 	} {
 		events = append(events, event{Seq: int64(i + 1), TS: base.Add(time.Duration(i) * time.Minute), Type: r.typ, Data: json.RawMessage(r.body)})
 	}
-	lanes := buildTimeline(events, nil)
-	if len(lanes) != 4 {
-		t.Fatalf("want round, Editor and two agents, got %+v", lanes)
+	lanes, phases := buildTimeline(events, nil)
+	if len(lanes) != 2 {
+		t.Fatalf("want two agent lanes, got %+v", lanes)
+	}
+	var marked []string
+	for _, p := range phases {
+		marked = append(marked, fmt.Sprintf("%s %v-%v", p.Label, p.Start.Sub(base).Minutes(), p.End.Sub(base).Minutes()))
+	}
+	if got := strings.Join(marked, ", "); !strings.Contains(got, "Compile 4-5") || !strings.Contains(got, "Test turns 8-14") {
+		t.Errorf("phases: %s", got)
 	}
 	for _, tc := range []struct {
 		lane     int
 		label    string
 		from, to int
 	}{
-		{0, "Barrier wait", 2, 3}, {0, "Barrier wait", 3, 4}, {1, "Compile", 4, 5}, {1, "Setup T1", 6, 7}, {1, "T1", 9, 10}, {1, "T2", 12, 13}, {2, "Implementing (task state)", 0, 9}, {3, "Implementing (task state)", 1, 12},
+		{0, "work", 0, 9}, {0, "testing", 9, 10}, {1, "work", 1, 12}, {1, "testing", 12, 13},
 	} {
 		found := false
 		for _, span := range lanes[tc.lane].Spans {
@@ -59,11 +68,11 @@ func TestTimelineReplaysRejectionAndRecovery(t *testing.T) {
 		name, prior, kind, data, want string
 		lane                          int
 	}{
-		{"rejected", "awaiting-approval", "task.rejected", `{}`, "Failed (task state)", 2},
-		{"recovered", "awaiting-test", "task.recovered", `{"from":"claude:1","to":"codex:1"}`, "Ready / waiting", 3},
+		{"rejected", "awaiting-approval", "task.rejected", `{}`, "failed", 0},
+		{"recovered", "awaiting-test", "task.recovered", `{"from":"claude:1","to":"codex:1"}`, "wait", 1},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			lanes := buildTimeline([]event{
+			lanes, _ := buildTimeline([]event{
 				{TS: start, Type: "task.claimed", Data: json.RawMessage(`{"task":{"id":"T1","owner":"claude:1","state":"implementing"}}`)},
 				{TS: start.Add(time.Second), Type: "task.state_changed", Task: "T1", Data: json.RawMessage(`{"to":"` + row.prior + `"}`)},
 				{TS: start.Add(2 * time.Second), Type: row.kind, Task: "T1", Data: json.RawMessage(row.data)},
@@ -79,17 +88,44 @@ func TestTimelineReplaysRejectionAndRecovery(t *testing.T) {
 func TestTimelineReportsSessionActivityAlongsideTaskState(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for _, row := range []struct{ activity, label string }{{"needs-input", "Needs input"}, {"gone", "Session ended"}} {
+	for _, row := range []struct{ activity, label string }{{"needs-input", "input"}, {"gone", "ended"}} {
 		t.Run(row.activity, func(t *testing.T) {
-			lanes := buildTimeline([]event{
+			lanes, _ := buildTimeline([]event{
 				{TS: start, Type: "task.claimed", Data: json.RawMessage(`{"task":{"id":"T1","owner":"claude:1","state":"implementing"}}`)},
 				{TS: start.Add(time.Second), Type: "task.blocked", Task: "T1", Data: json.RawMessage(`{"blocker":{"kind":"question","text":"Question?"}}`)},
 				{TS: start.Add(2 * time.Second), Type: "participant.activity", Data: json.RawMessage(`{"participantId":"claude:1","activity":"` + row.activity + `"}`)},
 			}, nil)
-			spans := lanes[2].Spans
+			spans := lanes[0].Spans
 			if got := spans[len(spans)-1]; got.Label != row.label || got.Detail != "T1" {
 				t.Fatalf("last span = %+v, want %s on T1", got, row.label)
 			}
 		})
+	}
+}
+
+// §6.5: a ready task takes the compile color while its round compiles, approval
+// has its own color, and a commit leaves a done mark.
+func TestTimelineAgentStates(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var events []event
+	for i, r := range []struct{ typ, task, body string }{
+		{"task.claimed", "T1", `{"task":{"id":"T1","owner":"claude:1","state":"implementing"}}`},
+		{"task.state_changed", "T1", `{"from":"implementing","to":"awaiting-test"}`},
+		{"round.state_changed", "", `{"round":1,"to":"compiling"}`},
+		{"round.state_changed", "", `{"round":1,"to":"turns"}`},
+		{"turn.started", "", `{"turn":{"task":"T1"}}`},
+		{"task.state_changed", "T1", `{"from":"testing","to":"awaiting-approval"}`},
+		{"task.approved", "T1", `{"commit":"abc","approvedBy":"human:eve","owner":"claude:1"}`},
+	} {
+		events = append(events, event{Seq: int64(i + 1), TS: start.Add(time.Duration(i) * time.Minute), Type: r.typ, Task: r.task, Data: json.RawMessage(r.body)})
+	}
+	lanes, _ := buildTimeline(events, nil)
+	var got []string
+	for _, s := range lanes[0].Spans {
+		got = append(got, s.Label+"/"+s.Kind)
+	}
+	if want := "work/work wait/wait compile/build wait/wait testing/test approval/approval done/done unknown/unknown"; strings.Join(got, " ") != want {
+		t.Errorf("spans %s\nwant  %s", strings.Join(got, " "), want)
 	}
 }

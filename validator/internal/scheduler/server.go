@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/evesfect/cfas/validator/internal/api"
@@ -58,8 +59,12 @@ func (s *Scheduler) view(r *Round) api.Round {
 		if rd, ok := s.ready[m.Task]; ok && readyAt == nil {
 			readyAt = &rd.At
 		}
-		v.Members = append(v.Members, api.Member{Task: m.Task, Issue: m.Issue, Owner: m.Owner, ReadyAt: readyAt,
-			Ready: readyAt != nil, Outcome: m.Outcome})
+		noTurn := m.NoTurn
+		if rd, ok := s.ready[m.Task]; ok && m.ReadyAt == nil {
+			noTurn = rd.NoTurn
+		}
+		v.Members = append(v.Members, api.Member{Task: m.Task, Issue: m.Issue, Title: m.Title, Owner: m.Owner, ReadyAt: readyAt,
+			Ready: readyAt != nil, Outcome: m.Outcome, NoTurn: optional(noTurn)})
 	}
 	if r.State == api.Open {
 		v.WaitingFor = waitingFor(r, s.states)
@@ -132,12 +137,17 @@ func (s *Scheduler) task(ctx context.Context, id, by string) (workreg.Task, *api
 // for each failure since (§5.9).
 func (s *Scheduler) DeclareReady(ctx context.Context, r api.DeclareReadyRequestObject) (api.DeclareReadyResponseObject, error) {
 	var setup *api.SetupScript
-	var reason string
+	var reason, skipApproval string
+	var noTurn *string
 	if r.Body != nil {
-		setup, reason = r.Body.Setup, strings.TrimSpace(deref(r.Body.Reason))
+		setup, reason, noTurn = r.Body.Setup, strings.TrimSpace(deref(r.Body.Reason)), r.Body.NoTurn
+		skipApproval = strings.TrimSpace(deref(r.Body.SkipApproval))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if refusal := s.checkNoTurn(noTurn, skipApproval); refusal != "" {
+		return api.DeclareReady400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiError(api.ErrorErrorCodeBadRequest, refusal))}, nil
+	}
 	t, refused, err := s.task(ctx, r.Task, r.Params.XCfasParticipant)
 	switch {
 	case err != nil:
@@ -148,7 +158,7 @@ func (s *Scheduler) DeclareReady(ctx context.Context, r api.DeclareReadyRequestO
 		return api.DeclareReady409JSONResponse{StateErrorJSONResponse: api.StateErrorJSONResponse(*refused)}, nil
 	}
 	if setup != nil {
-		if err := checkSetup(*setup, t.Issue); err != nil {
+		if err := checkSetup(*setup, t); err != nil {
 			return api.DeclareReady400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiError(api.ErrorErrorCodeBadRequest, err.Error()))}, nil
 		}
 	}
@@ -191,7 +201,7 @@ func (s *Scheduler) DeclareReady(ctx context.Context, r api.DeclareReadyRequestO
 				"%s failed %d times; only the user can grant one attempt by answering the budget question with exactly \"retry\"", t.Id, n)}, nil
 		}
 	}
-	rd := Readiness{Task: t.Id, At: s.clock.Now(), Setup: setup}
+	rd := Readiness{Task: t.Id, At: s.clock.Now(), Setup: setup, NoTurn: strings.TrimSpace(deref(noTurn)), SkipApproval: skipApproval}
 	if err := s.store.Update(ctx, func(tx *store.Tx) error { return tx.Put(store.Readiness, t.Id, rd) }); err != nil {
 		return nil, err
 	}
@@ -231,10 +241,30 @@ func (s *Scheduler) DeclareReady(ctx context.Context, r api.DeclareReadyRequestO
 	return api.DeclareReady200JSONResponse(s.view(s.round)), nil
 }
 
-// checkSetup refuses a setup script outside AgentScripts/<issue>/ (§5.6).
-func checkSetup(sc api.SetupScript, issue int) error {
+// checkNoTurn applies the testing mode to a request to pass without an Editor turn
+// (§5.6) and returns why it is refused, if it is.
+func (s *Scheduler) checkNoTurn(noTurn *string, skipApproval string) string {
+	switch {
+	case noTurn == nil && skipApproval != "":
+		return "--skip-approval on ready needs --no-turn; after a turn, give it to `validator done`"
+	case noTurn == nil:
+		return ""
+	case s.set.Testing.Mode == api.Strict:
+		return "testing is strict: every task gets an Editor turn"
+	case strings.TrimSpace(*noTurn) == "":
+		return "--no-turn needs the reason the task needs no Editor turn"
+	}
+	return ""
+}
+
+// checkSetup refuses a setup script outside AgentScripts/<issue>/, or
+// AgentScripts/<task>/ for a task without an issue (§5.6).
+func checkSetup(sc api.SetupScript, t workreg.Task) error {
 	file := path.Clean(strings.ReplaceAll(sc.File, `\`, "/"))
-	dir := fmt.Sprintf("AgentScripts/%d/", issue)
+	dir := "AgentScripts/" + t.Id + "/"
+	if t.Issue != nil {
+		dir = fmt.Sprintf("AgentScripts/%d/", *t.Issue)
+	}
 	if !strings.HasPrefix(file, dir) || sc.Entry == "" {
 		return fmt.Errorf("a setup script is a file under %s with an entry point Type.Method", dir)
 	}
@@ -312,6 +342,9 @@ func (s *Scheduler) EndTurn(ctx context.Context, r api.EndTurnRequestObject) (ap
 	t := rd.Turn
 	ended := *t
 	ended.EndedBy, ended.Passed, ended.Report, ended.Evidence = api.TurnReportEndedByAgent, r.Body.Passed, r.Body.Report, evidence
+	if r.Body.Passed {
+		ended.SkipApproval = strings.TrimSpace(deref(r.Body.SkipApproval))
+	}
 	if err := s.recordTurnEnd(ctx, rd, ended); err != nil {
 		return nil, err
 	}
@@ -397,7 +430,7 @@ func (s *Scheduler) GetResult(ctx context.Context, r api.GetResultRequestObject)
 func (s *Scheduler) GetStatus(context.Context, api.GetStatusRequestObject) (api.GetStatusResponseObject, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := api.Status{Repo: s.repo, Lock: "idle", Priority: s.priority, Editor: s.health}
+	st := api.Status{Repo: s.repo, Lock: "idle", Priority: s.priority, Editor: s.health, Testing: s.set.Testing}
 	if r := s.round; r != nil {
 		v := s.view(r)
 		st.Round = &v
@@ -482,6 +515,44 @@ func (s *Scheduler) SetPriority(ctx context.Context, r api.SetPriorityRequestObj
 		return nil, err
 	}
 	return api.SetPriority200JSONResponse(st.(api.GetStatus200JSONResponse)), nil
+}
+
+// SetTesting switches the testing mode (§5.6); custom needs cfas.yaml's rule.
+// Readiness already declared keeps the choice it was declared under.
+func (s *Scheduler) SetTesting(ctx context.Context, r api.SetTestingRequestObject) (api.SetTestingResponseObject, error) {
+	mode := r.Body.Mode
+	if !slices.Contains([]api.TestingMode{api.Strict, api.Balanced, api.Custom}, mode) {
+		return api.SetTesting400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiError(api.ErrorErrorCodeBadRequest, "testing is strict, balanced or custom"))}, nil
+	}
+	if ok, err := s.human(ctx, r.Params.XCfasParticipant); err != nil {
+		return nil, err
+	} else if !ok {
+		return api.SetTesting403JSONResponse{ForbiddenJSONResponse: forbidden("set the testing mode")}, nil
+	}
+	s.mu.Lock()
+	if mode == api.Custom && deref(s.set.Testing.Rule) == "" {
+		s.mu.Unlock()
+		return api.SetTesting400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiError(api.ErrorErrorCodeBadRequest, "custom needs validator.testing.rule in cfas.yaml"))}, nil
+	}
+	if s.set.Testing.Mode != mode {
+		err := s.store.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.Set("testing", string(mode)); err != nil {
+				return err
+			}
+			return tx.Event(s.clock.Now(), api.EventTypeTestingChanged, "", false, api.TestingChangedData{Mode: mode})
+		})
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		s.set.Testing.Mode = mode
+	}
+	s.mu.Unlock()
+	st, err := s.GetStatus(ctx, api.GetStatusRequestObject{})
+	if err != nil {
+		return nil, err
+	}
+	return api.SetTesting200JSONResponse(st.(api.GetStatus200JSONResponse)), nil
 }
 
 func (s *Scheduler) StreamEvents(ctx context.Context, r api.StreamEventsRequestObject) (api.StreamEventsResponseObject, error) {

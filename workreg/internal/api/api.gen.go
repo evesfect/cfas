@@ -20,6 +20,14 @@ import (
 	strictnethttp "github.com/oapi-codegen/runtime/strictmiddleware/nethttp"
 )
 
+// Defines values for ApprovalMode.
+const (
+	Auto     ApprovalMode = "auto"
+	Balanced ApprovalMode = "balanced"
+	Custom   ApprovalMode = "custom"
+	Manual   ApprovalMode = "manual"
+)
+
 // Defines values for AuditFileStatus.
 const (
 	Foreign      AuditFileStatus = "foreign"
@@ -59,6 +67,7 @@ const (
 
 // Defines values for EventType.
 const (
+	ApprovalChanged            EventType = "approval.changed"
 	EditRecorded               EventType = "edit.recorded"
 	HoldLifted                 EventType = "hold.lifted"
 	HoldPlaced                 EventType = "hold.placed"
@@ -68,6 +77,7 @@ const (
 	TaskApproved               EventType = "task.approved"
 	TaskBlocked                EventType = "task.blocked"
 	TaskClaimed                EventType = "task.claimed"
+	TaskCommitFailed           EventType = "task.commit_failed"
 	TaskFresh                  EventType = "task.fresh"
 	TaskRecovered              EventType = "task.recovered"
 	TaskRejected               EventType = "task.rejected"
@@ -117,6 +127,7 @@ const (
 // Defines values for WaitResultReason.
 const (
 	WaitResultReasonAnswered WaitResultReason = "answered"
+	WaitResultReasonApproval WaitResultReason = "approval"
 	WaitResultReasonDone     WaitResultReason = "done"
 	WaitResultReasonFailed   WaitResultReason = "failed"
 	WaitResultReasonReleased WaitResultReason = "released"
@@ -127,6 +138,22 @@ const (
 type ActivityReport struct {
 	// Activity Display only; a missing activity is unknown.
 	Activity ParticipantActivity `json:"activity"`
+}
+
+// ApprovalChangedData defines model for ApprovalChangedData.
+type ApprovalChangedData struct {
+	Mode ApprovalMode `json:"mode"`
+}
+
+// ApprovalMode defines model for ApprovalMode.
+type ApprovalMode string
+
+// ApprovalPolicy workreg.approval in cfas.yaml (§5.8).
+type ApprovalPolicy struct {
+	Mode ApprovalMode `json:"mode"`
+
+	// Rule The user's rule, for the custom mode.
+	Rule *string `json:"rule,omitempty"`
 }
 
 // AuditFile defines model for AuditFile.
@@ -172,25 +199,25 @@ type Blocker struct {
 // BlockerKind defines model for Blocker.Kind.
 type BlockerKind string
 
-// ClaimRequest defines model for ClaimRequest.
+// ClaimRequest An issue, required under workreg.issues required; without one, a title.
 type ClaimRequest struct {
 	// Force Override conflicts (§5.2). Humans only.
 	Force *bool `json:"force,omitempty"`
-	Issue int   `json:"issue"`
+	Issue *int  `json:"issue,omitempty"`
 
 	// Mode Mode for the claimed globs (exclusive patterns are always exclusive).
 	Mode    *ScopeMode `json:"mode,omitempty"`
 	Paths   *[]string  `json:"paths,omitempty"`
 	Systems *[]string  `json:"systems,omitempty"`
+
+	// Title A short name for a task without an issue.
+	Title *string `json:"title,omitempty"`
 }
 
 // CommitInfo defines model for CommitInfo.
 type CommitInfo struct {
-	Notes   []string `json:"notes"`
-	Summary string   `json:"summary"`
-
-	// Type One of workreg.commit.types in cfas.yaml.
-	Type string `json:"type"`
+	// Message The commit message, committed exactly as given.
+	Message string `json:"message"`
 }
 
 // Conflict defines model for Conflict.
@@ -342,7 +369,9 @@ type ParticipantRecord struct {
 
 // Project defines model for Project.
 type Project struct {
-	Name string `json:"name"`
+	// Approval workreg.approval in cfas.yaml (§5.8).
+	Approval *ApprovalPolicy `json:"approval,omitempty"`
+	Name     string          `json:"name"`
 
 	// Repo Absolute path on the service host to the Git checkout Workreg serves.
 	Repo string `json:"repo"`
@@ -407,7 +436,10 @@ type StateChange struct {
 
 	// RetryGrant One attempt authorized by a human answering the matching budget question with the exact token retry.
 	RetryGrant *RetryGrant `json:"retryGrant,omitempty"`
-	State      TaskState   `json:"state"`
+
+	// SkipApproval Validator-only, on a pass. The agent's reason to commit without waiting for the user; the approval mode decides whether it applies (§5.8).
+	SkipApproval *string   `json:"skipApproval,omitempty"`
+	State        TaskState `json:"state"`
 
 	// TurnPublication Validator-only identity of an idempotent transition out of a test turn.
 	TurnPublication *string `json:"turnPublication,omitempty"`
@@ -422,7 +454,7 @@ type Task struct {
 	CommitInfo *CommitInfo   `json:"commitInfo,omitempty"`
 	CreatedAt  time.Time     `json:"createdAt"`
 	Id         string        `json:"id"`
-	Issue      int           `json:"issue"`
+	Issue      *int          `json:"issue,omitempty"`
 	Owner      ParticipantId `json:"owner"`
 	Project    string        `json:"project"`
 	Scope      []ScopeEntry  `json:"scope"`
@@ -431,6 +463,7 @@ type Task struct {
 
 	// TestRef The test reference attached when the task reached awaiting-approval.
 	TestRef   *string   `json:"testRef,omitempty"`
+	Title     *string   `json:"title,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
@@ -453,6 +486,12 @@ type TaskClaimedData struct {
 	Task  Task           `json:"task"`
 }
 
+// TaskCommitFailedData A commit made without waiting for the user failed; the task waits for approval.
+type TaskCommitFailedData struct {
+	Error string         `json:"error"`
+	Owner *ParticipantId `json:"owner,omitempty"`
+}
+
 // TaskFreshData defines model for TaskFreshData.
 type TaskFreshData struct {
 	Owner ParticipantId `json:"owner"`
@@ -468,8 +507,9 @@ type TaskRecoveredData struct {
 // TaskRef defines model for TaskRef.
 type TaskRef struct {
 	Id    string        `json:"id"`
-	Issue int           `json:"issue"`
+	Issue *int          `json:"issue,omitempty"`
 	Owner ParticipantId `json:"owner"`
+	Title *string       `json:"title,omitempty"`
 }
 
 // TaskRejectedData defines model for TaskRejectedData.
@@ -512,6 +552,7 @@ type TaskStateChangedData struct {
 
 	// RetryGrant One attempt authorized by a human answering the matching budget question with the exact token retry.
 	RetryGrant      *RetryGrant `json:"retryGrant,omitempty"`
+	SkipApproval    *string     `json:"skipApproval,omitempty"`
 	To              TaskState   `json:"to"`
 	TurnPublication *string     `json:"turnPublication,omitempty"`
 }
@@ -567,6 +608,17 @@ type ScopeConflict = ConflictError
 
 // StateError defines model for StateError.
 type StateError = Error
+
+// SetApprovalJSONBody defines parameters for SetApproval.
+type SetApprovalJSONBody struct {
+	Mode ApprovalMode `json:"mode"`
+}
+
+// SetApprovalParams defines parameters for SetApproval.
+type SetApprovalParams struct {
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
+}
 
 // AuditParams defines parameters for Audit.
 type AuditParams struct {
@@ -726,6 +778,9 @@ type ChangeStateParams struct {
 	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
 	XCfasParticipant Participant `json:"X-Cfas-Participant"`
 }
+
+// SetApprovalJSONRequestBody defines body for SetApproval for application/json ContentType.
+type SetApprovalJSONRequestBody SetApprovalJSONBody
 
 // CheckConflictsJSONRequestBody defines body for CheckConflicts for application/json ContentType.
 type CheckConflictsJSONRequestBody = ClaimRequest
@@ -1185,6 +1240,58 @@ func (t *Event_Data) MergeTaskFreshData(v TaskFreshData) error {
 	return err
 }
 
+// AsTaskCommitFailedData returns the union data inside the Event_Data as a TaskCommitFailedData
+func (t Event_Data) AsTaskCommitFailedData() (TaskCommitFailedData, error) {
+	var body TaskCommitFailedData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTaskCommitFailedData overwrites any union data inside the Event_Data as the provided TaskCommitFailedData
+func (t *Event_Data) FromTaskCommitFailedData(v TaskCommitFailedData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTaskCommitFailedData performs a merge with any union data inside the Event_Data, using the provided TaskCommitFailedData
+func (t *Event_Data) MergeTaskCommitFailedData(v TaskCommitFailedData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsApprovalChangedData returns the union data inside the Event_Data as a ApprovalChangedData
+func (t Event_Data) AsApprovalChangedData() (ApprovalChangedData, error) {
+	var body ApprovalChangedData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromApprovalChangedData overwrites any union data inside the Event_Data as the provided ApprovalChangedData
+func (t *Event_Data) FromApprovalChangedData(v ApprovalChangedData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeApprovalChangedData performs a merge with any union data inside the Event_Data, using the provided ApprovalChangedData
+func (t *Event_Data) MergeApprovalChangedData(v ApprovalChangedData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t Event_Data) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -1268,6 +1375,11 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 
 // The interface specification for the client above.
 type ClientInterface interface {
+	// SetApprovalWithBody request with any body
+	SetApprovalWithBody(ctx context.Context, params *SetApprovalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SetApproval(ctx context.Context, params *SetApprovalParams, body SetApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// Audit request
 	Audit(ctx context.Context, params *AuditParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -1385,6 +1497,30 @@ type ClientInterface interface {
 
 	// WaitForTask request
 	WaitForTask(ctx context.Context, id TaskId, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+func (c *Client) SetApprovalWithBody(ctx context.Context, params *SetApprovalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetApprovalRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetApproval(ctx context.Context, params *SetApprovalParams, body SetApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetApprovalRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 func (c *Client) Audit(ctx context.Context, params *AuditParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1913,6 +2049,59 @@ func (c *Client) WaitForTask(ctx context.Context, id TaskId, reqEditors ...Reque
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewSetApprovalRequest calls the generic SetApproval builder with application/json body
+func NewSetApprovalRequest(server string, params *SetApprovalParams, body SetApprovalJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetApprovalRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSetApprovalRequestWithBody generates requests for SetApproval with any type of body
+func NewSetApprovalRequestWithBody(server string, params *SetApprovalParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/approval")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Cfas-Participant", headerParam0)
+
+	}
+
+	return req, nil
 }
 
 // NewAuditRequest generates requests for Audit
@@ -3393,6 +3582,11 @@ func WithBaseURL(baseURL string) ClientOption {
 
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
+	// SetApprovalWithBodyWithResponse request with any body
+	SetApprovalWithBodyWithResponse(ctx context.Context, params *SetApprovalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetApprovalResponse, error)
+
+	SetApprovalWithResponse(ctx context.Context, params *SetApprovalParams, body SetApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*SetApprovalResponse, error)
+
 	// AuditWithResponse request
 	AuditWithResponse(ctx context.Context, params *AuditParams, reqEditors ...RequestEditorFn) (*AuditResponse, error)
 
@@ -3510,6 +3704,29 @@ type ClientWithResponsesInterface interface {
 
 	// WaitForTaskWithResponse request
 	WaitForTaskWithResponse(ctx context.Context, id TaskId, reqEditors ...RequestEditorFn) (*WaitForTaskResponse, error)
+}
+
+type SetApprovalResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Project
+	JSON400      *BadRequest
+}
+
+// Status returns HTTPResponse.Status
+func (r SetApprovalResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetApprovalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
 }
 
 type AuditResponse struct {
@@ -4235,6 +4452,23 @@ func (r WaitForTaskResponse) StatusCode() int {
 	return 0
 }
 
+// SetApprovalWithBodyWithResponse request with arbitrary body returning *SetApprovalResponse
+func (c *ClientWithResponses) SetApprovalWithBodyWithResponse(ctx context.Context, params *SetApprovalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetApprovalResponse, error) {
+	rsp, err := c.SetApprovalWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetApprovalResponse(rsp)
+}
+
+func (c *ClientWithResponses) SetApprovalWithResponse(ctx context.Context, params *SetApprovalParams, body SetApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*SetApprovalResponse, error) {
+	rsp, err := c.SetApproval(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetApprovalResponse(rsp)
+}
+
 // AuditWithResponse request returning *AuditResponse
 func (c *ClientWithResponses) AuditWithResponse(ctx context.Context, params *AuditParams, reqEditors ...RequestEditorFn) (*AuditResponse, error) {
 	rsp, err := c.Audit(ctx, params, reqEditors...)
@@ -4615,6 +4849,39 @@ func (c *ClientWithResponses) WaitForTaskWithResponse(ctx context.Context, id Ta
 		return nil, err
 	}
 	return ParseWaitForTaskResponse(rsp)
+}
+
+// ParseSetApprovalResponse parses an HTTP response from a SetApprovalWithResponse call
+func ParseSetApprovalResponse(rsp *http.Response) (*SetApprovalResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetApprovalResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Project
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseAuditResponse parses an HTTP response from a AuditWithResponse call
@@ -5789,6 +6056,9 @@ func ParseWaitForTaskResponse(rsp *http.Response) (*WaitForTaskResponse, error) 
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// Switch the approval mode (§5.8); custom needs a rule in cfas.yaml.
+	// (PUT /approval)
+	SetApproval(w http.ResponseWriter, r *http.Request, params SetApprovalParams)
 	// Match changed files from git status against active scopes (§5.2).
 	// (GET /audit)
 	Audit(w http.ResponseWriter, r *http.Request, params AuditParams)
@@ -5840,7 +6110,7 @@ type ServerInterface interface {
 	// List tasks.
 	// (GET /tasks)
 	ListTasks(w http.ResponseWriter, r *http.Request, params ListTasksParams)
-	// Claim an issue with a scope (atomic).
+	// Claim a task with a scope (atomic).
 	// (POST /tasks)
 	ClaimTask(w http.ResponseWriter, r *http.Request, params ClaimTaskParams)
 	// Get one task.
@@ -5855,7 +6125,7 @@ type ServerInterface interface {
 	// Block the task with a reason or a question (§5.10).
 	// (POST /tasks/{id}/blocker)
 	Block(w http.ResponseWriter, r *http.Request, id TaskId, params BlockParams)
-	// Set the commit type, summary and notes; runs the scope audit.
+	// Set the commit message; runs the scope audit.
 	// (PUT /tasks/{id}/commit-info)
 	DescribeTask(w http.ResponseWriter, r *http.Request, id TaskId, params DescribeTaskParams)
 	// All events of one task, oldest first.
@@ -5889,6 +6159,50 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// SetApproval operation middleware
+func (siw *ServerInterfaceWrapper) SetApproval(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetApprovalParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Cfas-Participant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Cfas-Participant")]; found {
+		var XCfasParticipant Participant
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Cfas-Participant", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Cfas-Participant", valueList[0], &XCfasParticipant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Cfas-Participant", Err: err})
+			return
+		}
+
+		params.XCfasParticipant = XCfasParticipant
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Cfas-Participant is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Cfas-Participant", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetApproval(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // Audit operation middleware
 func (siw *ServerInterfaceWrapper) Audit(w http.ResponseWriter, r *http.Request) {
@@ -7113,6 +7427,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc("PUT "+options.BaseURL+"/approval", wrapper.SetApproval)
 	m.HandleFunc("GET "+options.BaseURL+"/audit", wrapper.Audit)
 	m.HandleFunc("POST "+options.BaseURL+"/conflicts/check", wrapper.CheckConflicts)
 	m.HandleFunc("POST "+options.BaseURL+"/edits", wrapper.RecordEdit)
@@ -7158,6 +7473,33 @@ type NotRegisteredJSONResponse Error
 type ScopeConflictJSONResponse ConflictError
 
 type StateErrorJSONResponse Error
+
+type SetApprovalRequestObject struct {
+	Params SetApprovalParams
+	Body   *SetApprovalJSONRequestBody
+}
+
+type SetApprovalResponseObject interface {
+	VisitSetApprovalResponse(w http.ResponseWriter) error
+}
+
+type SetApproval200JSONResponse Project
+
+func (response SetApproval200JSONResponse) VisitSetApprovalResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+
+	return json.NewEncoder(w).Encode(response)
+}
+
+type SetApproval400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetApproval400JSONResponse) VisitSetApprovalResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+
+	return json.NewEncoder(w).Encode(response)
+}
 
 type AuditRequestObject struct {
 	Params AuditParams
@@ -8252,6 +8594,9 @@ func (response WaitForTask404JSONResponse) VisitWaitForTaskResponse(w http.Respo
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// Switch the approval mode (§5.8); custom needs a rule in cfas.yaml.
+	// (PUT /approval)
+	SetApproval(ctx context.Context, request SetApprovalRequestObject) (SetApprovalResponseObject, error)
 	// Match changed files from git status against active scopes (§5.2).
 	// (GET /audit)
 	Audit(ctx context.Context, request AuditRequestObject) (AuditResponseObject, error)
@@ -8303,7 +8648,7 @@ type StrictServerInterface interface {
 	// List tasks.
 	// (GET /tasks)
 	ListTasks(ctx context.Context, request ListTasksRequestObject) (ListTasksResponseObject, error)
-	// Claim an issue with a scope (atomic).
+	// Claim a task with a scope (atomic).
 	// (POST /tasks)
 	ClaimTask(ctx context.Context, request ClaimTaskRequestObject) (ClaimTaskResponseObject, error)
 	// Get one task.
@@ -8318,7 +8663,7 @@ type StrictServerInterface interface {
 	// Block the task with a reason or a question (§5.10).
 	// (POST /tasks/{id}/blocker)
 	Block(ctx context.Context, request BlockRequestObject) (BlockResponseObject, error)
-	// Set the commit type, summary and notes; runs the scope audit.
+	// Set the commit message; runs the scope audit.
 	// (PUT /tasks/{id}/commit-info)
 	DescribeTask(ctx context.Context, request DescribeTaskRequestObject) (DescribeTaskResponseObject, error)
 	// All events of one task, oldest first.
@@ -8371,6 +8716,39 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// SetApproval operation middleware
+func (sh *strictHandler) SetApproval(w http.ResponseWriter, r *http.Request, params SetApprovalParams) {
+	var request SetApprovalRequestObject
+
+	request.Params = params
+
+	var body SetApprovalJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetApproval(ctx, request.(SetApprovalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetApproval")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetApprovalResponseObject); ok {
+		if err := validResponse.VisitSetApprovalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // Audit operation middleware

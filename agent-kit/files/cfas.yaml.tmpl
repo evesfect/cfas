@@ -5,13 +5,15 @@ workreg:
     # combat: ["Assets/Game/Combat/**"]
     # ui:     ["Assets/Game/UI/**"]
   exclusive: ["**/*.unity", "**/*.prefab", "**/*.asset", "ProjectSettings/**", "Packages/manifest.json"]
-  commit: { types: [feat, fix, refactor, perf, test, art, chore, docs] }
+  issues: required             # required | optional: a task without an issue gets a title instead
+  approval: manual             # manual | balanced | auto, or { mode: custom, rule: "..." }
   staleAfterHours: 6
   notifyCommand: ""
 validator:
   engine: unity                # unity | fake
   roots: [Assets, Packages, ProjectSettings]
   priority: agents
+  testing: strict              # strict | balanced, or { mode: custom, rule: "..." }
   noticeSeconds: 10
   round:   { attentionAfterMinutes: 45 }
   turn:    { maxMinutes: 20 }

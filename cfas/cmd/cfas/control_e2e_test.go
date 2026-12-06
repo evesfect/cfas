@@ -194,13 +194,13 @@ func TestHumanCommandsAgainstTheServices(t *testing.T) {
 		t.Fatalf("register: %v", err)
 	}
 	agent := reg.JSON201.Id
-	claim, err := wr.ClaimTaskWithResponse(ctx, &workreg.ClaimTaskParams{XCfasParticipant: workreg.Participant(agent)}, workreg.ClaimRequest{Issue: 7, Systems: &[]string{"ui"}})
+	claim, err := wr.ClaimTaskWithResponse(ctx, &workreg.ClaimTaskParams{XCfasParticipant: workreg.Participant(agent)}, workreg.ClaimRequest{Issue: ptr(7), Systems: &[]string{"ui"}})
 	if err != nil || claim.JSON201 == nil {
 		t.Fatalf("claim: %v", err)
 	}
 	task := claim.JSON201.Id
 	wr.DescribeTaskWithResponse(ctx, task, &workreg.DescribeTaskParams{XCfasParticipant: workreg.Participant(agent)},
-		workreg.CommitInfo{Type: "feat", Summary: "Add the pause menu", Notes: []string{"- opens on Escape"}})
+		workreg.CommitInfo{Message: "feat: Add the pause menu"})
 	if err := os.MkdirAll(filepath.Join(repo, "Assets", "Game", "UI"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,7 @@ func TestMonitorClick(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m := newMonitor(tc.view, false, nil)
+			m := newMonitor(tc.view, nil)
 			m.w, m.h, m.picker = tc.w, tc.h, tc.picker
 			v := m.View()
 			if v.MouseMode != tea.MouseModeCellMotion || v.OnMouse == nil {
@@ -61,7 +61,7 @@ func TestMonitorUsesTerminalBackground(t *testing.T) {
 	for _, view := range []string{"overview", "timeline", "help"} {
 		t.Run(view, func(t *testing.T) {
 			t.Parallel()
-			m := newMonitor(view, false, nil)
+			m := newMonitor(view, nil)
 			now := time.Now()
 			m.snapshot = Snapshot{Now: now, Timeline: []Lane{{Name: "Round", Spans: []Span{{Start: now.Add(-time.Minute), Label: "Compile", Kind: "build"}}}}}
 			for _, picker := range []bool{false, true} {

@@ -61,6 +61,12 @@ func fakeControl(t *testing.T) (url string, requests *[]string) {
 	mux.HandleFunc("PUT /priority", func(w http.ResponseWriter, r *http.Request) {
 		record(w, r, "priority", `{"lock":"idle","priority":"user","editor":{"reachable":true},"round":`+round+`}`)
 	})
+	mux.HandleFunc("PUT /approval", func(w http.ResponseWriter, r *http.Request) {
+		record(w, r, "approval", `{"name":"game","repo":"/game","approval":{"mode":"auto"}}`)
+	})
+	mux.HandleFunc("PUT /testing", func(w http.ResponseWriter, r *http.Request) {
+		record(w, r, "testing", `{"lock":"idle","priority":"agents","editor":{"reachable":true},"testing":{"mode":"balanced"}}`)
+	})
 	mux.HandleFunc("POST /rounds/current/run", func(w http.ResponseWriter, r *http.Request) { record(w, r, "run", round) })
 	mux.HandleFunc("POST /rounds/current/abort", func(w http.ResponseWriter, r *http.Request) { record(w, r, "abort", round) })
 	mux.HandleFunc("POST /turns/current/end", func(w http.ResponseWriter, r *http.Request) { record(w, r, "end turn", "") })
@@ -82,6 +88,11 @@ func TestHumanCommands(t *testing.T) {
 	}{
 		{"priority user", []string{"priority", "user"}, 0, "Priority: user", `priority {"priority":"user"} as human:eve`},
 		{"an unknown priority", []string{"priority", "me"}, 1, "", ""},
+		{"approval auto", []string{"approval", "auto"}, 0, "Approval: auto", `approval {"mode":"auto"} as human:eve`},
+		{"an unknown approval mode", []string{"approval", "sometimes"}, 1, "", ""},
+		{"testing balanced", []string{"testing", "balanced"}, 0, "Testing: balanced", `testing {"mode":"balanced"} as human:eve`},
+		{"an unknown testing mode", []string{"testing", "never"}, 1, "", ""},
+		{"an agent may not set the testing mode", []string{"testing", "--as", "claude:1", "strict"}, 2, "", `testing {"mode":"strict"} as claude:1`},
 		{"run now", []string{"round", "run"}, 0, "Round 4", "run as human:eve"},
 		{"abort", []string{"round", "abort"}, 0, "Round 4 stops at the next safe boundary. Its unfinished work waits until you run a round.", `abort {"now":false} as human:eve`},
 		{"emergency stop", []string{"round", "abort", "--now"}, 0, "Emergency stop: round 4 stops now. Its unfinished work waits until you run a round.", `abort {"now":true} as human:eve`},

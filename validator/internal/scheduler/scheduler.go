@@ -63,6 +63,8 @@ type Settings struct {
 	// MaxFailures is the retry budget per task (§5.9).
 	MaxFailures int
 	Priority    api.Priority
+	// Testing says whether a task may pass without an Editor turn (§5.6).
+	Testing api.TestingPolicy
 }
 
 // Round is a round as the store keeps it.
@@ -97,13 +99,17 @@ type Round struct {
 	EditorProblem api.EditorAttentionDataKind `json:"editorProblem,omitempty"`
 }
 
-// Member is a task in a round. ReadyAt and Setup are fixed when the round compiles.
+// Member is a task in a round. ReadyAt, Setup, NoTurn and SkipApproval are fixed
+// when the round compiles.
 type Member struct {
 	Task         string             `json:"task"`
-	Issue        int                `json:"issue"`
+	Issue        *int               `json:"issue,omitempty"`
+	Title        *string            `json:"title,omitempty"`
 	Owner        string             `json:"owner"`
 	ReadyAt      *time.Time         `json:"readyAt,omitempty"`
 	Setup        *api.SetupScript   `json:"setup,omitempty"`
+	NoTurn       string             `json:"noTurn,omitempty"`
+	SkipApproval string             `json:"skipApproval,omitempty"`
 	SetupStarted bool               `json:"setupStarted,omitempty"`
 	SetupDone    bool               `json:"setupDone,omitempty"`
 	Outcome      *api.MemberOutcome `json:"outcome,omitempty"`
@@ -119,6 +125,7 @@ type Turn struct {
 	Passed            bool                  `json:"passed,omitempty"`
 	Report            string                `json:"report,omitempty"`
 	Evidence          []string              `json:"evidence,omitempty"`
+	SkipApproval      string                `json:"skipApproval,omitempty"`
 	Applied           bool                  `json:"applied,omitempty"`
 	LegacyPublication bool                  `json:"legacyPublication,omitempty"`
 	// EngineState is what the engine restores after the turn (engine.BeginTurn).
@@ -126,10 +133,14 @@ type Turn struct {
 }
 
 // Readiness is a task that declared ready and has not been compiled in a round since.
+// NoTurn is why it passes without an Editor turn; SkipApproval is the agent's reason
+// to commit such a pass without waiting for the user.
 type Readiness struct {
-	Task  string           `json:"task"`
-	At    time.Time        `json:"at"`
-	Setup *api.SetupScript `json:"setup,omitempty"`
+	Task         string           `json:"task"`
+	At           time.Time        `json:"at"`
+	Setup        *api.SetupScript `json:"setup,omitempty"`
+	NoTurn       string           `json:"noTurn,omitempty"`
+	SkipApproval string           `json:"skipApproval,omitempty"`
 }
 
 // Scheduler runs rounds and serves the validator API.
@@ -207,6 +218,11 @@ func New(ctx context.Context, s *store.Store, repo, workregURL string, eng engin
 		return nil, err
 	} else if p != "" {
 		sc.priority = api.Priority(p)
+	}
+	if m, err := s.Setting(ctx, "testing"); err != nil {
+		return nil, err
+	} else if m != "" && (m != string(api.Custom) || deref(sc.set.Testing.Rule) != "") { // a rule removed from cfas.yaml ends custom
+		sc.set.Testing.Mode = api.TestingMode(m)
 	}
 	if v, err := s.Setting(ctx, runRequiredKey); err != nil {
 		return nil, err
@@ -446,7 +462,7 @@ func (s *Scheduler) open(ctx context.Context, tasks map[string]workreg.Task) err
 	for _, t := range tasks {
 		eligible := t.State == workreg.TaskStateImplementing || t.State == workreg.TaskStateBlocked || t.State == workreg.TaskStateFailed
 		if t.State == workreg.TaskStateAwaitingTest || eligible && touching[t.Id] {
-			r.Members = append(r.Members, Member{Task: t.Id, Issue: t.Issue, Owner: t.Owner})
+			r.Members = append(r.Members, Member{Task: t.Id, Issue: t.Issue, Title: t.Title, Owner: t.Owner})
 		}
 	}
 	slices.SortFunc(r.Members, func(a, b Member) int { return cmp.Compare(taskNumber(a.Task), taskNumber(b.Task)) })
@@ -468,7 +484,7 @@ func (s *Scheduler) touchingRoots(ctx context.Context) (map[string]bool, error) 
 		paths[i] = strings.TrimSuffix(root, "/") + "/**"
 	}
 	mode := workreg.Write
-	r, err := s.wr.CheckConflictsWithResponse(ctx, workreg.ClaimRequest{Issue: 1, Paths: &paths, Mode: &mode})
+	r, err := s.wr.CheckConflictsWithResponse(ctx, workreg.ClaimRequest{Paths: &paths, Mode: &mode})
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +654,8 @@ func (s *Scheduler) admitCompile(ctx context.Context, r *Round) error {
 	updated.Members = slices.Clone(r.Members)
 	for i, m := range updated.Members {
 		if rd, ok := s.ready[m.Task]; ok {
-			updated.Members[i].ReadyAt, updated.Members[i].Setup = &rd.At, rd.Setup
+			m := &updated.Members[i]
+			m.ReadyAt, m.Setup, m.NoTurn, m.SkipApproval = &rd.At, rd.Setup, rd.NoTurn, rd.SkipApproval
 		}
 	}
 	if err := s.save(ctx, &updated, func(tx *store.Tx) error {
@@ -970,6 +987,9 @@ func (s *Scheduler) setup(ctx context.Context, r *Round) error {
 	if err := s.liftHold(ctx, r); err != nil {
 		return err
 	}
+	if err := s.passWithoutTurns(ctx, r); err != nil {
+		return err
+	}
 	r.Queue = []string{}
 	for _, i := range order {
 		if r.Members[i].Outcome == nil {
@@ -979,11 +999,50 @@ func (s *Scheduler) setup(ctx context.Context, r *Round) error {
 	return s.moveTo(ctx, r, api.Turns, nil)
 }
 
-// applyFailures publishes recorded compile and setup failures to workreg.
+// passWithoutTurns records a pass for each member that compiled and ran its setup
+// and declared ready without an Editor turn (§5.6), then publishes it to workreg.
+func (s *Scheduler) passWithoutTurns(ctx context.Context, r *Round) error {
+	updated := *r
+	updated.Members = slices.Clone(r.Members)
+	var passed []Member
+	for i := range updated.Members {
+		if m := &updated.Members[i]; m.Outcome == nil && m.NoTurn != "" {
+			m.Outcome = ptr(api.MemberOutcomePassed)
+			passed = append(passed, *m)
+		}
+	}
+	if len(passed) > 0 {
+		if err := s.save(ctx, &updated, func(tx *store.Tx) error {
+			for _, m := range passed {
+				result := api.TaskResult{Task: m.Task, Round: &r.ID, CompileErrors: []api.CompileError{}, NoTurn: &m.NoTurn, TestRef: ptr(testRef(r.ID))}
+				if err := tx.Put(store.Results, m.Task, result); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		*r = updated
+	}
+	return s.applyFailures(ctx, r)
+}
+
+// applyFailures publishes recorded compile and setup failures, and passes without a
+// turn, to workreg.
 func (s *Scheduler) applyFailures(ctx context.Context, r *Round) error {
 	var counts map[string]int
 	for _, m := range r.Members {
 		if m.Outcome == nil || s.states[m.Task] != workreg.TaskStateAwaitingTest {
+			continue
+		}
+		if *m.Outcome == api.MemberOutcomePassed {
+			id := strconv.Itoa(r.ID) + ":" + m.Task
+			change := workreg.StateChange{State: workreg.TaskStateAwaitingApproval, Ref: ptr(testRef(r.ID)), TurnPublication: &id,
+				Note: ptr("Passed without an Editor turn: " + m.NoTurn), SkipApproval: optional(m.SkipApproval)}
+			if err := s.publish(ctx, m.Task, change); err != nil {
+				return err
+			}
 			continue
 		}
 		if counts == nil {
@@ -997,16 +1056,23 @@ func (s *Scheduler) applyFailures(ctx context.Context, r *Round) error {
 		if *m.Outcome == api.MemberOutcomeSetupFailed {
 			note = fmt.Sprintf("Round %d: your setup script failed. Run `validator result %s`.", r.ID, m.Task)
 		}
-		change := s.failedState(note, counts[m.Task])
-		resp, err := s.wr.ChangeStateWithResponse(ctx, m.Task, &workreg.ChangeStateParams{XCfasParticipant: self}, change)
-		if err != nil {
+		if err := s.publish(ctx, m.Task, s.failedState(note, counts[m.Task])); err != nil {
 			return err
 		}
-		if resp.JSON200 != nil {
-			s.states[m.Task] = resp.JSON200.State
-		} else if resp.StatusCode() != http.StatusConflict {
-			return fmt.Errorf("publish failure for %s: %s %s", m.Task, resp.Status(), resp.Body)
-		}
+	}
+	return nil
+}
+
+// publish moves a member's task in workreg; a conflict means it moved on already.
+func (s *Scheduler) publish(ctx context.Context, task string, change workreg.StateChange) error {
+	resp, err := s.wr.ChangeStateWithResponse(ctx, task, &workreg.ChangeStateParams{XCfasParticipant: self}, change)
+	if err != nil {
+		return err
+	}
+	if resp.JSON200 != nil {
+		s.states[task] = resp.JSON200.State
+	} else if resp.StatusCode() != http.StatusConflict {
+		return fmt.Errorf("publish outcome for %s: %s %s", task, resp.Status(), resp.Body)
 	}
 	return nil
 }
@@ -1150,7 +1216,7 @@ func (s *Scheduler) applyTurn(ctx context.Context, r *Round) error {
 		change.State = workreg.TaskStateAwaitingTest
 		change.Note = ptr("An emergency stop ended the turn; the task is tested in a later round.")
 	case t.Passed:
-		change.State, change.Ref = workreg.TaskStateAwaitingApproval, ptr(testRef(r.ID))
+		change.State, change.Ref, change.SkipApproval = workreg.TaskStateAwaitingApproval, ptr(testRef(r.ID)), optional(t.SkipApproval)
 	default:
 		counts, err := s.failures(ctx)
 		if err != nil {
@@ -1241,7 +1307,7 @@ func (s *Scheduler) abort(ctx context.Context, r *Round) error {
 		if _, ok := s.ready[m.Task]; ok || m.Outcome != nil || m.ReadyAt == nil || s.states[m.Task] != workreg.TaskStateAwaitingTest {
 			continue
 		}
-		kept = append(kept, Readiness{Task: m.Task, At: *m.ReadyAt, Setup: m.Setup})
+		kept = append(kept, Readiness{Task: m.Task, At: *m.ReadyAt, Setup: m.Setup, NoTurn: m.NoTurn, SkipApproval: m.SkipApproval})
 	}
 	now := s.clock.Now()
 	updated := *r

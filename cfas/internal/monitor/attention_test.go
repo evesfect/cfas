@@ -22,9 +22,9 @@ func TestOverviewShowsReasonForTheAffectedTask(t *testing.T) {
 				{Id: "T1", Owner: "claude:1", State: workreg.TaskStateImplementing},
 				{Id: "T2", Owner: "claude:1", State: workreg.TaskStateImplementing, Stale: true},
 			})
-			m := newMonitor("overview", true, nil)
+			m := newMonitor("overview", nil)
 			m.w, m.snapshot = row.width, Snapshot{Agents: agents}
-			x := m.View().Content
+			x := plain(m)
 			if !strings.Contains(x, "Stale claim: T2") {
 				t.Fatalf("attention reason missing from overview:\n%s", x)
 			}

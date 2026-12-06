@@ -38,12 +38,12 @@ commands:
   serve [--repo dir] [--data dir] [--addr host:port]
   list [--active] [--mine]
   show <task>
-  claim --issue N [--systems a,b] [--paths p,q] [--mode write|exclusive|read] [--force]
+  claim --issue N | --title words [--systems a,b] [--paths p,q] [--mode write|exclusive|read] [--force]
   conflicts [--systems a,b] [--paths p,q] [--mode write|exclusive|read]
   scope add <task> [--systems a,b] [--paths p,q] [--mode write|exclusive|read] [--force]
   scope remove <task> <glob>...
   status <task> <state> [--note text] [--ref text]
-  describe <task> --type type --summary text --notes "- line\n- line"
+  describe <task> --message text
   wait <task>
   blocker <task> --reason text | --question text
   unblock <task> [--answer text]
@@ -218,7 +218,7 @@ func (c cli) printJSON(body []byte) {
 }
 
 func (c cli) printTask(t api.Task) {
-	fmt.Fprintf(c.stdout, "%s  #%d  %s  %s\n", t.Id, t.Issue, t.State, t.Owner)
+	fmt.Fprintf(c.stdout, "%s  %s  %s  %s\n", t.Id, label(t.Issue, t.Title), t.State, t.Owner)
 	for _, s := range t.Scope {
 		fmt.Fprintf(c.stdout, "    %-9s %s\n", s.Mode, s.Glob)
 	}
@@ -244,7 +244,7 @@ func (c cli) printAudit(r api.AuditReport) {
 
 func (c cli) printConflicts(conflicts []api.Conflict) {
 	for _, x := range conflicts {
-		fmt.Fprintf(c.stdout, "%s overlaps %s of %s (#%d, %s)\n", x.Glob, x.OtherGlob, x.Task.Id, x.Task.Issue, x.Task.Owner)
+		fmt.Fprintf(c.stdout, "%s overlaps %s of %s (%s, %s)\n", x.Glob, x.OtherGlob, x.Task.Id, label(x.Task.Issue, x.Task.Title), x.Task.Owner)
 	}
 }
 
@@ -308,17 +308,19 @@ func (f *scopeFlags) define(fs *flag.FlagSet, force bool) {
 func (c cli) claim(args []string) int {
 	var (
 		issue int
+		title string
 		f     scopeFlags
 	)
 	if !c.flags("claim", args, func(fs *flag.FlagSet) {
-		fs.IntVar(&issue, "issue", 0, "GitHub issue number")
+		fs.IntVar(&issue, "issue", 0, "issue number")
+		fs.StringVar(&title, "title", "", "a short name for a task without an issue")
 		f.define(fs, true)
 	}) {
 		return 1
 	}
 	m := api.ScopeMode(f.mode)
 	r, err := c.client.ClaimTaskWithResponse(c.ctx, &api.ClaimTaskParams{XCfasParticipant: c.as},
-		api.ClaimTaskJSONRequestBody{Issue: issue, Systems: split(f.systems), Paths: split(f.paths), Mode: &m, Force: &f.force})
+		api.ClaimTaskJSONRequestBody{Issue: positive(issue), Title: &title, Systems: split(f.systems), Paths: split(f.paths), Mode: &m, Force: &f.force})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -326,7 +328,40 @@ func (c cli) claim(args []string) int {
 		c.printConflicts(r.JSON409.Conflicts)
 		return 2
 	}
-	return c.result(r.StatusCode(), r.Body, func() { c.printTask(*r.JSON201) })
+	return c.result(r.StatusCode(), r.Body, func() {
+		c.printTask(*r.JSON201)
+		c.printApproval()
+	})
+}
+
+// printApproval tells the agent the project's approval mode, read from workreg, so
+// it follows the cfas.yaml the services run with (§5.1 step 2).
+func (c cli) printApproval() {
+	r, err := c.client.ListProjectsWithResponse(c.ctx)
+	if err != nil || r.JSON200 == nil || len(*r.JSON200) == 0 || (*r.JSON200)[0].Approval == nil {
+		return
+	}
+	a := (*r.JSON200)[0].Approval
+	fmt.Fprintf(c.stdout, "approval: %s", a.Mode)
+	if a.Rule != nil {
+		fmt.Fprintf(c.stdout, ": %s", *a.Rule)
+	}
+	fmt.Fprintln(c.stdout, "\n`validator status` shows the testing mode.")
+}
+
+func positive(n int) *int {
+	if n < 1 {
+		return nil
+	}
+	return &n
+}
+
+// label names a task by its issue, or by its title when it has none.
+func label(issue *int, title *string) string {
+	if issue != nil {
+		return fmt.Sprintf("#%d", *issue)
+	}
+	return deref(title)
 }
 
 // conflicts is a dry run of a claim: exit 2 when the scope would conflict.
@@ -337,7 +372,7 @@ func (c cli) conflicts(args []string) int {
 	}
 	m := api.ScopeMode(f.mode)
 	r, err := c.client.CheckConflictsWithResponse(c.ctx, api.CheckConflictsJSONRequestBody{
-		Issue: 1, Systems: split(f.systems), Paths: split(f.paths), Mode: &m}) // the dry run ignores the issue
+		Systems: split(f.systems), Paths: split(f.paths), Mode: &m})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -407,16 +442,14 @@ func (c cli) describe(args []string) int {
 	if len(args) < 1 {
 		return c.usageError()
 	}
-	var typ, summary, notes string
+	var message string
 	if !c.flags("describe", args[1:], func(fs *flag.FlagSet) {
-		fs.StringVar(&typ, "type", "", "commit type, e.g. feat")
-		fs.StringVar(&summary, "summary", "", "imperative summary, at most 72 characters")
-		fs.StringVar(&notes, "notes", "", `1–5 note lines, separated by newlines or \n`)
+		fs.StringVar(&message, "message", "", "the commit message, committed exactly as written")
 	}) {
 		return 1
 	}
 	r, err := c.client.DescribeTaskWithResponse(c.ctx, args[0], &api.DescribeTaskParams{XCfasParticipant: c.as},
-		api.DescribeTaskJSONRequestBody{Type: typ, Summary: summary, Notes: splitNotes(notes)})
+		api.DescribeTaskJSONRequestBody{Message: message})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -424,18 +457,6 @@ func (c cli) describe(args []string) int {
 		c.printTask(r.JSON200.Task)
 		c.printAudit(r.JSON200.Audit)
 	})
-}
-
-// splitNotes turns --notes into note lines. It accepts real newlines and the literal
-// two characters \n, as written in a shell argument, and drops a leading "- ".
-func splitNotes(s string) []string {
-	notes := []string{}
-	for _, line := range strings.Split(strings.ReplaceAll(s, `\n`, "\n"), "\n") {
-		if line = strings.TrimPrefix(strings.TrimSpace(line), "- "); line != "" {
-			notes = append(notes, line)
-		}
-	}
-	return notes
 }
 
 // wait long-polls until the task needs its agent, reconnecting after errors, and prints
@@ -556,7 +577,7 @@ func (c cli) owner(args []string) int {
 	}
 	return c.result(r.StatusCode(), r.Body, func() {
 		if o := r.JSON200.Owner; o != nil {
-			fmt.Fprintf(c.stdout, "%s  #%d  %s\n", o.Id, o.Issue, o.Owner)
+			fmt.Fprintf(c.stdout, "%s  %s  %s\n", o.Id, label(o.Issue, o.Title), o.Owner)
 		} else {
 			fmt.Fprintln(c.stdout, "-")
 		}

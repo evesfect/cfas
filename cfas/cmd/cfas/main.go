@@ -34,7 +34,7 @@ commands:
   down                                  stop them
   restart [--repo <folder>]             restart CFAS for the running repository
   status                                show the repository and each service's health
-  tui [--view <view>] [--no-color]      open the monitor; engine controls for humans
+  tui [--view <view>]                   open the monitor; engine controls for humans
   init                                  set up CFAS in the current Git repository: cfas.yaml, agent
                                         instructions, skills, /approve and /reject, hooks
   hook claude|codex <event>             run by the hooks cfas init installs
@@ -42,6 +42,8 @@ commands:
 engine controls and task decisions, as the user:
   priority agents|user                  agents: rounds start after the notice;
                                         user: no round runs until you run it
+  approval manual|balanced|auto|custom  who decides that a passed task is committed
+  testing strict|balanced|custom        whether every task gets an Editor test turn
   round run                             run the round whose barrier is met now
   round abort [--now]                   abort the round at the next safe boundary;
                                         --now is the emergency stop
@@ -92,6 +94,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	switch cmd, args := args[0], args[1:]; cmd {
 	case "priority", "round", "turn":
 		return c.engine(cmd, args)
+	case "approval", "testing":
+		return c.mode(cmd, args)
 	case "approve", "reject", "answer":
 		return c.decide(cmd, args)
 	case "review":

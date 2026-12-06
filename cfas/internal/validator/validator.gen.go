@@ -51,6 +51,7 @@ const (
 	EventTypeSetupFailed         EventType = "setup.failed"
 	EventTypeSetupStarted        EventType = "setup.started"
 	EventTypeSetupSucceeded      EventType = "setup.succeeded"
+	EventTypeTestingChanged      EventType = "testing.changed"
 	EventTypeTurnEnded           EventType = "turn.ended"
 	EventTypeTurnOwnershipEnded  EventType = "turn.ownership_ended"
 	EventTypeTurnStarted         EventType = "turn.started"
@@ -81,6 +82,13 @@ const (
 	Setup      RoundState = "setup"
 	Turns      RoundState = "turns"
 	WaitingRun RoundState = "waiting-run"
+)
+
+// Defines values for TestingMode.
+const (
+	Balanced TestingMode = "balanced"
+	Custom   TestingMode = "custom"
+	Strict   TestingMode = "strict"
 )
 
 // Defines values for TurnEndedDataEndedBy.
@@ -183,12 +191,16 @@ type EventType string
 
 // Member defines model for Member.
 type Member struct {
-	Issue   int            `json:"issue"`
+	Issue *int `json:"issue,omitempty"`
+
+	// NoTurn Why the member passes without an Editor turn.
+	NoTurn  *string        `json:"noTurn,omitempty"`
 	Outcome *MemberOutcome `json:"outcome,omitempty"`
 	Owner   ParticipantId  `json:"owner"`
 	Ready   bool           `json:"ready"`
 	ReadyAt *time.Time     `json:"readyAt,omitempty"`
 	Task    string         `json:"task"`
+	Title   *string        `json:"title,omitempty"`
 }
 
 // MemberOutcome defines model for MemberOutcome.
@@ -207,9 +219,15 @@ type PriorityChangedData struct {
 
 // ReadyRequest defines model for ReadyRequest.
 type ReadyRequest struct {
+	// NoTurn Pass after compile and setup without an Editor turn, with the reason. Refused under testing strict (§5.6).
+	NoTurn *string `json:"noTurn,omitempty"`
+
 	// Reason Required once the retry budget is used up (§5.9).
 	Reason *string      `json:"reason,omitempty"`
 	Setup  *SetupScript `json:"setup,omitempty"`
+
+	// SkipApproval With noTurn, the agent's reason to commit without waiting for the user (§5.8).
+	SkipApproval *string `json:"skipApproval,omitempty"`
 }
 
 // Round defines model for Round.
@@ -308,6 +326,9 @@ type Status struct {
 	// Repo Absolute path on the service host to the Git checkout Validator serves.
 	Repo  string `json:"repo"`
 	Round *Round `json:"round,omitempty"`
+
+	// Testing validator.testing in cfas.yaml (§5.6).
+	Testing TestingPolicy `json:"testing"`
 }
 
 // TaskResult defines model for TaskResult.
@@ -315,17 +336,36 @@ type TaskResult struct {
 	CompileErrors []CompileError `json:"compileErrors"`
 
 	// Full Full diagnostics, only when requested with full.
-	Full       *string `json:"full,omitempty"`
+	Full *string `json:"full,omitempty"`
+
+	// NoTurn Why the task passed after compile and setup without an Editor turn.
+	NoTurn     *string `json:"noTurn,omitempty"`
 	Round      *int    `json:"round,omitempty"`
 	SetupError *string `json:"setupError,omitempty"`
 	Task       string  `json:"task"`
 
-	// TestRef The test reference passed to workreg on a passed turn.
+	// TestRef The test reference passed to workreg on a pass.
 	TestRef *string `json:"testRef,omitempty"`
 
 	// Truncated Diagnostics were capped at maxDiagnosticLinesPerTask.
 	Truncated bool        `json:"truncated"`
 	Turn      *TurnReport `json:"turn,omitempty"`
+}
+
+// TestingChangedData defines model for TestingChangedData.
+type TestingChangedData struct {
+	Mode TestingMode `json:"mode"`
+}
+
+// TestingMode defines model for TestingMode.
+type TestingMode string
+
+// TestingPolicy validator.testing in cfas.yaml (§5.6).
+type TestingPolicy struct {
+	Mode TestingMode `json:"mode"`
+
+	// Rule The user's rule, for the custom mode.
+	Rule *string `json:"rule,omitempty"`
 }
 
 // Turn defines model for Turn.
@@ -347,7 +387,10 @@ type TurnDone struct {
 	Evidence *[]string `json:"evidence,omitempty"`
 	Passed   bool      `json:"passed"`
 	Report   string    `json:"report"`
-	Task     string    `json:"task"`
+
+	// SkipApproval On a pass, the agent's reason to commit without waiting for the user (§5.8).
+	SkipApproval *string `json:"skipApproval,omitempty"`
+	Task         string  `json:"task"`
 }
 
 // TurnEndedData Turn cleanup finished. This also ends Editor ownership if it had not already ended.
@@ -461,6 +504,17 @@ type GetResultParams struct {
 	Full *bool `form:"full,omitempty" json:"full,omitempty"`
 }
 
+// SetTestingJSONBody defines parameters for SetTesting.
+type SetTestingJSONBody struct {
+	Mode TestingMode `json:"mode"`
+}
+
+// SetTestingParams defines parameters for SetTesting.
+type SetTestingParams struct {
+	// XCfasParticipant The calling participant (CFAS_ID), e.g. human:eve, claude:1, codex:2.
+	XCfasParticipant Participant `json:"X-Cfas-Participant"`
+}
+
 // CheckTurnParams defines parameters for CheckTurn.
 type CheckTurnParams struct {
 	Participant ParticipantId `form:"participant" json:"participant"`
@@ -494,6 +548,9 @@ type AbortRoundJSONRequestBody AbortRoundJSONBody
 
 // DeclareReadyJSONRequestBody defines body for DeclareReady for application/json ContentType.
 type DeclareReadyJSONRequestBody = ReadyRequest
+
+// SetTestingJSONRequestBody defines body for SetTesting for application/json ContentType.
+type SetTestingJSONRequestBody SetTestingJSONBody
 
 // EndTurnJSONRequestBody defines body for EndTurn for application/json ContentType.
 type EndTurnJSONRequestBody = TurnDone
@@ -839,6 +896,32 @@ func (t *Event_Data) MergePriorityChangedData(v PriorityChangedData) error {
 	return err
 }
 
+// AsTestingChangedData returns the union data inside the Event_Data as a TestingChangedData
+func (t Event_Data) AsTestingChangedData() (TestingChangedData, error) {
+	var body TestingChangedData
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromTestingChangedData overwrites any union data inside the Event_Data as the provided TestingChangedData
+func (t *Event_Data) FromTestingChangedData(v TestingChangedData) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeTestingChangedData performs a merge with any union data inside the Event_Data, using the provided TestingChangedData
+func (t *Event_Data) MergeTestingChangedData(v TestingChangedData) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t Event_Data) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -960,6 +1043,11 @@ type ClientInterface interface {
 
 	// GetResult request
 	GetResult(ctx context.Context, task Task, params *GetResultParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetTestingWithBody request with any body
+	SetTestingWithBody(ctx context.Context, params *SetTestingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SetTesting(ctx context.Context, params *SetTestingParams, body SetTestingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CheckTurn request
 	CheckTurn(ctx context.Context, params *CheckTurnParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1133,6 +1221,30 @@ func (c *Client) DeclareReady(ctx context.Context, task Task, params *DeclareRea
 
 func (c *Client) GetResult(ctx context.Context, task Task, params *GetResultParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetResultRequest(c.Server, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetTestingWithBody(ctx context.Context, params *SetTestingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetTestingRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetTesting(ctx context.Context, params *SetTestingParams, body SetTestingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetTestingRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1676,6 +1788,59 @@ func NewGetResultRequest(server string, task Task, params *GetResultParams) (*ht
 	return req, nil
 }
 
+// NewSetTestingRequest calls the generic SetTesting builder with application/json body
+func NewSetTestingRequest(server string, params *SetTestingParams, body SetTestingJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetTestingRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSetTestingRequestWithBody generates requests for SetTesting with any type of body
+func NewSetTestingRequestWithBody(server string, params *SetTestingParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/testing")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("PUT", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithLocation("simple", false, "X-Cfas-Participant", runtime.ParamLocationHeader, params.XCfasParticipant)
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-Cfas-Participant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewCheckTurnRequest generates requests for CheckTurn
 func NewCheckTurnRequest(server string, params *CheckTurnParams) (*http.Request, error) {
 	var err error
@@ -1920,6 +2085,11 @@ type ClientWithResponsesInterface interface {
 
 	// GetResultWithResponse request
 	GetResultWithResponse(ctx context.Context, task Task, params *GetResultParams, reqEditors ...RequestEditorFn) (*GetResultResponse, error)
+
+	// SetTestingWithBodyWithResponse request with any body
+	SetTestingWithBodyWithResponse(ctx context.Context, params *SetTestingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTestingResponse, error)
+
+	SetTestingWithResponse(ctx context.Context, params *SetTestingParams, body SetTestingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTestingResponse, error)
 
 	// CheckTurnWithResponse request
 	CheckTurnWithResponse(ctx context.Context, params *CheckTurnParams, reqEditors ...RequestEditorFn) (*CheckTurnResponse, error)
@@ -2192,6 +2362,30 @@ func (r GetResultResponse) StatusCode() int {
 	return 0
 }
 
+type SetTestingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *Status
+	JSON400      *BadRequest
+	JSON403      *Forbidden
+}
+
+// Status returns HTTPResponse.Status
+func (r SetTestingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetTestingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type CheckTurnResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2384,6 +2578,23 @@ func (c *ClientWithResponses) GetResultWithResponse(ctx context.Context, task Ta
 		return nil, err
 	}
 	return ParseGetResultResponse(rsp)
+}
+
+// SetTestingWithBodyWithResponse request with arbitrary body returning *SetTestingResponse
+func (c *ClientWithResponses) SetTestingWithBodyWithResponse(ctx context.Context, params *SetTestingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTestingResponse, error) {
+	rsp, err := c.SetTestingWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetTestingResponse(rsp)
+}
+
+func (c *ClientWithResponses) SetTestingWithResponse(ctx context.Context, params *SetTestingParams, body SetTestingJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTestingResponse, error) {
+	rsp, err := c.SetTesting(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetTestingResponse(rsp)
 }
 
 // CheckTurnWithResponse request returning *CheckTurnResponse
@@ -2811,6 +3022,46 @@ func ParseGetResultResponse(rsp *http.Response) (*GetResultResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetTestingResponse parses an HTTP response from a SetTestingWithResponse call
+func ParseSetTestingResponse(rsp *http.Response) (*SetTestingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetTestingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Status
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	}
 

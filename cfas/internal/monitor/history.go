@@ -8,17 +8,19 @@ import (
 	"time"
 )
 
-func buildTimeline(events []event, agents []Agent) []Lane {
+// buildTimeline replays the events into one lane per agent, and the round's phases
+// (compiles and test turns) that the timeline marks across every lane.
+func buildTimeline(events []event, agents []Agent) ([]Lane, []Span) {
 	ordered := slices.Clone(events)
 	slices.SortStableFunc(ordered, func(a, b event) int { return a.TS.Compare(b.TS) })
 	round := &Lane{Name: "Round"}
-	editor := &Lane{Name: "Unity Editor"}
 	lanes := map[string]*Lane{}
 	active := map[string]string{}
 	owner := map[string]string{}
 	tasks := map[string]string{}
 	activity := map[string]string{}
 	names := map[string]Agent{}
+	phase := "" // the round's state, which colors the tasks waiting in its compile
 	for _, a := range agents {
 		names[a.ID] = a
 	}
@@ -67,37 +69,36 @@ func buildTimeline(events []event, agents []Agent) []Lane {
 		}
 		task := active[id]
 		state := tasks[task]
-		label, kind := "Unknown", "unknown"
+		label, kind := "unknown", "unknown"
 		switch {
 		case activity[id] == "gone":
-			label, kind = "Session ended", "idle"
+			label, kind = "ended", "idle"
 		case activity[id] == "needs-input":
-			label, kind = "Needs input", "wait"
+			label, kind = "input", "wait"
 		case state == "question":
-			label, kind = "Question", "wait"
+			label, kind = "question", "wait"
 		case state == "awaiting-approval":
-			label, kind = "Awaiting approval", "wait"
+			label, kind = "approval", "approval"
 		case state == "blocked":
-			label, kind = "Blocked", "wait"
+			label, kind = "blocked", "wait"
+		case state == "awaiting-test" && (phase == "compiling" || phase == "setup"):
+			label, kind = "compile", "build"
 		case state == "awaiting-test":
-			label, kind = "Ready / waiting", "wait"
+			label, kind = "wait", "wait"
 		case state == "testing":
-			label, kind = "Testing", "test"
+			label, kind = "testing", "test"
 		case state == "failed":
-			label, kind = "Failed (task state)", "wait"
+			label, kind = "failed", "wait"
 		case activity[id] == "idle":
-			label, kind = "Idle", "idle"
-		case activity[id] == "working":
-			label, kind = "Working", "work"
-		case state == "implementing":
-			label, kind = "Implementing (task state)", "work"
+			label, kind = "idle", "idle"
+		case activity[id] == "working", state == "implementing":
+			label, kind = "work", "work"
 		}
 		if detail == "" {
 			detail = task
 		}
 		change(lane(id), at, label, kind, detail)
 	}
-	var editorTask string
 	barrier := func(at time.Time, waitFor []string) {
 		waits := make([]string, 0, len(waitFor))
 		for _, t := range waitFor {
@@ -190,6 +191,11 @@ func buildTimeline(events []event, agents []Agent) []Lane {
 					delete(active, who)
 				}
 				agentState(who, ev.TS, d.Blocker.Text)
+				if l := lanes[who]; ev.Type == "task.approved" && l != nil {
+					// A zero-length mark where the task was committed; the next span starts with it.
+					done := Span{Start: ev.TS, End: ev.TS, Label: "done", Kind: "done", Detail: id}
+					l.Spans = slices.Insert(l.Spans, len(l.Spans)-1, done)
+				}
 			}
 		case "task.recovered":
 			if active[d.From] == id {
@@ -213,41 +219,32 @@ func buildTimeline(events []event, agents []Agent) []Lane {
 		case "round.notice":
 			change(round, ev.TS, "Starting soon", "wait", "Barrier met; waiting for the compile notice period")
 		case "round.state_changed":
+			phase = d.To
+			for who, task := range active {
+				if tasks[task] == "awaiting-test" {
+					agentState(who, ev.TS, "")
+				}
+			}
 			switch d.To {
 			case "waiting-run":
 				change(round, ev.TS, "Waiting to run", "wait", "User must start the round")
 			case "compiling":
 				change(round, ev.TS, "Compile", "build", "One shared compile")
-				change(editor, ev.TS, "Compile", "build", "Shared compile")
 			case "setup":
 				change(round, ev.TS, "Setup", "build", "Round setup")
-				change(editor, ev.TS, "", "", "")
 			case "turns":
 				change(round, ev.TS, "Test turns", "test", "Exclusive Editor turns")
-				change(editor, ev.TS, "", "", "")
 			case "closed", "aborted":
 				change(round, ev.TS, "", "", "")
-				change(editor, ev.TS, "", "", "")
-				editorTask = ""
 			}
-		case "setup.started":
-			if id == "" {
-				_ = json.Unmarshal(d.Task, &id)
-			}
-			if id != "" {
-				change(editor, ev.TS, "Setup "+id, "build", "Setup script for "+labelForTask(id))
-			}
-		case "setup.succeeded", "setup.failed":
-			change(editor, ev.TS, "", "", "")
 		case "turn.started":
-			editorTask = d.Turn.Task
-			if editorTask == "" {
+			turn := d.Turn.Task
+			if turn == "" {
 				continue
 			}
-			change(editor, ev.TS, labelForTask(editorTask), "test", "Exclusive Editor turn")
-			tasks[editorTask] = "testing"
-			if who := owner[editorTask]; who != "" && active[who] == editorTask {
-				agentState(who, ev.TS, "")
+			tasks[turn] = "testing"
+			if who := owner[turn]; who != "" && active[who] == turn {
+				agentState(who, ev.TS, "Editor turn")
 			}
 		case "turn.ended", "turn.ownership_ended":
 			if id == "" {
@@ -255,10 +252,6 @@ func buildTimeline(events []event, agents []Agent) []Lane {
 			}
 			if id == "" {
 				continue
-			}
-			if id == editorTask {
-				change(editor, ev.TS, "", "", "")
-				editorTask = ""
 			}
 			if tasks[id] == "testing" {
 				tasks[id] = ""
@@ -268,7 +261,7 @@ func buildTimeline(events []event, agents []Agent) []Lane {
 			}
 		}
 	}
-	out := []Lane{*round, *editor}
+	var out []Lane
 	ids := make([]string, 0, len(lanes))
 	for id := range lanes {
 		ids = append(ids, id)
@@ -277,5 +270,5 @@ func buildTimeline(events []event, agents []Agent) []Lane {
 	for _, id := range ids {
 		out = append(out, *lanes[id])
 	}
-	return out
+	return out, round.Spans
 }

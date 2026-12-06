@@ -19,10 +19,12 @@ type Config struct {
 
 // Validator is the validator section of cfas.yaml (PLAN.md §3.5).
 type Validator struct {
-	Engine        string   `yaml:"engine"`
-	Roots         []string `yaml:"roots"`
-	Priority      string   `yaml:"priority"`
-	NoticeSeconds int      `yaml:"noticeSeconds"`
+	Engine   string   `yaml:"engine"`
+	Roots    []string `yaml:"roots"`
+	Priority string   `yaml:"priority"`
+	// Testing is strict (the default), balanced or custom (PLAN.md §5.6).
+	Testing       Policy `yaml:"testing"`
+	NoticeSeconds int    `yaml:"noticeSeconds"`
 	Round         struct {
 		AttentionAfterMinutes int `yaml:"attentionAfterMinutes"`
 	} `yaml:"round"`
@@ -44,6 +46,21 @@ type Validator struct {
 	} `yaml:"unity"`
 }
 
+// Policy is a mode, written as a word or as { mode, rule }; custom needs the rule.
+type Policy struct {
+	Mode string `yaml:"mode"`
+	Rule string `yaml:"rule"`
+}
+
+// UnmarshalYAML accepts a bare mode as well as the mapping.
+func (p *Policy) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		return n.Decode(&p.Mode)
+	}
+	type plain Policy
+	return n.Decode((*plain)(p))
+}
+
 // Load reads and validates a cfas.yaml file.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
@@ -57,13 +74,16 @@ func Load(path string) (Config, error) {
 const DefaultMaxFailedRoundsPerTask = 3
 
 // Parse validates cfas.yaml content. Every value is required, except the retry
-// budget and notifyCommand, which a cfas.yaml from an earlier cfas init lacks:
+// budget, the testing mode and notifyCommand, which a cfas.yaml from an earlier cfas init lacks:
 // the template writes the rest, so a missing one is a mistake, not a default.
 func Parse(data []byte) (Config, error) {
 	var c Config
 	c.Validator.Budget.MaxFailedRoundsPerTask = DefaultMaxFailedRoundsPerTask
 	if err := yaml.Unmarshal(data, &c); err != nil {
 		return Config{}, fmt.Errorf("cfas.yaml: %w", err)
+	}
+	if c.Validator.Testing.Mode == "" {
+		c.Validator.Testing.Mode = "strict"
 	}
 	v := c.Validator
 	switch {
@@ -75,6 +95,10 @@ func Parse(data []byte) (Config, error) {
 		return Config{}, errors.New("cfas.yaml: validator.roots needs at least one folder")
 	case !slices.Contains([]string{"agents", "user"}, v.Priority):
 		return Config{}, errors.New("cfas.yaml: validator.priority must be agents or user")
+	case !slices.Contains([]string{"strict", "balanced", "custom"}, v.Testing.Mode):
+		return Config{}, errors.New("cfas.yaml: validator.testing must be strict, balanced or custom")
+	case v.Testing.Mode == "custom" && v.Testing.Rule == "":
+		return Config{}, errors.New("cfas.yaml: validator.testing custom needs a rule")
 	case v.NoticeSeconds < 0:
 		return Config{}, errors.New("cfas.yaml: validator.noticeSeconds must not be negative")
 	case v.Round.AttentionAfterMinutes <= 0:

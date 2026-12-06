@@ -56,7 +56,7 @@ const settingsNotice = 10 * time.Second
 
 func settings() Settings {
 	return Settings{Roots: []string{"Assets", "Packages"}, Notice: settingsNotice, Attention: 45 * time.Minute,
-		TurnMax: 20 * time.Minute, MaxDiagnostics: 2, MaxFailures: 2, Priority: api.Agents}
+		TurnMax: 20 * time.Minute, MaxDiagnostics: 2, MaxFailures: 2, Priority: api.Agents, Testing: api.TestingPolicy{Mode: api.Strict}}
 }
 
 const cfasYAML = `project: game
@@ -65,7 +65,6 @@ workreg:
     combat: ["Assets/Game/Combat/**"]
     ui:     ["Assets/Game/UI/**"]
     audio:  ["Assets/Game/Audio/**"]
-  commit: { types: [feat, fix] }
 `
 
 // fakeClock is a clock whose timers fire only when the test advances it.
@@ -230,13 +229,13 @@ func (e *env) agent(issue int, systems ...string) (owner, task string) {
 		e.t.Fatalf("register: %v %s", err, reg.Body)
 	}
 	owner = firstNonNil(reg.JSON200, reg.JSON201).Id
-	claim, err := e.wr.ClaimTaskWithResponse(ctx, &workreg.ClaimTaskParams{XCfasParticipant: owner}, workreg.ClaimRequest{Issue: issue, Systems: &systems})
+	claim, err := e.wr.ClaimTaskWithResponse(ctx, &workreg.ClaimTaskParams{XCfasParticipant: owner}, workreg.ClaimRequest{Issue: &issue, Systems: &systems})
 	if err != nil || claim.JSON201 == nil {
 		e.t.Fatalf("claim: %v %s", err, claim.Body)
 	}
 	task = claim.JSON201.Id
 	desc, err := e.wr.DescribeTaskWithResponse(ctx, task, &workreg.DescribeTaskParams{XCfasParticipant: owner},
-		workreg.CommitInfo{Type: "feat", Summary: "Add " + systems[0], Notes: []string{"- adds it"}})
+		workreg.CommitInfo{Message: "Add " + systems[0]})
 	if err != nil || desc.JSON200 == nil {
 		e.t.Fatalf("describe: %v %s", err, desc.Body)
 	}
@@ -618,7 +617,7 @@ func TestReadyNeedsCommitInfo(t *testing.T) {
 	e := newEnv(t, &engine.Fake{})
 	reg, _ := e.wr.RegisterParticipantWithResponse(ctx, workreg.Registration{Kind: workreg.Claude, Session: ptr("bare")})
 	owner := firstNonNil(reg.JSON200, reg.JSON201).Id
-	claim, _ := e.wr.ClaimTaskWithResponse(ctx, &workreg.ClaimTaskParams{XCfasParticipant: owner}, workreg.ClaimRequest{Issue: 9, Systems: &[]string{"ui"}})
+	claim, _ := e.wr.ClaimTaskWithResponse(ctx, &workreg.ClaimTaskParams{XCfasParticipant: owner}, workreg.ClaimRequest{Issue: ptr(9), Systems: &[]string{"ui"}})
 	r := e.ready(owner, claim.JSON201.Id, nil)
 	if r.JSON409 == nil || r.JSON409.Error.Code != api.ErrorErrorCodeCommitInfoRequired {
 		t.Errorf("ready without commit info: %d %s", r.StatusCode(), r.Body)
@@ -644,19 +643,25 @@ func TestReadyOrder(t *testing.T) {
 
 func TestCheckSetup(t *testing.T) {
 	t.Parallel()
+	withIssue := workreg.Task{Id: "T9", Issue: ptr(4)}
+	withoutIssue := workreg.Task{Id: "T9"}
 	for _, tc := range []struct {
+		task        workreg.Task
 		file, entry string
 		ok          bool
 	}{
-		{"AgentScripts/4/Setup.cs", "Setup.Run", true},
-		{`AgentScripts\4\Setup.cs`, "Setup.Run", true},
-		{"AgentScripts/4/Setup.cs", "", false},
-		{"AgentScripts/5/Setup.cs", "Setup.Run", false},
-		{"AgentScripts/4/../5/Setup.cs", "Setup.Run", false},
-		{"Assets/Setup.cs", "Setup.Run", false},
+		{withIssue, "AgentScripts/4/Setup.cs", "Setup.Run", true},
+		{withIssue, `AgentScripts\4\Setup.cs`, "Setup.Run", true},
+		{withIssue, "AgentScripts/4/Setup.cs", "", false},
+		{withIssue, "AgentScripts/5/Setup.cs", "Setup.Run", false},
+		{withIssue, "AgentScripts/T9/Setup.cs", "Setup.Run", false},
+		{withIssue, "AgentScripts/4/../5/Setup.cs", "Setup.Run", false},
+		{withIssue, "Assets/Setup.cs", "Setup.Run", false},
+		{withoutIssue, "AgentScripts/T9/Setup.cs", "Setup.Run", true},
+		{withoutIssue, "AgentScripts/4/Setup.cs", "Setup.Run", false},
 	} {
-		if err := checkSetup(api.SetupScript{File: tc.file, Entry: tc.entry}, 4); (err == nil) != tc.ok {
-			t.Errorf("%s %q: %v", tc.file, tc.entry, err)
+		if err := checkSetup(api.SetupScript{File: tc.file, Entry: tc.entry}, tc.task); (err == nil) != tc.ok {
+			t.Errorf("%s %s %q: %v", tc.task.Id, tc.file, tc.entry, err)
 		}
 	}
 }

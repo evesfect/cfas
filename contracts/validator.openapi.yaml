@@ -77,7 +77,7 @@ paths:
             schema: { $ref: "#/components/schemas/TurnDone" }
       responses:
         "200":
-          description: The stored result; the task moved to awaiting-approval or failed.
+          description: The stored result; the task moves on to awaiting-approval (or is committed, per the approval mode) or failed.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TaskResult" }
@@ -155,6 +155,30 @@ paths:
               required: [priority]
               properties:
                 priority: { $ref: "#/components/schemas/Priority" }
+      responses:
+        "200":
+          description: The new status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /testing:
+    put:
+      operationId: setTesting
+      summary: Switch the testing mode (§5.6); custom needs a rule in cfas.yaml.
+      parameters:
+        - $ref: "#/components/parameters/Participant"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { $ref: "#/components/schemas/TestingMode" }
       responses:
         "200":
           description: The new status.
@@ -348,6 +372,12 @@ components:
         reason:
           type: string
           description: Required once the retry budget is used up (§5.9).
+        noTurn:
+          type: string
+          description: Pass after compile and setup without an Editor turn, with the reason. Refused under testing strict (§5.6).
+        skipApproval:
+          type: string
+          description: With noTurn, the agent's reason to commit without waiting for the user (§5.8).
 
     MemberOutcome:
       type: string
@@ -355,10 +385,14 @@ components:
 
     Member:
       type: object
-      required: [task, issue, owner, ready]
+      required: [task, owner, ready]
       properties:
         task: { type: string }
         issue: { type: integer }
+        title: { type: string }
+        noTurn:
+          type: string
+          description: Why the member passes without an Editor turn.
         owner: { $ref: "#/components/schemas/ParticipantId" }
         ready: { type: boolean }
         readyAt: { type: string, format: date-time }
@@ -443,9 +477,12 @@ components:
           items: { $ref: "#/components/schemas/CompileError" }
         setupError: { type: string }
         turn: { $ref: "#/components/schemas/TurnReport" }
+        noTurn:
+          type: string
+          description: Why the task passed after compile and setup without an Editor turn.
         testRef:
           type: string
-          description: The test reference passed to workreg on a passed turn.
+          description: The test reference passed to workreg on a pass.
         truncated:
           type: boolean
           description: Diagnostics were capped at maxDiagnosticLinesPerTask.
@@ -464,6 +501,9 @@ components:
           type: array
           description: Local file paths; validator copies them into its evidence store.
           items: { type: string }
+        skipApproval:
+          type: string
+          description: On a pass, the agent's reason to commit without waiting for the user (§5.8).
 
     TurnCheck:
       type: object
@@ -495,7 +535,7 @@ components:
 
     Status:
       type: object
-      required: [repo, lock, priority, editor]
+      required: [repo, lock, priority, editor, testing]
       properties:
         repo:
           type: string
@@ -506,6 +546,21 @@ components:
           description: idle or round:<id>.
         priority: { $ref: "#/components/schemas/Priority" }
         editor: { $ref: "#/components/schemas/EditorHealth" }
+        testing: { $ref: "#/components/schemas/TestingPolicy" }
+
+    TestingPolicy:
+      type: object
+      description: validator.testing in cfas.yaml (§5.6).
+      required: [mode]
+      properties:
+        mode: { $ref: "#/components/schemas/TestingMode" }
+        rule:
+          type: string
+          description: The user's rule, for the custom mode.
+
+    TestingMode:
+      type: string
+      enum: [strict, balanced, custom]
 
     Error:
       type: object
@@ -545,6 +600,7 @@ components:
             - editor.attention
             - editor.health_changed
             - priority.changed
+            - testing.changed
         project: { type: string }
         task: { type: string }
         attention: { type: boolean }
@@ -564,6 +620,7 @@ components:
             - $ref: "#/components/schemas/EditorAttentionData"
             - $ref: "#/components/schemas/EditorHealthChangedData"
             - $ref: "#/components/schemas/PriorityChangedData"
+            - $ref: "#/components/schemas/TestingChangedData"
 
     RoundOpenedData:
       type: object
@@ -673,6 +730,11 @@ components:
       required: [editor]
       properties:
         editor: { $ref: "#/components/schemas/EditorHealth" }
+    TestingChangedData:
+      type: object
+      required: [mode]
+      properties:
+        mode: { $ref: "#/components/schemas/TestingMode" }
     PriorityChangedData:
       type: object
       required: [priority]

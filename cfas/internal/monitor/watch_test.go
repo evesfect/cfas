@@ -89,28 +89,32 @@ func TestTimelineStopsAtLastSnapshotOfStaleService(t *testing.T) {
 	for _, row := range []struct {
 		name            string
 		work, validator bool
-		want            [4]bool
+		want            [3]bool
+		phase           bool
 	}{
-		{"workreg disconnected", true, false, [4]bool{false, false, true, true}},
-		{"validator disconnected", false, true, [4]bool{true, true, false, true}},
+		{"workreg disconnected", true, false, [3]bool{true, true, true}, false},
+		{"validator disconnected", false, true, [3]bool{false, true, true}, true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			work := serviceView{connected: !row.work, snapshot: Snapshot{Now: last}}
 			validator := serviceView{connected: !row.validator, snapshot: Snapshot{Now: last}}
 			lanes := []Lane{
-				{Name: "Round", Spans: []Span{{Start: start, Kind: "wait"}}},
-				{Name: "Editor", Spans: []Span{{Start: start, Kind: "test"}}},
 				{Name: "Agent", Spans: []Span{{Start: start, Kind: "work"}}},
 				{Name: "Testing agent", Spans: []Span{{Start: start, Kind: "test"}}},
+				{Name: "Compiling agent", Spans: []Span{{Start: start, Kind: "build"}}},
 			}
-			capStaleTimeline(lanes, work, validator)
+			phases := []Span{{Start: start, Label: "Test turns", Kind: "test"}}
+			capStaleTimeline(lanes, phases, work, validator)
+			if capped := !phases[0].ObservedUntil.IsZero(); capped != row.phase {
+				t.Errorf("phase capped %v, want %v", capped, row.phase)
+			}
 			for i, lane := range lanes {
 				span := lane.Spans[0]
 				cutoff := span.ObservedUntil
 				if !span.End.IsZero() || row.want[i] && !cutoff.Equal(last) || !row.want[i] && !cutoff.IsZero() {
 					t.Errorf("%s: end %v, cutoff %v, want cap: %t", lane.Name, span.End, cutoff, row.want[i])
 				}
-				m := newMonitor("timeline", true, nil)
+				m := newMonitor("timeline", nil)
 				m.snapshot.Timeline = lanes
 				detail := strings.Join(m.spanDetail(monitorSpanRef{lane: i, span: span}, start, last.Add(time.Minute), 110, 5), "\n")
 				if strings.Contains(detail, "last observed") != row.want[i] {

@@ -338,13 +338,13 @@ var forbidden = []struct {
 	why string
 }{
 	{subcommand("git", "switch|checkout|rebase|stash|reset|commit|push"),
-		"never switch, check out, rebase, stash, reset, commit or push: the user commits through /approve"},
+		"never switch, check out, rebase, stash, reset, commit or push: CFAS commits the task's files when it is approved"},
 	{subcommand("unity", "recompile|refresh"),
 		"only validator recompiles or refreshes Unity"},
 	{subcommand("workreg", "approve|reject|release|recover"),
 		"only the user approves, rejects, releases or recovers a task"},
-	{subcommand("cfas", "approve|reject|answer|priority|round|turn"),
-		"only the user approves, rejects or answers, and only the user sets the priority, runs or aborts a round or ends a turn"},
+	{subcommand("cfas", "approve|reject|answer|priority|approval|testing|round|turn"),
+		"only the user approves, rejects or answers, and only the user sets the priority and the approval and testing modes, runs or aborts a round or ends a turn"},
 	{regexp.MustCompile(`(?i)(--as[\s=]+|CFAS_ID['"]?\s*=\s*|X-Cfas-Participant:\s*)['"]?human:|\bregister\s+.*--human\b`),
 		"agents never act as a human"},
 	{regexp.MustCompile(`(?i)\bcfas(\.exe)?\s+hook\b|\bcodex(\.exe)?\s+queue\b`),

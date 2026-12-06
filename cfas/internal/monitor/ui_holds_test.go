@@ -16,9 +16,9 @@ func TestHoldsDisappearAtRecordedExpiry(t *testing.T) {
 	}{{"before", expires.Add(-time.Second), true}, {"at expiry", expires, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m := newMonitor("holds", true, nil)
+			m := newMonitor("holds", nil)
 			m.snapshot = Snapshot{Now: tc.now, Holds: []Hold{{Detail: "Expiring hold", ExpiresAt: expires}, {Detail: "Permanent hold"}}}
-			frame := m.View().Content
+			frame := plain(m)
 			if strings.Contains(frame, "Expiring hold") != tc.visible || !strings.Contains(frame, "Permanent hold") {
 				t.Fatal(frame)
 			}

@@ -17,10 +17,13 @@ import (
 type Snapshot struct {
 	Agents                                        []Agent
 	Workreg, Validator, Engine, Priority, Project string
+	Approval, Testing                             string
 	Round, Audit, Events, Attention               []string
 	Holds                                         []Hold
 	Timeline                                      []Lane
-	Now                                           time.Time
+	// Phases are the round's compiles and test turns, marked across the timeline.
+	Phases []Span
+	Now    time.Time
 }
 
 // Hold is an active write restriction with an optional expiry.
@@ -53,28 +56,35 @@ type clockMsg time.Time
 
 type monitorModel struct {
 	w, h              int
-	noColor, closed   bool
+	closed            bool
 	updates           <-chan Snapshot
 	done              <-chan struct{}
 	snapshot          Snapshot
 	mainView, subview string
 	picker            bool
+	// hideLabels and hideLegend turn off the timeline's text and legend (/labels, /legend).
+	hideLabels, hideLegend bool
+	// choose is the policy (approval or testing) whose modes the picker lists.
+	choose            string
 	query             string
 	selection, scroll int
 	zoom              int
 	focus             monitorSpanKey
-	control           Control
+	// inspecting is set by ←/→; until then no span is selected.
+	inspecting bool
+	control    Control
 	// notice is what the last engine control did, shown until the next key.
 	notice     string
 	noticeWarn bool
 }
 
-// Control runs one engine control (priority-user, priority-agents, run, abort, stop
-// or end-turn) and says what it did. It is called off the UI goroutine.
+// Control runs one control (priority-user, priority-agents, approval-<mode>,
+// testing-<mode>, run, abort, stop or end-turn) and says what it did. It is called
+// off the UI goroutine.
 type Control func(action string) (string, error)
 
-func newMonitor(view string, noColor bool, updates <-chan Snapshot) monitorModel {
-	m := monitorModel{w: 110, h: 24, noColor: noColor, updates: updates, mainView: "overview", zoom: 2}
+func newMonitor(view string, updates <-chan Snapshot) monitorModel {
+	m := monitorModel{w: 110, h: 24, updates: updates, mainView: "overview", zoom: 2}
 	switch view {
 	case "timeline":
 		m.mainView = view
@@ -86,10 +96,10 @@ func newMonitor(view string, noColor bool, updates <-chan Snapshot) monitorModel
 
 // Run displays snapshots until the monitor is closed or ctx is canceled. control
 // runs the engine controls; nil leaves them unavailable.
-func Run(ctx context.Context, in io.Reader, out io.Writer, view string, noColor bool, updates <-chan Snapshot, control Control) error {
+func Run(ctx context.Context, in io.Reader, out io.Writer, view string, updates <-chan Snapshot, control Control) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	m := newMonitor(view, noColor, updates)
+	m := newMonitor(view, updates)
 	m.done, m.control = ctx.Done(), control
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out), tea.WithWindowSize(m.w, m.h)).Run()
 	return err
@@ -149,9 +159,6 @@ const (
 )
 
 func (m monitorModel) paint(s, foreground string, bold bool) string {
-	if m.noColor {
-		return s
-	}
 	style := lg.NewStyle().Bold(bold)
 	if foreground != "" {
 		style = style.Foreground(lg.Color(foreground))
@@ -205,10 +212,7 @@ func (m monitorModel) panel(title string, lines []string, w, h int) []string {
 	if !border {
 		return body
 	}
-	b := lg.NewStyle().Width(w).Padding(0, 1).Border(lg.NormalBorder())
-	if !m.noColor {
-		b = b.BorderForeground(lg.Color(monitorLine))
-	}
+	b := lg.NewStyle().Width(w).Padding(0, 1).Border(lg.NormalBorder()).BorderForeground(lg.Color(monitorLine))
 	return strings.Split(b.Render(strings.Join(body, "\n")), "\n")
 }
 
@@ -332,8 +336,6 @@ func (m monitorModel) services(w int, labels bool) []string {
 		dot, color := "●", "1"
 		if !m.closed && service.status == "up" {
 			color = monitorOK
-		} else if m.noColor {
-			dot = "○"
 		}
 		indicator := m.paint(dot, color, false)
 		if labels && w >= len("Validator")+2 {
@@ -352,15 +354,6 @@ func (m monitorModel) services(w int, labels bool) []string {
 }
 
 func (m monitorModel) footer(w int) string {
-	count := m.attentionCount()
-	color := monitorMute
-	if count > 0 {
-		color = monitorWarn
-	}
-	left := m.paint(fmt.Sprintf("%d need you", count), color, false)
-	if w < 12 {
-		return m.paint(fmt.Sprintf("%d! /", count), color, false)
-	}
 	hint := "/ commands"
 	if w < 25 {
 		hint = "/"
@@ -373,12 +366,22 @@ func (m monitorModel) footer(w int) string {
 		}
 		return monitorRow(monitorFit(m.paint(monitorText(m.notice), color, false), budget), m.paint(hint, monitorCyan, true), w)
 	}
-
-	if w >= 52 && m.snapshot.Priority != "" {
-		left += m.dim("   Priority: " + monitorText(m.snapshot.Priority))
+	// Narrow windows drop testing first, then approval; priority stays.
+	left := ""
+	for _, mode := range [][2]string{{"priority", m.snapshot.Priority}, {"approval", m.snapshot.Approval}, {"testing", m.snapshot.Testing}} {
+		if mode[1] == "" {
+			continue
+		}
+		next := mode[0] + ":" + monitorText(mode[1])
+		if left != "" {
+			next = left + "  " + next
+		}
+		if ansi.StringWidth(next) > budget {
+			break
+		}
+		left = next
 	}
-	left = monitorFit(left, budget)
-	return monitorRow(left, m.paint(hint, monitorCyan, true), w)
+	return monitorRow(m.dim(left), m.paint(hint, monitorCyan, true), w)
 }
 
 func (m monitorModel) View() tea.View {

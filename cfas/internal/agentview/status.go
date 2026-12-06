@@ -1,7 +1,22 @@
 // Package agentview gives the CFAS views a shared interpretation of agent status.
 package agentview
 
-import "github.com/evesfect/cfas/cfas/internal/workreg"
+import (
+	"fmt"
+
+	"github.com/evesfect/cfas/cfas/internal/workreg"
+)
+
+// TaskLabel names a task by its issue ("issue #12"), or by its title when it has none.
+func TaskLabel(issue *int, title *string) string {
+	if issue != nil {
+		return fmt.Sprintf("issue #%d", *issue)
+	}
+	if title != nil {
+		return *title
+	}
+	return ""
+}
 
 // Name returns a participant's display name, falling back to its ID.
 func Name(p workreg.ParticipantRecord) string {

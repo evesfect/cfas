@@ -23,12 +23,31 @@ var monitorCommands = [...]monitorCommand{
 	{"help", "Monitor keys"},
 	{"overview", "Agent activity, attention and the current round"},
 	{"timeline", "Scheduler and Editor ownership"},
+	{"labels", "Show or hide the timeline's text"},
+	{"legend", "Show or hide the timeline's legend"},
 	{"priority", "Switch Editor priority"},
+	{"approval", "Set the approval mode"},
+	{"testing", "Set the testing mode"},
 	{"run", "Run the round now"},
 	{"abort", "Abort the round at the next safe boundary"},
 	{"stop", "Emergency stop: end the turn, abort now"},
 	{"endturn", "End the current turn; its task fails"},
 	{"quit", "Close the monitor"},
+}
+
+// policyModes are the modes /approval and /testing offer (§5.6, §5.8).
+var policyModes = map[string][]monitorCommand{
+	"approval": {
+		{"manual", "Every passed task waits for /approve or /reject"},
+		{"balanced", "The agent decides whether to ask"},
+		{"auto", "Commit as soon as the task passes"},
+		{"custom", "The agent follows the rule in cfas.yaml"},
+	},
+	"testing": {
+		{"strict", "Every task gets an Editor test turn"},
+		{"balanced", "The agent decides whether to test in the Editor"},
+		{"custom", "The agent follows the rule in cfas.yaml"},
+	},
 }
 
 // engineActions are the picker's engine controls, as Control actions; priority
@@ -42,13 +61,27 @@ type controlMsg struct {
 
 func (m monitorModel) matchingCommands() []monitorCommand {
 	var matches []monitorCommand
+	if m.choose != "" {
+		for _, mode := range policyModes[m.choose] {
+			if strings.HasPrefix(mode.name, m.query) {
+				matches = append(matches, mode)
+			}
+		}
+		return matches
+	}
 	for _, cmd := range monitorCommands {
-		if m.control == nil && (cmd.name == "priority" || engineActions[cmd.name] != "") {
+		if m.control == nil && (cmd.name == "priority" || cmd.name == "approval" || cmd.name == "testing" || engineActions[cmd.name] != "") {
 			continue
 		}
 		if strings.HasPrefix(cmd.name, m.query) {
 			if cmd.name == "priority" {
 				cmd.description = "Switch Editor priority to " + strings.TrimPrefix(m.priorityAction(), "priority-")
+			}
+			if cmd.name == "approval" && m.snapshot.Approval != "" {
+				cmd.description += " (now " + m.snapshot.Approval + ")"
+			}
+			if cmd.name == "testing" && m.snapshot.Testing != "" {
+				cmd.description += " (now " + m.snapshot.Testing + ")"
 			}
 			matches = append(matches, cmd)
 		}
@@ -85,7 +118,7 @@ func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "tab":
-		m.picker, m.subview, m.scroll = false, "", 0
+		m.picker, m.choose, m.subview, m.scroll = false, "", "", 0
 		if m.mainView == "overview" {
 			m.mainView = "timeline"
 		} else {
@@ -97,7 +130,7 @@ func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		matches := m.matchingCommands()
 		switch key {
 		case "esc":
-			m.picker = false
+			m.picker, m.choose = false, ""
 		case "up", "down":
 			if n := len(matches); n > 0 {
 				if key == "up" {
@@ -131,6 +164,7 @@ func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.openCommand("/")
 	case "esc":
 		m.subview, m.scroll = "", 0
+		m.inspecting, m.focus = false, monitorSpanKey{}
 	case "up", "down", "left", "right":
 		if m.subview == "" && m.mainView == "timeline" {
 			m.moveTimeline(key)
@@ -148,6 +182,10 @@ func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
+	if policy := m.choose; policy != "" {
+		m.picker, m.choose = false, ""
+		return m, m.runControl(policy + "-" + name)
+	}
 	switch name {
 	case "quit":
 		return m, tea.Quit
@@ -156,6 +194,12 @@ func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
 	case "priority":
 		m.picker = false
 		return m, m.runControl(m.priorityAction())
+	case "approval", "testing":
+		m.picker, m.choose, m.query, m.selection = true, name, "", 0
+	case "labels":
+		m.picker, m.hideLabels = false, !m.hideLabels
+	case "legend":
+		m.picker, m.hideLegend = false, !m.hideLegend
 	case "run", "abort", "stop", "endturn":
 		m.picker = false
 		return m, m.runControl(engineActions[name])
@@ -225,7 +269,7 @@ func (m monitorModel) subviewRows(w int) (string, []string) {
 	default:
 		controls := "Engine controls require a human session."
 		if m.control != nil {
-			controls = "Engine controls: /priority /run /abort /stop /endturn."
+			controls = "Controls: /priority /approval /testing /run /abort /stop /endturn."
 		}
 		return "HELP", []string{
 			controls,
@@ -234,7 +278,7 @@ func (m monitorModel) subviewRows(w int) (string, []string) {
 			"↑ / ↓       Timeline zoom; scroll drill-downs",
 			"← / →       Inspect timeline spans",
 			"/ or click  Open the command picker",
-			"Esc         Close picker or return to main view",
+			"Esc         Close picker, return to main view or clear the span",
 			"Ctrl+C      Quit",
 		}
 	}
@@ -259,7 +303,11 @@ func (m monitorModel) commandPicker(w, h int) ([]string, []monitorHit) {
 		inner, slots = w-4, h-3
 		firstRow++
 	}
-	title := monitorRow("COMMANDS /"+m.query, "↑↓ select   Enter open   Esc close", inner)
+	heading := "COMMANDS /"
+	if m.choose != "" {
+		heading = strings.ToUpper(m.choose) + " "
+	}
+	title := monitorRow(heading+m.query, "↑↓ select   Enter open   Esc close", inner)
 	var rows []string
 	var hits []monitorHit
 	if len(matches) == 0 {
@@ -269,7 +317,11 @@ func (m monitorModel) commandPicker(w, h int) ([]string, []monitorHit) {
 		for i := first; i < min(first+slots, len(matches)); i++ {
 			cmd := matches[i]
 			hits = append(hits, monitorHit{y: firstRow + len(rows), right: w, action: cmd.name})
-			label := monitorPad("/"+cmd.name, 12) + cmd.description
+			name := "/" + cmd.name
+			if m.choose != "" {
+				name = cmd.name
+			}
+			label := monitorPad(name, 12) + cmd.description
 			if i == m.selection {
 				rows = append(rows, m.paint("› "+label, monitorCyan, true))
 			} else {

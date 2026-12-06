@@ -60,9 +60,12 @@ func (v serviceView) timelineCutoff() time.Time {
 	return v.disconnectedAt
 }
 
-func capStaleTimeline(lanes []Lane, work, validator serviceView) {
+func capStaleTimeline(lanes []Lane, phases []Span, work, validator serviceView) {
 	workUntil, validatorUntil := work.timelineCutoff(), validator.timelineCutoff()
-	for i, lane := range lanes {
+	if n := len(phases); n > 0 && phases[n-1].End.IsZero() {
+		phases[n-1].ObservedUntil = validatorUntil // phases come from validator
+	}
+	for _, lane := range lanes {
 		if len(lane.Spans) == 0 {
 			continue
 		}
@@ -71,9 +74,7 @@ func capStaleTimeline(lanes []Lane, work, validator serviceView) {
 			continue
 		}
 		switch {
-		case i < 2: // Round and Editor are validator lanes.
-			span.ObservedUntil = validatorUntil
-		case span.Kind == "test" && (workUntil.IsZero() || !validatorUntil.IsZero() && validatorUntil.Before(workUntil)):
+		case (span.Kind == "test" || span.Kind == "build") && (workUntil.IsZero() || !validatorUntil.IsZero() && validatorUntil.Before(workUntil)):
 			span.ObservedUntil = validatorUntil
 		default:
 			span.ObservedUntil = workUntil
@@ -121,7 +122,7 @@ func watch(ctx context.Context, out chan Snapshot, w *workreg.ClientWithResponse
 	}
 	publish := func() {
 		a, b := work.snapshot, engine.snapshot
-		s := Snapshot{Project: project, Workreg: work.health(), Validator: engine.health(), Engine: b.Engine, Priority: b.Priority, Agents: a.Agents, Holds: a.Holds, Audit: a.Audit, Round: b.Round, Now: time.Now()}
+		s := Snapshot{Project: project, Workreg: work.health(), Validator: engine.health(), Engine: b.Engine, Priority: b.Priority, Approval: a.Approval, Testing: b.Testing, Agents: a.Agents, Holds: a.Holds, Audit: a.Audit, Round: b.Round, Now: time.Now()}
 		if a.Project != "" {
 			s.Project = a.Project
 		}
@@ -137,8 +138,14 @@ func watch(ctx context.Context, out chan Snapshot, w *workreg.ClientWithResponse
 				break
 			}
 		}
-		s.Timeline = buildTimeline(events, s.Agents)
-		capStaleTimeline(s.Timeline, work, engine)
+		s.Timeline, s.Phases = buildTimeline(events, s.Agents)
+		skipped := skippedApprovals(work.events)
+		for i, a := range s.Agents {
+			if note, ok := skipped[a.ID]; ok && a.Task == "" {
+				s.Agents[i].Detail = strings.TrimPrefix(a.Detail+" | "+note, " | ")
+			}
+		}
+		capStaleTimeline(s.Timeline, s.Phases, work, engine)
 		results, attention := roundResults(engine.events)
 		s.Round = append(slices.Clone(s.Round), results...)
 		s.Attention = append(slices.Clone(b.Attention), attention...)
@@ -147,6 +154,9 @@ func watch(ctx context.Context, out chan Snapshot, w *workreg.ClientWithResponse
 			entry := fmt.Sprintf("%s  %s", ev.TS.Local().Format("15:04:05"), ev.Type)
 			if ev.Task != "" {
 				entry += "  " + ev.Task
+			}
+			if ev.Type == "task.approved" {
+				entry += approvalNote(work.events, ev)
 			}
 			if ev.Attention {
 				entry += "  · needs you"
@@ -260,6 +270,9 @@ func loadRegistry(ctx context.Context, c *workreg.ClientWithResponses) Snapshot 
 	s := Snapshot{Now: time.Now(), Agents: registryAgents(*p.JSON200, *t.JSON200)}
 	if projects, err := c.ListProjectsWithResponse(ctx); err == nil && projects.JSON200 != nil && len(*projects.JSON200) == 1 {
 		s.Project = (*projects.JSON200)[0].Name
+		if a := (*projects.JSON200)[0].Approval; a != nil {
+			s.Approval = string(a.Mode)
+		}
 	}
 	for _, hold := range *h.JSON200 {
 		restriction := Hold{Detail: hold.Id + "  " + hold.Reason + "  ·  " + strings.Join(hold.Paths, ", ")}
@@ -301,7 +314,7 @@ func registryAgents(participants []workreg.ParticipantRecord, tasks []workreg.Ta
 			if a.Task == "" {
 				a.Task = t.Id
 			}
-			entry := fmt.Sprintf("%s · issue #%d", t.Id, t.Issue)
+			entry := fmt.Sprintf("%s · %s", t.Id, agentview.TaskLabel(t.Issue, t.Title))
 			var systems []string
 			for _, scope := range t.Scope {
 				if scope.System != nil && !slices.Contains(systems, *scope.System) {
@@ -338,7 +351,7 @@ func loadValidator(ctx context.Context, c *validator.ClientWithResponses) Snapsh
 		return Snapshot{}
 	}
 	st := r.JSON200
-	s := Snapshot{Priority: string(st.Priority), Now: time.Now(), Engine: "up"}
+	s := Snapshot{Priority: string(st.Priority), Testing: string(st.Testing.Mode), Now: time.Now(), Engine: "up"}
 	if !st.Editor.Reachable {
 		s.Engine = "down"
 	}
@@ -375,10 +388,13 @@ func loadValidator(ctx context.Context, c *validator.ClientWithResponses) Snapsh
 			if m.Ready {
 				label = "ready"
 			}
+			if m.NoTurn != nil && m.Outcome == nil {
+				label = "compile only"
+			}
 			if m.Outcome != nil {
 				label = string(*m.Outcome)
 			}
-			s.Round = append(s.Round, fmt.Sprintf("%s · issue #%d · %s · %s", m.Task, m.Issue, m.Owner, label))
+			s.Round = append(s.Round, fmt.Sprintf("%s · %s · %s · %s", m.Task, agentview.TaskLabel(m.Issue, m.Title), m.Owner, label))
 		}
 	}
 	return s
@@ -443,4 +459,44 @@ func roundResults(events []event) (result, attention []string) {
 		attention = append(attention, barrier)
 	}
 	return result, attention
+}
+
+// approvalNote describes a commit: with its hash, and the agent's reason when it
+// was made without the user (approved by service:workreg).
+func approvalNote(events []event, approved event) string {
+	var d struct{ Commit, ApprovedBy string }
+	if json.Unmarshal(approved.Data, &d) != nil {
+		return ""
+	}
+	note := "  committed " + d.Commit[:min(7, len(d.Commit))]
+	if d.ApprovedBy != "service:workreg" {
+		return note
+	}
+	reason := ""
+	for _, ev := range events {
+		var c struct{ To, SkipApproval string }
+		if ev.Task == approved.Task && ev.Type == "task.state_changed" && json.Unmarshal(ev.Data, &c) == nil && c.To == "awaiting-approval" {
+			reason = c.SkipApproval
+		}
+	}
+	if reason == "" {
+		return note + " · approval skipped (auto)"
+	}
+	return note + fmt.Sprintf(" · approval skipped: %q", reason)
+}
+
+// skippedApprovals is each agent's last commit, when it was made without the user.
+func skippedApprovals(events []event) map[string]string {
+	notes := map[string]string{}
+	for _, ev := range events {
+		var d struct{ Owner, ApprovedBy string }
+		if ev.Type != "task.approved" || json.Unmarshal(ev.Data, &d) != nil || d.Owner == "" {
+			continue
+		}
+		delete(notes, d.Owner)
+		if d.ApprovedBy == "service:workreg" {
+			notes[d.Owner] = ev.Task + " ·" + strings.TrimPrefix(approvalNote(events, ev), " ")
+		}
+	}
+	return notes
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -144,8 +145,49 @@ func ownerOf(path string, entries []store.Owned) *api.TaskRef {
 	return nil
 }
 
-func (s *Server) ListProjects(context.Context, api.ListProjectsRequestObject) (api.ListProjectsResponseObject, error) {
-	return api.ListProjects200JSONResponse{{Name: s.cfg.Project, Repo: s.repo.Dir}}, nil
+func (s *Server) ListProjects(ctx context.Context, _ api.ListProjectsRequestObject) (api.ListProjectsResponseObject, error) {
+	p, err := s.project(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return api.ListProjects200JSONResponse{p}, nil
+}
+
+func (s *Server) project(ctx context.Context) (api.Project, error) {
+	mode, err := s.approvalMode(ctx)
+	return api.Project{Name: s.cfg.Project, Repo: s.repo.Dir,
+		Approval: &api.ApprovalPolicy{Mode: api.ApprovalMode(mode), Rule: optional(s.cfg.Workreg.Approval.Rule)}}, err
+}
+
+// approvalMode is the mode a human set at runtime, or else cfas.yaml's.
+func (s *Server) approvalMode(ctx context.Context) (string, error) {
+	mode, err := s.store.ApprovalMode(ctx)
+	if mode == "" || mode == string(api.Custom) && s.cfg.Workreg.Approval.Rule == "" { // a rule removed from cfas.yaml ends custom
+		mode = s.cfg.Workreg.Approval.Mode
+	}
+	return mode, err
+}
+
+// SetApproval switches the approval mode (§5.8); custom needs cfas.yaml's rule.
+func (s *Server) SetApproval(ctx context.Context, r api.SetApprovalRequestObject) (api.SetApprovalResponseObject, error) {
+	mode := r.Body.Mode
+	if err := participant(string(r.Params.XCfasParticipant), true, "set the approval mode"); err != nil {
+		return api.SetApproval400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
+	}
+	switch {
+	case !slices.Contains([]api.ApprovalMode{api.Manual, api.Balanced, api.Auto, api.Custom}, mode):
+		return api.SetApproval400JSONResponse{BadRequestJSONResponse: bad("approval is manual, balanced, auto or custom")}, nil
+	case mode == api.Custom && s.cfg.Workreg.Approval.Rule == "":
+		return api.SetApproval400JSONResponse{BadRequestJSONResponse: bad("custom needs workreg.approval.rule in cfas.yaml")}, nil
+	}
+	if err := s.store.SetApprovalMode(ctx, s.cfg.Project, string(mode), s.now()); err != nil {
+		return nil, err
+	}
+	p, err := s.project(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return api.SetApproval200JSONResponse(p), nil
 }
 
 func (s *Server) ListTasks(ctx context.Context, r api.ListTasksRequestObject) (api.ListTasksResponseObject, error) {
@@ -168,8 +210,14 @@ func (s *Server) ClaimTask(ctx context.Context, r api.ClaimTaskRequestObject) (a
 	if err := participant(by, force, "force a claim"); err != nil {
 		return api.ClaimTask400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
-	if r.Body.Issue < 1 {
+	title := strings.TrimSpace(deref(r.Body.Title))
+	switch issue := r.Body.Issue; {
+	case issue != nil && *issue < 1:
 		return api.ClaimTask400JSONResponse{BadRequestJSONResponse: bad("issue must be a positive number")}, nil
+	case issue == nil && s.cfg.Workreg.Issues == "required":
+		return api.ClaimTask400JSONResponse{BadRequestJSONResponse: bad("an issue number is required (workreg.issues is required)")}, nil
+	case issue == nil && title == "":
+		return api.ClaimTask400JSONResponse{BadRequestJSONResponse: bad("a task without an issue needs a title")}, nil
 	}
 	entries, err := s.entries(deref(r.Body.Systems), deref(r.Body.Paths), or(r.Body.Mode, api.Write))
 	if err == nil && len(entries) == 0 {
@@ -178,7 +226,7 @@ func (s *Server) ClaimTask(ctx context.Context, r api.ClaimTaskRequestObject) (a
 	if err != nil {
 		return api.ClaimTask400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
-	t, err := s.store.Claim(ctx, s.cfg.Project, by, r.Body.Issue, entries, force, s.now())
+	t, err := s.store.Claim(ctx, s.cfg.Project, by, r.Body.Issue, title, entries, force, s.now())
 	var conflict *store.ConflictError
 	if errors.As(err, &conflict) {
 		return api.ClaimTask409JSONResponse{ScopeConflictJSONResponse: scopeConflict(conflict)}, nil
@@ -246,10 +294,15 @@ func (s *Server) ChangeState(ctx context.Context, r api.ChangeStateRequestObject
 	if err := participant(by, false, ""); err != nil || !to.Valid() {
 		return api.ChangeState400JSONResponse{BadRequestJSONResponse: bad("needs a valid participant and state")}, nil
 	}
-	if (r.Body.TurnPublication != nil || r.Body.RetryGrant != nil || r.Body.RetryBudgetGeneration != nil) && by != "service:validator" {
-		return api.ChangeState403JSONResponse{ForbiddenJSONResponse: api.ForbiddenJSONResponse(apiError(api.ErrorErrorCodeForbidden, "only validator may publish turns, gate retries or consume retry grants"))}, nil
+	if (r.Body.TurnPublication != nil || r.Body.RetryGrant != nil || r.Body.RetryBudgetGeneration != nil || r.Body.SkipApproval != nil) && by != "service:validator" {
+		return api.ChangeState403JSONResponse{ForbiddenJSONResponse: api.ForbiddenJSONResponse(apiError(api.ErrorErrorCodeForbidden, "only validator may publish turns, gate retries, consume retry grants or pass on an approval choice"))}, nil
 	}
-	t, err := s.store.ChangeState(ctx, r.Id, *r.Body, by, s.now())
+	mode, err := s.approvalMode(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ask := asksApproval(mode, deref(r.Body.SkipApproval))
+	t, err := s.store.ChangeState(ctx, r.Id, *r.Body, by, ask, s.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return api.ChangeState404JSONResponse{NotFoundJSONResponse: notFound("task " + r.Id)}, nil
@@ -260,16 +313,48 @@ func (s *Server) ChangeState(ctx context.Context, r api.ChangeStateRequestObject
 	case err != nil:
 		return nil, err
 	}
+	if to == task.AwaitingApproval && !ask && t.State == api.TaskStateAwaitingApproval {
+		if t, err = s.commitWithoutUser(ctx, t.Id); err != nil {
+			return nil, err
+		}
+	}
 	return api.ChangeState200JSONResponse(t), nil
 }
 
+// asksApproval applies the approval mode (§5.8) to the agent's choice on a pass:
+// a non-empty skip reason commits without the user under balanced and custom.
+func asksApproval(mode, skip string) bool {
+	switch mode {
+	case "auto":
+		return false
+	case "balanced", "custom":
+		return strings.TrimSpace(skip) == ""
+	}
+	return true
+}
+
+// commitWithoutUser commits a passed task the approval mode lets through. A failed
+// commit leaves the task awaiting approval, with an attention event.
+func (s *Server) commitWithoutUser(ctx context.Context, id string) (api.Task, error) {
+	s.outcome.Lock()
+	defer s.outcome.Unlock()
+	t, err := s.store.Task(ctx, id)
+	if err != nil || t.State != api.TaskStateAwaitingApproval {
+		return t, err // changed since: someone else decided
+	}
+	committed, err := s.commit(ctx, t, self)
+	if err != nil {
+		return s.store.CommitFailed(ctx, id, err.Error(), self, s.now())
+	}
+	return committed, nil
+}
+
+// self is workreg acting on its own, as the approver of commits made without the user.
+const self = "service:workreg"
+
 func (s *Server) DescribeTask(ctx context.Context, r api.DescribeTaskRequestObject) (api.DescribeTaskResponseObject, error) {
 	by, info := string(r.Params.XCfasParticipant), *r.Body
-	err := participant(by, false, "")
-	if err == nil {
-		err = task.ValidateCommitInfo(info.Type, info.Summary, info.Notes, s.cfg.Workreg.Commit.Types)
-	}
-	if err != nil {
+	if err := participant(by, false, ""); err != nil {
 		return api.DescribeTask400JSONResponse{BadRequestJSONResponse: bad(err.Error())}, nil
 	}
 	t, err := s.store.SetCommitInfo(ctx, r.Id, info, by, s.now())
@@ -436,7 +521,7 @@ func (s *Server) onlyTaskOf(ctx context.Context, participant string) (*api.TaskR
 	if err != nil || len(tasks) != 1 {
 		return nil, err
 	}
-	return &api.TaskRef{Id: tasks[0].Id, Issue: tasks[0].Issue, Owner: tasks[0].Owner}, nil
+	return &api.TaskRef{Id: tasks[0].Id, Issue: tasks[0].Issue, Title: tasks[0].Title, Owner: tasks[0].Owner}, nil
 }
 
 func (s *Server) GetOwner(ctx context.Context, r api.GetOwnerRequestObject) (api.GetOwnerResponseObject, error) {
@@ -520,45 +605,41 @@ func (s *Server) ApproveTask(ctx context.Context, r api.ApproveTaskRequestObject
 	} else if err != nil {
 		return nil, err
 	}
-	if err := task.Transition(task.State(t.State), task.Done, t.CommitInfo != nil); err != nil {
+	t, err = s.commit(ctx, t, by)
+	switch {
+	case isState(err):
 		return api.ApproveTask409JSONResponse{StateErrorJSONResponse: stateError(err)}, nil
-	}
-	if t.CommitInfo == nil {
-		return api.ApproveTask409JSONResponse{StateErrorJSONResponse: stateError(task.ErrCommitInfoRequired)}, nil
-	}
-	_, own, err := s.audit(ctx, t.Id)
-	if err != nil {
-		return nil, err
-	}
-	if len(own) == 0 {
-		return api.ApproveTask409JSONResponse{StateErrorJSONResponse: api.StateErrorJSONResponse(
-			apiError(api.ErrorErrorCodeInvalidTransition, "task "+t.Id+" has no changed files to commit"))}, nil
-	}
-	paths := make([]string, len(own))
-	for i, c := range own {
-		paths[i] = c.Path
-	}
-	hash, err := s.repo.Commit(ctx, paths, task.Message(task.Commit{
-		Type: t.CommitInfo.Type, System: primarySystem(t), Summary: t.CommitInfo.Summary, Notes: t.CommitInfo.Notes,
-		Issue: t.Issue, Task: t.Id, Agent: string(t.Owner), TestRef: deref(t.TestRef), ApprovedBy: by,
-	}))
-	if err != nil {
-		return nil, err
-	}
-	t, err = s.store.Approve(ctx, t.Id, hash, by, s.now())
-	if err != nil {
+	case err != nil:
 		return nil, err
 	}
 	return api.ApproveTask200JSONResponse(t), nil
 }
 
-func primarySystem(t api.Task) string {
-	for _, e := range t.Scope {
-		if e.System != nil {
-			return *e.System
-		}
+// commit commits exactly the task's changed files with its message as written, and
+// moves it to done (§5.8). The caller holds s.outcome.
+func (s *Server) commit(ctx context.Context, t api.Task, by string) (api.Task, error) {
+	if err := task.Transition(task.State(t.State), task.Done, t.CommitInfo != nil); err != nil {
+		return t, err
 	}
-	return ""
+	if t.CommitInfo == nil {
+		return t, task.ErrCommitInfoRequired
+	}
+	_, own, err := s.audit(ctx, t.Id)
+	if err != nil {
+		return t, err
+	}
+	if len(own) == 0 {
+		return t, fmt.Errorf("%w: task %s has no changed files to commit", task.ErrInvalidTransition, t.Id)
+	}
+	paths := make([]string, len(own))
+	for i, c := range own {
+		paths[i] = c.Path
+	}
+	hash, err := s.repo.Commit(ctx, paths, t.CommitInfo.Message)
+	if err != nil {
+		return t, err
+	}
+	return s.store.Approve(ctx, t.Id, hash, by, s.now())
 }
 
 func (s *Server) RejectTask(ctx context.Context, r api.RejectTaskRequestObject) (api.RejectTaskResponseObject, error) {
@@ -802,4 +883,11 @@ func or[T any](p *T, fallback T) T {
 		return fallback
 	}
 	return *p
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

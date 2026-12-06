@@ -19,8 +19,8 @@ workreg:
     - "**/*.asset"
     - "ProjectSettings/**"
     - "Packages/manifest.json"
-  commit:
-    types: [feat, fix, refactor, perf, test, art, chore, docs]
+  issues: optional
+  approval: { mode: custom, rule: "ask when a scene changes" }
   staleAfterHours: 6
   notifyCommand: ""
 validator:
@@ -49,8 +49,11 @@ func TestParsePlanExample(t *testing.T) {
 	if got := c.Workreg.Systems["combat"]; !slices.Equal(got, []string{"Assets/Game/Combat/**"}) {
 		t.Errorf("systems[combat] = %v", got)
 	}
-	if len(c.Workreg.Systems) != 3 || len(c.Workreg.Exclusive) != 5 || len(c.Workreg.Commit.Types) != 8 {
-		t.Errorf("got %d systems, %d exclusive, %d commit types", len(c.Workreg.Systems), len(c.Workreg.Exclusive), len(c.Workreg.Commit.Types))
+	if len(c.Workreg.Systems) != 3 || len(c.Workreg.Exclusive) != 5 {
+		t.Errorf("got %d systems, %d exclusive", len(c.Workreg.Systems), len(c.Workreg.Exclusive))
+	}
+	if c.Workreg.Issues != "optional" || c.Workreg.Approval != (Policy{"custom", "ask when a scene changes"}) {
+		t.Errorf("issues = %q, approval = %+v", c.Workreg.Issues, c.Workreg.Approval)
 	}
 	if c.Workreg.StaleAfterHours != 6 {
 		t.Errorf("staleAfterHours = %d", c.Workreg.StaleAfterHours)
@@ -64,9 +67,35 @@ func TestParseRejects(t *testing.T) {
 		"system without globs": "project: g\nworkreg:\n  systems:\n    ui: []\n",
 		"project with a slash": "project: a/b\n",
 		"project of dots":      "project: ..\n",
+		"unknown issues":       "project: g\nworkreg:\n  issues: sometimes\n",
+		"unknown approval":     "project: g\nworkreg:\n  approval: never\n",
+		"custom without rule":  "project: g\nworkreg:\n  approval: custom\n",
 	} {
 		if _, err := Parse([]byte(doc)); err == nil {
 			t.Errorf("%s: got no error", name)
+		}
+	}
+}
+
+func TestParseModes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, doc string
+		issues    string
+		approval  Policy
+	}{
+		{"defaults keep today's behaviour", "project: g\n", "required", Policy{Mode: "manual"}},
+		{"an old commit section still loads", "project: g\nworkreg:\n  commit: { types: [feat] }\n", "required", Policy{Mode: "manual"}},
+		{"a bare mode", "project: g\nworkreg:\n  approval: auto\n", "required", Policy{Mode: "auto"}},
+		{"a mapping", "project: g\nworkreg:\n  approval: { mode: balanced }\n", "required", Policy{Mode: "balanced"}},
+	} {
+		c, err := Parse([]byte(tc.doc))
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if c.Workreg.Issues != tc.issues || c.Workreg.Approval != tc.approval {
+			t.Errorf("%s: issues %q, approval %+v", tc.name, c.Workreg.Issues, c.Workreg.Approval)
 		}
 	}
 }

@@ -28,7 +28,7 @@ func TestWakeCheckNotifiesNoOne(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := context.Background()
-	if _, err := s.Claim(ctx, "game", "claude:1", 1, nil, false, time.Unix(0, 0)); err != nil {
+	if _, err := s.Claim(ctx, "game", "claude:1", issue(1), "", nil, false, time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	changed, cancel := s.Subscribe()
@@ -54,7 +54,7 @@ func TestUnblockWakesOnlyWhenSomeoneElseUnblocks(t *testing.T) {
 		{"the owner unblocks itself", "claude:1", false},
 	} {
 		s := open(t)
-		if _, err := s.Claim(ctx, "game", "claude:1", 1, nil, false, at); err != nil {
+		if _, err := s.Claim(ctx, "game", "claude:1", issue(1), "", nil, false, at); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.Block(ctx, "T1", api.Blocker{Kind: api.Reason, Text: "waiting for art"}, "claude:1", at); err != nil {
@@ -91,9 +91,9 @@ func TestRetryAnswerCannotReplay(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err = s.Claim(ctx, "game", owner, 1, nil, false, at)
+			_, err = s.Claim(ctx, "game", owner, issue(1), "", nil, false, at)
 			must(err)
-			_, err = s.SetCommitInfo(ctx, "T1", api.CommitInfo{Summary: "Fix bug"}, owner, at)
+			_, err = s.SetCommitInfo(ctx, "T1", api.CommitInfo{Message: "Fix bug"}, owner, at)
 			must(err)
 			budget := api.RetryBudget{Id: "first", Generation: 4}
 			blocker := api.Blocker{Kind: api.Question, Text: "Retry?", RetryBudget: &budget}
@@ -107,7 +107,7 @@ func TestRetryAnswerCannotReplay(t *testing.T) {
 			}
 			wantState := api.TaskStateImplementing
 			if step != "before consumption" {
-				_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateAwaitingTest, RetryGrant: grant}, validator, at)
+				_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateAwaitingTest, RetryGrant: grant}, validator, true, at)
 				must(err)
 				wantState = api.TaskStateAwaitingTest
 				grant = nil
@@ -127,13 +127,13 @@ func TestRetryAnswerCannotReplay(t *testing.T) {
 			}
 			if step == "after reopening" {
 				if current.State == api.TaskStateAwaitingTest {
-					_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateImplementing}, validator, at)
+					_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateImplementing}, validator, true, at)
 					must(err)
 				}
 				if _, err := s.Block(ctx, "T1", blocker, validator, at); !errors.Is(err, task.ErrInvalidTransition) {
 					t.Errorf("reissued consumed challenge: got %v, want state conflict", err)
 				}
-				_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateBlocked}, owner, at)
+				_, err = s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateBlocked}, owner, true, at)
 				must(err)
 				if _, err := s.Unblock(ctx, "T1", "retry", &budget, human, at); !errors.Is(err, task.ErrInvalidTransition) {
 					t.Errorf("answered retained blocker: got %v, want state conflict", err)
@@ -170,17 +170,17 @@ func TestUnblockRequiresBlockedState(t *testing.T) {
 			ctx, at := context.Background(), time.Unix(0, 0)
 			s := open(t)
 			const owner = "claude:1"
-			if _, err := s.Claim(ctx, "game", owner, 1, nil, false, at); err != nil {
+			if _, err := s.Claim(ctx, "game", owner, issue(1), "", nil, false, at); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.SetCommitInfo(ctx, "T1", api.CommitInfo{Summary: "Fix bug"}, owner, at); err != nil {
+			if _, err := s.SetCommitInfo(ctx, "T1", api.CommitInfo{Message: "Fix bug"}, owner, at); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateAwaitingTest}, owner, at); err != nil {
+			if _, err := s.ChangeState(ctx, "T1", api.StateChange{State: api.TaskStateAwaitingTest}, owner, true, at); err != nil {
 				t.Fatal(err)
 			}
 			if state == api.TaskStateFailed {
-				if _, err := s.ChangeState(ctx, "T1", api.StateChange{State: state}, "service:validator", at); err != nil {
+				if _, err := s.ChangeState(ctx, "T1", api.StateChange{State: state}, "service:validator", true, at); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -195,7 +195,7 @@ func TestClaimRegistersNewParticipant(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	ctx := context.Background()
-	if _, err := s.Claim(ctx, "game", "claude:7", 12, nil, false, time.Unix(0, 0)); err != nil {
+	if _, err := s.Claim(ctx, "game", "claude:7", issue(12), "", nil, false, time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -217,7 +217,7 @@ func TestConcurrentClaimsAreAtomic(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := s.Claim(context.Background(), "game", "claude:1", i+1,
+			_, err := s.Claim(context.Background(), "game", "claude:1", issue(i+1), "",
 				[]api.ScopeEntry{{Glob: "Assets/UI/**", Mode: api.Write}}, false, time.Unix(0, 0))
 			var conflict *ConflictError
 			mu.Lock()
@@ -268,6 +268,38 @@ func TestOpenUpgradesVersion1Database(t *testing.T) {
 	}
 }
 
+func TestUpgradeKeepsCommitInfoAsMessage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, info, want string }{
+		{"notes", `{"type":"feat","summary":"Add menu","notes":["Opens on Esc","- Closes on click"]}`, "feat: Add menu\n\n- Opens on Esc\n- Closes on click"},
+		{"no notes", `{"type":"fix","summary":"Fix jump","notes":[]}`, "fix: Fix jump"},
+	} {
+		path := filepath.Join(t.TempDir(), "workreg.db")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(schemaV1 + "PRAGMA user_version = 1;"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO participants VALUES ('claude:1', 'x');
+			INSERT INTO tasks(project, issue, owner, state, commit_info, created_at, updated_at)
+			VALUES ('game', 0, 'claude:1', 'implementing', ?, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`, tc.info); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := s.Task(context.Background(), "T1")
+		s.Close()
+		if err != nil || task.CommitInfo == nil || task.CommitInfo.Message != tc.want || task.Issue != nil {
+			t.Errorf("%s: got %+v %v", tc.name, task, err)
+		}
+	}
+}
+
 func TestRegistrationEvents(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -293,3 +325,5 @@ func TestRegistrationEvents(t *testing.T) {
 		t.Errorf("events %v, want %v", types, want)
 	}
 }
+
+func issue(n int) *int { return &n }

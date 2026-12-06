@@ -49,7 +49,7 @@ func (c cli) agents(args []string) int {
 					seen[label] = true
 				}
 			}
-			fmt.Fprintf(c.stdout, "  %s · issue #%d", t.Id, t.Issue)
+			fmt.Fprintf(c.stdout, "  %s · %s", t.Id, agentview.TaskLabel(t.Issue, t.Title))
 			if len(scope) > 0 {
 				fmt.Fprintf(c.stdout, " · %s", strings.Join(scope, ", "))
 			}

@@ -73,7 +73,7 @@ func (r *Repo) Status(ctx context.Context) ([]Change, error) {
 	return changes, nil
 }
 
-// Commit commits exactly paths (new, changed or deleted) with message and returns
+// Commit commits exactly paths (new, changed or deleted) with message, unaltered, and returns
 // the commit hash. Other staged changes stay staged and out of the commit.
 func (r *Repo) Commit(ctx context.Context, paths []string, message string) (string, error) {
 	r.mu.Lock()
@@ -82,7 +82,7 @@ func (r *Repo) Commit(ctx context.Context, paths []string, message string) (stri
 	if _, err := r.git(ctx, "", append([]string{"add", "-A"}, pathspec...)...); err != nil {
 		return "", err
 	}
-	if _, err := r.git(ctx, message, append([]string{"commit", "-q", "--only", "-F", "-"}, pathspec...)...); err != nil {
+	if _, err := r.git(ctx, message, append([]string{"commit", "-q", "--only", "--cleanup=verbatim", "-F", "-"}, pathspec...)...); err != nil {
 		return "", err
 	}
 	hash, err := r.git(ctx, "", "rev-parse", "HEAD")

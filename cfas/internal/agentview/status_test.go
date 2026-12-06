@@ -46,3 +46,22 @@ func TestStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskLabel(t *testing.T) {
+	t.Parallel()
+	issue, title := 12, "jump buffer"
+	for _, tt := range []struct {
+		issue *int
+		title *string
+		want  string
+	}{
+		{&issue, nil, "issue #12"},
+		{&issue, &title, "issue #12"},
+		{nil, &title, "jump buffer"},
+		{nil, nil, ""},
+	} {
+		if got := TaskLabel(tt.issue, tt.title); got != tt.want {
+			t.Errorf("TaskLabel(%v, %v) = %q, want %q", tt.issue, tt.title, got, tt.want)
+		}
+	}
+}
