@@ -22,18 +22,16 @@
       { "hooks": [{ "type": "command", "command": "cfas hook claude session-end" }] }
     ]
   },
-  "permissions": {
-    "deny": [
-      "PowerShell",
-      "Bash(unity *recompile*)",
-      "Bash(unity *refresh*)",
-      "Bash(git switch*)",
-      "Bash(git checkout*)",
-      "Bash(git rebase*)",
-      "Bash(git stash*)",
-      "Bash(git reset*)",
-      "Bash(git commit*)",
-      "Bash(git push*)"
-    ]
-  }
+  "legacyDeny": [
+    "PowerShell",
+    "Bash(unity *recompile*)",
+    "Bash(unity *refresh*)",
+    "Bash(git switch*)",
+    "Bash(git checkout*)",
+    "Bash(git rebase*)",
+    "Bash(git stash*)",
+    "Bash(git reset*)",
+    "Bash(git commit*)",
+    "Bash(git push*)"
+  ]
 }

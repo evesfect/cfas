@@ -44,7 +44,7 @@ const (
 
 // hook handles one agent CLI hook event (PLAN.md §6.4) and prints the decision.
 // The CLIs treat a failing hook as "allow", so every refusal is an explicit decision.
-func (c cli) hook(args []string, stdin io.Reader, validatorURL string) int {
+func (c cli) hook(args []string, stdin io.Reader, workregURL, validatorURL string) int {
 	if len(args) != 2 || (args[0] != string(workreg.Claude) && args[0] != string(workreg.Codex)) {
 		fmt.Fprintln(c.stderr, "usage: cfas hook claude|codex prompt|pre-tool|post-tool|stop|permission-request|notification|session-end")
 		return 1
@@ -54,7 +54,35 @@ func (c cli) hook(args []string, stdin io.Reader, validatorURL string) int {
 		fmt.Fprintln(c.stderr, "hook payload:", err)
 		return 1
 	}
-	h := hookRun{cli: c, kind: args[0], p: p, validatorURL: validatorURL}
+	switch args[1] {
+	case "prompt", "pre-tool", "post-tool", "stop", "notification", "permission-request", "session-end":
+	default:
+		fmt.Fprintf(c.stderr, "unknown hook event %q\n", args[1])
+		return 1
+	}
+	if p.Cwd == "" || p.SessionID == "" {
+		return 0
+	}
+	root, err := checkoutRoot(p.Cwd)
+	if err == nil {
+		if root == "" {
+			return 0
+		}
+		_, err = os.Stat(c.enrollmentPath(root, args[0], p.SessionID))
+		if errors.Is(err, os.ErrNotExist) {
+			return 0
+		}
+	}
+	if err != nil {
+		err = fmt.Errorf("cannot check local CFAS enrollment: %w", err)
+	} else if c.client, err = workreg.NewClientWithResponses(workregURL); err != nil {
+		err = fmt.Errorf("invalid workreg URL: %w", err)
+	}
+	// An unresponsive service must not run out the agent CLI's hook timeout.
+	ctx, cancel := context.WithTimeout(c.ctx, 3*time.Second)
+	defer cancel()
+	c.ctx = ctx
+	h := hookRun{cli: c, root: root, kind: args[0], p: p, validatorURL: validatorURL, setupErr: err}
 	switch args[1] {
 	case "prompt":
 		return h.prompt()
@@ -79,14 +107,14 @@ func (c cli) hook(args []string, stdin io.Reader, validatorURL string) int {
 		h.sessionActivity(workreg.Gone)
 		return 0
 	}
-	fmt.Fprintf(c.stderr, "unknown hook event %q\n", args[1])
-	return 1
+	return 0
 }
 
 type hookRun struct {
 	cli
-	kind, validatorURL string
-	p                  payload
+	root, kind, validatorURL string
+	p                        payload
+	setupErr                 error
 }
 
 var errWorkregDown = errors.New("workreg is not running: start CFAS with cfas up")
@@ -95,7 +123,7 @@ func (h hookRun) sessionActivity(a workreg.ParticipantActivity) {
 	ctx, cancel := context.WithTimeout(h.ctx, time.Second)
 	defer cancel()
 	h.ctx = ctx
-	if who, err := h.participant(); err == nil && who != "" {
+	if who, err := h.participant(); err == nil {
 		h.reportActivity(who, a)
 	}
 }
@@ -108,21 +136,24 @@ func (h hookRun) reportActivity(who string, a workreg.ParticipantActivity) {
 		&workreg.SetParticipantActivityParams{XCfasParticipant: who}, workreg.ActivityReport{Activity: a})
 }
 
-// participant is the session's participant: "" for an unregistered session.
+// participant resolves an enrolled session against the live coordinator.
 func (h hookRun) participant() (string, error) {
-	if h.p.SessionID == "" {
-		return "", nil
+	if h.setupErr != nil {
+		return "", h.setupErr
+	}
+	if err := h.verifyWorkreg(h.root); err != nil {
+		return "", err
 	}
 	r, err := h.client.ResolveParticipantWithResponse(h.ctx, &workreg.ResolveParticipantParams{AgentSession: h.kind + "/" + h.p.SessionID})
 	switch {
 	case err != nil:
 		return "", errWorkregDown
-	case r.JSON200 != nil:
+	case r.JSON200 != nil && r.JSON200.Id != "":
 		return r.JSON200.Id, nil
 	case r.StatusCode() == http.StatusNotFound:
-		return "", nil
+		return "", errNotRegistered
 	}
-	return "", fmt.Errorf("workreg: %s", r.Body)
+	return "", fmt.Errorf("workreg could not resolve the session (HTTP %d)", r.StatusCode())
 }
 
 func (h hookRun) emit(v any) int {
@@ -147,18 +178,21 @@ func (h hookRun) deny(format string, a ...any) int {
 
 // prompt handles UserPromptSubmit: /approve and /reject (Codex: $approve, $reject)
 // decide the session's task as the human owner and never reach the model (§5.8);
-// any other user reply unblocks the session's blocked tasks (§5.10).
+// an ordinary user reply unblocks the session's blocked tasks (§5.10).
 func (h hookRun) prompt() int {
 	text := strings.TrimSpace(h.p.Prompt)
 	var word, rest string // the first word, split at any whitespace, newlines too
 	if f := strings.Fields(text); len(f) > 0 {
 		word, rest = f[0], strings.TrimPrefix(text, f[0])
 	}
+	if word == "/cfas" || word == "$cfas" {
+		return 0
+	}
 	command := strings.TrimPrefix(strings.TrimPrefix(word, "/"), "$")
 	isCommand := command != word && (command == "approve" || command == "reject")
 	who, err := h.participant()
 	if !isCommand {
-		if err != nil || who == "" {
+		if err != nil {
 			return 0
 		}
 		h.reportActivity(who, workreg.Working)
@@ -170,9 +204,7 @@ func (h hookRun) prompt() int {
 	if err != nil {
 		return h.block("%v", err)
 	}
-	if who == "" {
-		return h.block("This session is not registered with CFAS, so it has no task to %s.", command)
-	}
+
 	owner, err := ownerOf(h.p.Cwd)
 	if err != nil {
 		return h.block("%v", err)
@@ -289,8 +321,7 @@ func ownerOf(dir string) (string, error) {
 // humanName is workreg's form of a human's name.
 var humanName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// forbidden are shell commands an agent must not run (§5.1): git commands that
-// change the branch or history, and anything that acts as a human or as CFAS itself.
+// forbidden are shell commands an agent must not run (§5.1), even in its turn.
 //
 // shortcut: this matches the command text, so a command built in a script or a
 // variable gets through; the hook guards well-meaning agents, not a sandbox.
@@ -301,6 +332,8 @@ var forbidden = []struct {
 }{
 	{subcommand("git", "switch|checkout|rebase|stash|reset|commit|push"),
 		"never switch, check out, rebase, stash, reset, commit or push: the user commits through /approve"},
+	{subcommand("unity", "recompile|refresh"),
+		"only validator recompiles or refreshes Unity"},
 	{subcommand("workreg", "approve|reject|release|recover"),
 		"only the user approves, rejects, releases or recovers a task"},
 	{subcommand("cfas", "approve|reject|answer"),
@@ -319,14 +352,22 @@ func subcommand(tool, names string) *regexp.Regexp {
 
 var mentionsUnity = regexp.MustCompile(`(?i)\bunity(\.exe)?\b`)
 
+var enrollmentRecovery = regexp.MustCompile(`^[ \t]*cfas[ \t]+(register|unregister)[ \t]*$`)
+
 // preTool handles PreToolUse: forbidden shell commands, the turn check for engine
 // commands (§5.6) and the write-hold for file writes (§5.3).
 func (h hookRun) preTool() int {
 	who, err := h.participant()
-	if err != nil || who == "" {
-		return 0 // CFAS is not running, or the session takes no part
+	if err != nil {
+		if errors.Is(err, errNotRegistered) && h.p.ToolName == "Bash" && enrollmentRecovery.MatchString(h.p.ToolInput.Command) {
+			return 0
+		}
+		return h.deny("CFAS: %v", err)
 	}
 	h.reportActivity(who, workreg.Working)
+	if h.p.ToolName == "PowerShell" {
+		return h.deny("CFAS: use Bash for shell commands while enrolled.")
+	}
 	if h.p.ToolName == "Bash" {
 		cmd := h.p.ToolInput.Command
 		for _, f := range forbidden {
@@ -339,6 +380,13 @@ func (h hookRun) preTool() int {
 		}
 		v, err := validator.NewClientWithResponses(h.validatorURL)
 		if err != nil {
+			return h.deny("CFAS: %v", err)
+		}
+		status, err := v.GetStatusWithResponse(h.ctx)
+		if err != nil || status.JSON200 == nil {
+			return h.deny("CFAS: validator cannot report its checkout; is validator running?")
+		}
+		if err := verifyCheckout("validator", h.root, status.JSON200.Repo); err != nil {
 			return h.deny("CFAS: %v", err)
 		}
 		r, err := v.CheckTurnWithResponse(h.ctx, &validator.CheckTurnParams{Participant: who, Command: cmd})
@@ -376,7 +424,7 @@ func bodyOfAny(r *validator.CheckTurnResponse) []byte {
 // postTool records which files the session wrote, for the audit (§5.2).
 func (h hookRun) postTool() int {
 	who, err := h.participant()
-	if err != nil || who == "" {
+	if err != nil {
 		return 0
 	}
 	h.reportActivity(who, workreg.Working)

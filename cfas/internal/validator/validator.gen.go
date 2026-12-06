@@ -296,7 +296,10 @@ type Status struct {
 	// Lock idle or round:<id>.
 	Lock     string   `json:"lock"`
 	Priority Priority `json:"priority"`
-	Round    *Round   `json:"round,omitempty"`
+
+	// Repo Absolute path on the service host to the Git checkout Validator serves.
+	Repo  string `json:"repo"`
+	Round *Round `json:"round,omitempty"`
 }
 
 // TaskResult defines model for TaskResult.

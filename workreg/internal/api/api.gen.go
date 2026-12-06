@@ -332,6 +332,9 @@ type ParticipantRecord struct {
 // Project defines model for Project.
 type Project struct {
 	Name string `json:"name"`
+
+	// Repo Absolute path on the service host to the Git checkout Workreg serves.
+	Repo string `json:"repo"`
 }
 
 // Registration Claude and Codex need a session; a human needs a name. Agents and shells may set a display name on first registration.

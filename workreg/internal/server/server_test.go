@@ -172,9 +172,16 @@ func errorCode(t *testing.T, raw []byte) api.ErrorErrorCode {
 
 func TestListProjects(t *testing.T) {
 	t.Parallel()
-	r, err := newEnv(t).client.ListProjectsWithResponse(context.Background())
-	if err != nil || r.JSON200 == nil || len(*r.JSON200) != 1 || (*r.JSON200)[0].Name != "game" {
-		t.Fatalf("got %v %s", err, r.Body)
+	e := newEnv(t)
+	r, err := e.client.ListProjectsWithResponse(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.JSON200 == nil || len(*r.JSON200) != 1 {
+		t.Fatalf("got %s, want one project", r.Body)
+	}
+	if p := (*r.JSON200)[0]; p.Name != "game" || p.Repo != e.repo {
+		t.Fatalf("got %s, want game at %s", r.Body, e.repo)
 	}
 }
 

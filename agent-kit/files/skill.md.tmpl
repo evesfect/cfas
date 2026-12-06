@@ -1,14 +1,23 @@
 ---
 name: cfas
-description: Commands for working on a task under CFAS in this repository (claiming, scopes, readiness, waiting, turns in the Unity Editor, questions). Use whenever you claim, change, test or finish a task here.
+description: Join CFAS in this session when the user explicitly invokes this skill.
+{{if .ManualFrontmatter}}disable-model-invocation: true
+{{end -}}
 ---
 
-# CFAS commands
+# Working with CFAS
 
-Follow the "Working with CFAS" steps in {{.Instructions}}. Every command prints JSON with `--json` and exits 0 ok, 1 error, 2 conflict, denied or held.
+1. Run `cfas register` only on the user's explicit opt-in. If it fails, explain why the session did not join. Don't start the coordinated task or silently switch to editing without CFAS. If you have not opted in, do not check for CFAS or change your normal workflow.
+2. Run `workreg list --mine`. Resume the existing task if this is a follow-up; don't claim it again. For a new task, get its positive issue number from the user if missing and read the task. Claim before making changes. If a claim conflicts, report the holders to the user and stop; there is no task ID to block.
+3. Implement within your scope. Before editing outside it, use `workreg scope add`. Use an idempotent setup script rather than editing scene, prefab or asset YAML by hand. Check your changes against the acceptance criteria.
+4. Describe the task, then declare it ready. Wait: {{.Wait}}
+5. On `testing`, use your Editor turn to test, stop Play Mode, then run `validator done`. If it passed, report what changed and was tested and ask the user to run `{{.Approve}}` or `{{.Reject}} <what to fix>`; wait again. On `failed`, read the result or rejection and fix the reported problem before declaring ready again. On `answered`, resume. On `done` or `released`, stop.
+6. If you need a decision on a claimed task, run `workreg blocker T --question "..."`, ask the user, and end your turn. If CFAS becomes unavailable after joining, pause coordinated work and tell the user what needs restoring.
+
+While joined, never switch, rebase, stash, reset, commit, push, approve, reject or release yourself, or act as a human (`--as human:...`). Do not mix uncoordinated edits or Editor use into the checkout during active CFAS work.
 
 ## Taking part
-- `cfas register` binds this session; `cfas whoami` shows who you are.
+- `cfas whoami` shows the session identity; `cfas unregister` leaves CFAS.
 
 ## Tasks (`workreg`)
 - `workreg list [--active] [--mine]`, `workreg show T`

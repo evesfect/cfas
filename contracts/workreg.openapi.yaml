@@ -746,9 +746,12 @@ components:
 
     Project:
       type: object
-      required: [name]
+      required: [name, repo]
       properties:
         name: { type: string }
+        repo:
+          type: string
+          description: Absolute path on the service host to the Git checkout Workreg serves.
 
     TaskState:
       type: string

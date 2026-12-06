@@ -344,7 +344,7 @@ func (s *Scheduler) GetResult(ctx context.Context, r api.GetResultRequestObject)
 func (s *Scheduler) GetStatus(context.Context, api.GetStatusRequestObject) (api.GetStatusResponseObject, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := api.Status{Lock: "idle", Priority: s.priority, Editor: s.health}
+	st := api.Status{Repo: s.repo, Lock: "idle", Priority: s.priority, Editor: s.health}
 	if r := s.round; r != nil {
 		v := s.view(r)
 		st.Round = &v

@@ -728,7 +728,12 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 	if fs.Parse(args) != nil {
 		return 1
 	}
-	cfg, err := config.Load(filepath.Join(*repo, "cfas.yaml"))
+	root, err := filepath.Abs(*repo)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	cfg, err := config.Load(filepath.Join(root, "cfas.yaml"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -746,7 +751,7 @@ func serve(args []string, stderr io.Writer, getenv func(string) string) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	svc := server.New(s, cfg, git.New(*repo), time.Now)
+	svc := server.New(s, cfg, git.New(root), time.Now)
 	go func() {
 		tick := time.NewTicker(sweepInterval)
 		defer tick.Stop()

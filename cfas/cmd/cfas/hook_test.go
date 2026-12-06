@@ -15,7 +15,7 @@ import (
 
 // fakeServices answers the hooks' calls to workreg and validator and records the
 // ones that change something. claude/s1 is claude:1, which owns tasks.
-func fakeServices(t *testing.T, tasks string) (workregURL, validatorURL string, requests *[]string) {
+func fakeServices(t *testing.T, tasks, repo, validatorRepo string) (workregURL, validatorURL string, requests *[]string) {
 	t.Helper()
 	var got []string
 	record := func(r *http.Request, what string) {
@@ -26,6 +26,12 @@ func fakeServices(t *testing.T, tasks string) (workregURL, validatorURL string, 
 		io.WriteString(w, v)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /projects", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, `[{"name":"game","repo":`+quotedPath(repo)+`}]`)
+	})
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, `{"repo":`+quotedPath(validatorRepo)+`}`)
+	})
 	mux.HandleFunc("GET /participants/resolve", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("agentSession") != "claude/s1" {
 			http.Error(w, `{"error":{"code":"not_found","message":"no"}}`, http.StatusNotFound)
@@ -83,7 +89,7 @@ const (
 
 func TestHook(t *testing.T) {
 	t.Parallel()
-	repo := t.TempDir()
+	repo := enrollmentCheckout(t)
 	if err := os.WriteFile(filepath.Join(repo, "cfas.yaml"), []byte("project: game\nowner: eve\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +111,7 @@ func TestHook(t *testing.T) {
 		in                 input
 		stdout             string // a substring; "" means no output
 		requests           []string
+		otherValidator     bool
 	}{
 		{name: "/approve commits the session's task as the owner", event: "prompt", tasks: awaitingApproval, in: prompt("/approve"),
 			stdout: `"decision":"block","reason":"Approved T1 as human:eve: committed abc1234."`, requests: []string{"approve T1 as human:eve"}},
@@ -118,13 +125,17 @@ func TestHook(t *testing.T) {
 		{name: "nothing to approve", event: "prompt", tasks: `[]`, in: prompt("/approve"), stdout: "no task awaiting approval"},
 		{name: "two tasks to approve", event: "prompt", tasks: `[{"id":"T1","state":"awaiting-approval","owner":"claude:1"},{"id":"T2","state":"awaiting-approval","owner":"claude:1"}]`,
 			in: prompt("/approve"), stdout: "several tasks awaiting approval (T1, T2)"},
-		{name: "an unregistered session cannot approve", event: "prompt", tasks: awaitingApproval,
-			in: input{SessionID: "other", Cwd: repo, Prompt: "/approve"}, stdout: "not registered"},
+		{name: "an unregistered session's approval-shaped prompt passes through", event: "prompt", tasks: awaitingApproval,
+			in: input{SessionID: "other", Cwd: repo, Prompt: "/approve"}},
 		{name: "a longer word is not the command", event: "prompt", tasks: awaitingApproval, in: prompt("/approvals")},
 		{name: "a reply unblocks a blocked task", event: "prompt", tasks: blocked, in: prompt("use the old sprite"),
 			requests: []string{`unblock T1 {"answer":"use the old sprite"} as human:eve`}},
 		{name: "a Codex wake-up is not a reply", event: "prompt", tasks: blocked, in: prompt(`[cfas wake] {"reason":"answered"}`)},
 		{name: "a Claude task notification is not a reply", event: "prompt", tasks: blocked, in: prompt("<task-notification> wait exited")},
+		{name: "a Claude CFAS invocation is not a reply", event: "prompt", tasks: blocked, in: prompt(" /cfas register ")},
+		{name: "a Codex CFAS invocation is not a reply", event: "prompt", tasks: blocked, in: prompt("$cfas\nunregister")},
+		{name: "a similar word is still a reply", event: "prompt", tasks: blocked, in: prompt("$cfaster"),
+			requests: []string{`unblock T1 {"answer":"$cfaster"} as human:eve`}},
 		{name: "a reply with nothing blocked", event: "prompt", tasks: awaitingApproval, in: prompt("looks good")},
 
 		{name: "git commit is denied", event: "pre-tool", in: bash("git -C . commit -m x"), stdout: `"permissionDecision":"deny"`},
@@ -136,6 +147,10 @@ func TestHook(t *testing.T) {
 		{name: "setting CFAS_ID to a human is denied", event: "pre-tool", in: bash(`$env:CFAS_ID = "human:eve"; workreg unblock T1`), stdout: "never act as a human"},
 		{name: "codex queue is denied", event: "pre-tool", in: bash(`codex queue --thread x --message "$approve"`), stdout: "not for agents"},
 		{name: "a unity command asks validator", event: "pre-tool", in: bash("unity command editor status"), requests: []string{"turn-check claude:1"}},
+		{name: "a unity command is denied for a different validator checkout", event: "pre-tool", in: bash("unity command editor status"),
+			otherValidator: true, stdout: "validator serves a different checkout"},
+		{name: "unity refresh is reserved for validator", event: "pre-tool", in: bash("unity --project-path . refresh"), stdout: `"permissionDecision":"deny"`},
+		{name: "unity recompile is reserved for validator", event: "pre-tool", in: bash("unity recompile"), stdout: `"permissionDecision":"deny"`},
 		{name: "a refused unity command is denied", event: "pre-tool", in: bash("unity command editor.playmode start"),
 			stdout: "CFAS: it is not your turn.", requests: []string{"turn-check claude:1"}},
 		{name: "an unregistered session is not checked", event: "pre-tool",
@@ -153,11 +168,17 @@ func TestHook(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			wr, va, requests := fakeServices(t, tt.tasks)
-			env := map[string]string{"WORKREG_URL": wr, "VALIDATOR_URL": va}
+			validatorRepo := repo
+			if tt.otherValidator {
+				validatorRepo = t.TempDir()
+			}
+			wr, va, requests := fakeServices(t, tt.tasks, repo, validatorRepo)
+			env := map[string]string{"WORKREG_URL": wr, "VALIDATOR_URL": va, "LOCALAPPDATA": t.TempDir()}
+			getenv := func(k string) string { return env[k] }
+			seedEnrollment(t, getenv, repo, "claude", "s1")
 			payload, _ := json.Marshal(tt.in)
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), []string{"hook", "claude", tt.event}, bytes.NewReader(payload), &stdout, &stderr, func(k string) string { return env[k] })
+			code := run(context.Background(), []string{"hook", "claude", tt.event}, bytes.NewReader(payload), &stdout, &stderr, getenv)
 			if code != 0 || tt.stdout == "" && stdout.Len() > 0 || !strings.Contains(stdout.String(), tt.stdout) {
 				t.Errorf("exit %d, stdout %q (stderr %q); want %q", code, stdout.String(), stderr.String(), tt.stdout)
 			}
@@ -171,18 +192,5 @@ func TestHook(t *testing.T) {
 				t.Errorf("requests %q, want %q", changed, tt.requests)
 			}
 		})
-	}
-}
-
-func TestHookWithoutWorkreg(t *testing.T) {
-	t.Parallel()
-	env := map[string]string{"WORKREG_URL": "http://127.0.0.1:1"}
-	for event, want := range map[string]string{"prompt": "workreg is not running", "pre-tool": ""} {
-		payload := `{"session_id":"s1","cwd":".","prompt":"/approve","tool_name":"Bash","tool_input":{"command":"git commit"}}`
-		var stdout bytes.Buffer
-		run(context.Background(), []string{"hook", "claude", event}, strings.NewReader(payload), &stdout, io.Discard, func(k string) string { return env[k] })
-		if want == "" && stdout.Len() > 0 || !strings.Contains(stdout.String(), want) {
-			t.Errorf("%s without workreg: %q, want %q", event, stdout.String(), want)
-		}
 	}
 }

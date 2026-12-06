@@ -16,7 +16,7 @@ CFAS is used by agents that are **already running** and have registered. How the
 1. `workreg`, the work registry: participants, claims, scopes, conflicts, task state, agent activity, waiting and waking, approval, commits.
 2. `validator`, the engine scheduler: priority, rounds, the barrier, batched compiles, setup scripts, test turns.
 3. `cfas`, the CLI: runs the services, registers agents, onboards a game repo, and gives short commands for everything a human does (§6.6).
-4. `agent-kit`: the policy, the `cfas` skill, the CLAUDE.md/AGENTS.md templates, the `/approve` and `/reject` commands, the hooks and the permission rules that `cfas init` writes into a game repo.
+4. `agent-kit`: the opt-in `cfas` skill, the `/approve` and `/reject` commands, and the hooks that `cfas init` writes into a game repo.
 5. `cfas tui`, a terminal monitor that shows what every agent and the engine are doing, with engine controls in Step 4.
 
 **Success criteria** (measured in the trial):
@@ -74,7 +74,7 @@ cfas/
   docs/          development.md; findings/ (verified Unity and agent-CLI behaviour)
 ```
 
-`cfas init` writes into a game repo: `cfas.yaml`, `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` (hooks and permission rules), `.codex/hooks.json`, the `/approve` and `/reject` commands, and the `cfas` skill in `.claude/skills/` and `.agents/skills/`.
+`cfas init` writes into a game repo: `cfas.yaml`, hooks in `.claude/settings.json` and `.codex/hooks.json`, the `/approve` and `/reject` commands, and the manual `cfas` skill in `.claude/skills/` and `.agents/skills/`. It does not enroll agents or add repo-wide instructions or denies.
 
 ### 3.4 Topology
 
@@ -169,11 +169,11 @@ Entering `awaiting-test` requires commit info (§5.8). A task keeps its scope un
 
 ## 5. Workflow and policies
 
-### 5.1 Agent workflow (the policy; the skill and templates are generated from it)
+### 5.1 Agent workflow
 
-0. At the start of every turn on a task: `cfas register`, then `workreg list --mine` to pick up any rejection or answer.
-1. Read the issue the user gave you (`gh issue view <N>`, or the task text).
-2. Claim: `workreg claim --issue N --systems ... [--paths ...]`. Exit code 2 is a conflict: report it with `workreg blocker` and don't work around it.
+0. The user invokes `/cfas` (Claude Code) or `$cfas` (Codex) to join for this session. The skill runs `cfas register` and only proceeds on success. Use `workreg list --mine` to resume an existing task rather than claiming again.
+1. Read the task and get its positive issue number from the user if missing.
+2. Claim a new task with `workreg claim --issue N --systems ... [--paths ...]`. Exit code 2 is a conflict: report the holders and stop. A failed claim has no task ID to block.
 3. Implement the whole task. Run `workreg scope add` before touching paths outside the scope.
    - Never hand-edit scene, prefab or asset YAML: write an idempotent setup script (§5.6).
    - Outside your turn, engine commands are read-only (`unity status`, `editor status`, listing, read-only `script eval`).
@@ -356,16 +356,15 @@ Commands run one at a time; read-only calls answer during rounds.
 
 ### 6.4 `agent-kit`
 
-- `policy.md` holds §5.1. The `cfas` skill and the CLAUDE.md/AGENTS.md templates are generated from it, with the waiting method per CLI.
+- The manually invoked `cfas` skill holds §5.1, with the waiting method per CLI. The skill does not load implicitly.
 - **Commands:** `/approve` and `/reject <feedback>` as Claude Code commands (`.claude/commands/`, not model-invocable), `$approve` and `$reject <feedback>` as Codex skills (`.agents/skills/`, implicit invocation off; Codex has no custom commands). Their text only says the hooks are not active, so they never approve by themselves.
-- **Hooks** (Claude Code and Codex) all run `cfas hook claude|codex <event>`, which reads the payload on stdin and calls the services' REST APIs. Each resolves the payload's `session_id` and does nothing for an unregistered session, or when workreg is not running (then `/approve` and `/reject` are blocked with that reason):
+- **Hooks** (Claude Code and Codex) quietly skip execution if CFAS is not installed. Otherwise `cfas hook claude|codex <event>` reads the payload on stdin and only applies CFAS behavior to enrolled sessions. A joined session must pause coordinated work if CFAS cannot check it:
   - UserPromptSubmit → the `/approve` and `/reject` commands approve or reject the session's one task awaiting approval as `human:<owner>` (cfas.yaml `owner`), and are not passed to the model. Any other user reply unblocks the session's `blocked` tasks. CFAS's own wake-ups (`<task-notification>`, `[cfas wake]`) are not replies.
   - PreToolUse on file writes (`Write|Edit|MultiEdit|NotebookEdit`; Codex `apply_patch`) → `workreg hold-check`.
   - PreToolUse on shell commands → refuse the forbidden git commands (§5.1) and anything acting as a human or as CFAS (`workreg approve|reject|release|recover`, `cfas approve|reject|answer`, `--as human:`, `cfas hook`, `codex queue`); a command that calls `unity` → `validator` turn check (refused if validator is down). Text matching guards well-meaning agents; it is not a sandbox.
   - PostToolUse on writes → `workreg record-edit`.
   - Activity → `workreg activity`: UserPromptSubmit, PreToolUse and PostToolUse → working; Stop → idle; PermissionRequest and Notification → needs-input (Notification `idle_prompt` → idle); SessionEnd → gone.
-- **Permission rules** (Claude Code): deny the forbidden git commands (§5.1), `Bash(unity *recompile*)`, `Bash(unity *refresh*)` and the PowerShell tool. Codex has no deny rules; its hook does the same.
-- **`cfas init`** finds the root of the current Git repository and writes the files in §3.3. It creates `cfas.yaml` only if absent, with a default human identity so the user only needs to fill in the systems map. A rerun updates only CFAS's parts: the marked block in CLAUDE.md and AGENTS.md, its own commands and skills, and its hook entries and deny rules merged into the settings files. It lists the human steps: trust the folder in Claude Code and Codex, trust the Codex hooks with `/hooks`, and start Codex with `--sandbox danger-full-access` (inside its sandbox, `unity` and `codex queue` need approval).
+- **`cfas init`** finds the root of the current Git repository and writes the files in §3.3. It creates `cfas.yaml` only if absent. A rerun refreshes CFAS's commands, skills and hooks, and removes its legacy marked instructions. Since old shared denies have no ownership marker, remove matching rules only with explicit confirmation via `--remove-legacy-denies` or by hand. Uncoordinated sessions follow normal repo rules but must not edit the same checkout or use its Editor during active CFAS work.
 
 ### 6.5 `monitor`
 
@@ -406,7 +405,7 @@ One list, in order. Each step builds on the last and ends working, tested (fake 
 
 **2 · Unity and agent kit** (done)
 - The `unity` adapter (§6.3).
-- agent-kit (§6.4): policy, skill, templates, `/approve` and `/reject`, the hold, turn and edit hooks, permission rules, and `cfas init`.
+- agent-kit (§6.4): the manual skill, `/approve` and `/reject`, the hold, turn and edit hooks, and `cfas init`.
 - **Done when:** `cfas init` onboards the game with only the systems map to fill in, and on the real Editor two agents (one Claude, one Codex) claim, implement, compile together in one round, test in their turns, and are approved with `/approve` into correctly formatted commits.
 
 **3 · Visibility** (done)

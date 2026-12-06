@@ -13,10 +13,14 @@ import (
 
 // fakeWorkreg answers registration as workreg does for one bound session,
 // claude/bound as claude:1, which owns an active task.
-func fakeWorkreg(t *testing.T) (url string, requests *[]string) {
+func fakeWorkreg(t *testing.T, repo string) (url string, requests *[]string) {
 	t.Helper()
 	var got []string
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /projects", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `[{"name":"game","repo":`+quotedPath(repo)+`}]`)
+	})
 	mux.HandleFunc("POST /participants", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		got = append(got, string(bytes.TrimSpace(body)))
@@ -49,7 +53,8 @@ func fakeWorkreg(t *testing.T) (url string, requests *[]string) {
 }
 
 func TestRegistration(t *testing.T) {
-	t.Parallel()
+	repo := enrollmentCheckout(t)
+	t.Chdir(repo)
 	for _, tt := range []struct {
 		name    string
 		args    []string
@@ -82,9 +87,8 @@ func TestRegistration(t *testing.T) {
 			code: 2, request: "unbind claude:1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			url, requests := fakeWorkreg(t)
-			env := map[string]string{"WORKREG_URL": url}
+			url, requests := fakeWorkreg(t, repo)
+			env := map[string]string{"WORKREG_URL": url, "LOCALAPPDATA": t.TempDir()}
 			for k, v := range tt.env {
 				env[k] = v
 			}

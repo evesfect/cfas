@@ -47,11 +47,23 @@ func TestInit(t *testing.T) {
 		t.Errorf("the hooks read owner %q, %v", owner, err)
 	}
 	claude := readFile(t, repo, "CLAUDE.md")
-	if !strings.HasPrefix(claude, "# My game\n\nUse tabs.\n\n"+blockBegin) || !strings.Contains(claude, "run_in_background") || !strings.Contains(claude, "`/approve`") {
+	if claude != "# My game\n\nUse tabs.\n" {
 		t.Errorf("CLAUDE.md:\n%s", claude)
 	}
-	if agents := readFile(t, repo, "AGENTS.md"); !strings.Contains(agents, "[cfas wake]") || !strings.Contains(agents, "`$approve`") {
-		t.Errorf("AGENTS.md:\n%s", agents)
+	if _, err := os.Stat(filepath.Join(repo, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Errorf("init created repo-wide instructions: %v", err)
+	}
+	for _, tc := range []struct{ file, marker, wake string }{
+		{".claude/skills/cfas/SKILL.md", "disable-model-invocation: true", "run_in_background"},
+		{".agents/skills/cfas/SKILL.md", "cfas register", "[cfas wake]"},
+	} {
+		skill := readFile(t, repo, tc.file)
+		if !strings.Contains(skill, tc.marker) || !strings.Contains(skill, tc.wake) || !strings.Contains(skill, "`cfas register`") {
+			t.Errorf("missing manual workflow in %s:\n%s", tc.file, skill)
+		}
+	}
+	if config := readFile(t, repo, ".agents/skills/cfas/agents/openai.yaml"); !strings.Contains(config, "allow_implicit_invocation: false") {
+		t.Errorf("Codex skill not manual-only: %s", config)
 	}
 	for _, rel := range []string{".claude/skills/cfas/SKILL.md", ".agents/skills/cfas/SKILL.md", ".claude/commands/approve.md", ".claude/commands/reject.md",
 		".agents/skills/approve/SKILL.md", ".agents/skills/reject/agents/openai.yaml", ".codex/hooks.json"} {
@@ -66,14 +78,17 @@ func TestInit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if settings.Model != "opus" || len(settings.Hooks["Stop"]) != 2 || isCFASHook(settings.Hooks["Stop"][0]) || !isCFASHook(settings.Hooks["Stop"][1]) ||
-		settings.Permissions.Deny[0] != "Bash(rm *)" || !strings.Contains(strings.Join(settings.Permissions.Deny, " "), "Bash(git commit*)") {
+		len(settings.Permissions.Deny) != 1 || settings.Permissions.Deny[0] != "Bash(rm *)" {
 		t.Errorf("settings: %+v", settings)
 	}
 	for _, tt := range []struct{ file, kind string }{{".claude/settings.json", "claude"}, {".codex/hooks.json", "codex"}} {
 		var cfg struct {
 			Hooks map[string][]struct {
 				Matcher string
-				Hooks   []struct{ Command string }
+				Hooks   []struct {
+					Command, CommandWindows, Shell, OnFailure string
+					Args                                      []string
+				}
 			}
 		}
 		if err := json.Unmarshal([]byte(readFile(t, repo, tt.file)), &cfg); err != nil {
@@ -87,9 +102,19 @@ func TestInit(t *testing.T) {
 			count := 0
 			for _, entry := range cfg.Hooks[event] {
 				for _, h := range entry.Hooks {
-					if h.Command == "cfas hook "+tt.kind+" "+arg && entry.Matcher == "" {
-						count++
+					if entry.Matcher != "" {
+						continue
 					}
+					if h.Command != "if command -v cfas >/dev/null 2>&1; then cfas hook "+tt.kind+" "+arg+"; fi" {
+						continue
+					}
+					if tt.kind == "claude" && (h.Shell != "bash" || h.Args != nil || h.OnFailure != "continue") {
+						t.Errorf("Claude %s must launch in bash with no exec args and continue on failure: %+v", event, h)
+					}
+					if tt.kind == "codex" && !strings.HasSuffix(h.CommandWindows, `cfas.exe hook codex `+arg+`"`) {
+						t.Errorf("Codex %s must dispatch the Windows hook: %+v", event, h)
+					}
+					count++
 				}
 			}
 			if count != 1 {
@@ -109,6 +134,45 @@ func TestInit(t *testing.T) {
 	}
 	if got := readFile(t, repo, ".claude/settings.json"); got != before {
 		t.Errorf("rerun changed settings.json:\n%s", got)
+	}
+}
+
+func TestInitMigratesRepositoryWidePolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ file, old, want string }{
+		{"AGENTS.md", "# Existing\n\n" + blockBegin + "\n## Working with CFAS (Codex)\ncfas register\n" + blockEnd + "\n\nKeep this.\n", "# Existing\n\nKeep this.\n"},
+		{"CLAUDE.md", blockBegin + "\n## Working with CFAS (Claude Code)\ncfas register\n" + blockEnd + "\n", ""},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			t.Parallel()
+			repo := filepath.Join(t.TempDir(), "project")
+			write(repo, tc.file, tc.old)
+			write(repo, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"cfas hook claude pre-tool"},{"type":"command","command":"cfas","args":["hook","claude","pre-tool"],"onFailure":"continue"},{"type":"command","command":"keep-me"}]}]},"permissions":{"deny":["Bash(git commit*)","PowerShell","Bash(rm *)"]}}`)
+			if code, out := initCmd(t, repo); code != 0 || !strings.Contains(out, "--remove-legacy-denies") {
+				t.Fatalf("init without permission to remove denies: %s", out)
+			}
+			if got := readFile(t, repo, ".claude/settings.json"); !strings.Contains(got, "PowerShell") {
+				t.Fatalf("init silently removed a possibly user-owned deny: %s", got)
+			}
+			if code, out := initCmd(t, "--remove-legacy-denies", repo); code != 0 {
+				t.Fatalf("init with permission to remove denies: %s", out)
+			}
+			got, err := os.ReadFile(filepath.Join(repo, tc.file))
+			if tc.want == "" {
+				if !os.IsNotExist(err) {
+					t.Errorf("expected managed-only %s to be removed: %v", tc.file, err)
+				}
+			} else if err != nil || string(got) != tc.want {
+				t.Errorf("%s = %q, %v; want %q", tc.file, got, err, tc.want)
+			}
+			settings := readFile(t, repo, ".claude/settings.json")
+			if strings.Contains(settings, `"command": "cfas"`) || strings.Count(settings, "; then cfas hook claude pre-tool; fi") != 1 {
+				t.Errorf("legacy hooks were not replaced by one guarded hook:\n%s", settings)
+			}
+			if !strings.Contains(settings, "keep-me") || !strings.Contains(settings, "Bash(rm *)") || strings.Contains(settings, "Bash(git commit*)") || strings.Contains(settings, "PowerShell") {
+				t.Errorf("legacy migration changed the wrong settings:\n%s", settings)
+			}
+		})
 	}
 }
 

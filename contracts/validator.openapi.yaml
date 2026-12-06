@@ -463,8 +463,11 @@ components:
 
     Status:
       type: object
-      required: [lock, priority, editor]
+      required: [repo, lock, priority, editor]
       properties:
+        repo:
+          type: string
+          description: Absolute path on the service host to the Git checkout Validator serves.
         round: { $ref: "#/components/schemas/Round" }
         lock:
           type: string

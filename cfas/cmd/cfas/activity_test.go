@@ -14,6 +14,8 @@ import (
 
 func TestActivityHook(t *testing.T) {
 	t.Parallel()
+	repo := enrollmentCheckout(t)
+	cwd, _ := json.Marshal(repo)
 	for _, tt := range []struct{ label, kind, event, data, activity string }{
 		{"prompt", "claude", "prompt", `"prompt":"hi"`, "working"},
 		{"wake", "codex", "prompt", `"prompt":"[cfas wake] go"`, "working"},
@@ -30,6 +32,10 @@ func TestActivityHook(t *testing.T) {
 			t.Parallel()
 			var requests []string
 			mux := http.NewServeMux()
+			mux.HandleFunc("GET /projects", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `[{"name":"game","repo":`+string(cwd)+`}]`)
+			})
 			mux.HandleFunc("GET /participants/resolve", func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Query().Get("agentSession") != tt.kind+"/s1" || tt.label == "unregistered" {
 					w.WriteHeader(404)
@@ -52,8 +58,13 @@ func TestActivityHook(t *testing.T) {
 			})
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
+			env := map[string]string{"WORKREG_URL": srv.URL, "LOCALAPPDATA": t.TempDir()}
+			getenv := func(k string) string { return env[k] }
+			if tt.activity != "" {
+				seedEnrollment(t, getenv, repo, tt.kind, "s1")
+			}
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), []string{"hook", tt.kind, tt.event}, strings.NewReader(`{"session_id":"s1",`+tt.data+`}`), &stdout, &stderr, func(string) string { return srv.URL })
+			code := run(context.Background(), []string{"hook", tt.kind, tt.event}, strings.NewReader(`{"session_id":"s1","cwd":`+string(cwd)+`,`+tt.data+`}`), &stdout, &stderr, getenv)
 			if code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
 				t.Errorf("exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
 			}

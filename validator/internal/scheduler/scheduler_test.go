@@ -184,7 +184,7 @@ func (e *env) start() {
 		e.t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sched, err := New(ctx, st, e.wrURL, e.driver, e.clock, settings(), filepath.Join(e.data, "evidence"), log)
+	sched, err := New(ctx, st, e.repo, e.wrURL, e.driver, e.clock, settings(), filepath.Join(e.data, "evidence"), log)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -271,6 +271,18 @@ func (e *env) status() api.Status {
 		e.t.Fatalf("status: %v", err)
 	}
 	return *r.JSON200
+}
+
+func TestStatusReportsCheckout(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, &engine.Fake{})
+	r, err := e.client.GetStatusWithResponse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.JSON200 == nil || r.JSON200.Repo != e.repo {
+		t.Fatalf("got %s, want checkout %s", r.Body, e.repo)
+	}
 }
 
 // until waits for the scheduler to reach a status; it re-checks after every change it stores.

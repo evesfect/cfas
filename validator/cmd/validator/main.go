@@ -328,7 +328,12 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 	if fs.Parse(args) != nil {
 		return 1
 	}
-	cfg, err := config.Load(filepath.Join(*repo, "cfas.yaml"))
+	root, err := filepath.Abs(*repo)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	cfg, err := config.Load(filepath.Join(root, "cfas.yaml"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -341,11 +346,6 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 	case "unity":
 		if !filepath.IsLocal(v.Unity.ProjectPath) || v.Unity.CompileTimeoutMinutes <= 0 {
 			fmt.Fprintln(stderr, "cfas.yaml: --engine unity needs validator.unity")
-			return 1
-		}
-		root, err := filepath.Abs(*repo)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		eng = &engine.Unity{Repo: root, Project: v.Unity.ProjectPath, CompileTimeout: time.Duration(v.Unity.CompileTimeoutMinutes) * time.Minute}
@@ -378,7 +378,7 @@ func serve(args []string, workregURL string, stderr io.Writer, getenv func(strin
 		MaxDiagnostics: v.Results.MaxDiagnosticLinesPerTask,
 		Priority:       api.Priority(v.Priority),
 	}
-	sc, err := scheduler.New(ctx, s, workregURL, eng, scheduler.RealClock{}, set, filepath.Join(*data, "evidence"), log)
+	sc, err := scheduler.New(ctx, s, root, workregURL, eng, scheduler.RealClock{}, set, filepath.Join(*data, "evidence"), log)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

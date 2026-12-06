@@ -58,18 +58,26 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			func() int { return up(ctx, nil, stdout, stderr, getenv) },
 			func() int { return tui(ctx, nil, stdin, stdout, stderr, workregURL, validatorURL) })
 	}
+	c := cli{ctx: ctx, stdout: stdout, stderr: stderr, getenv: getenv}
+	if args[0] == "hook" {
+		return c.hook(args[1:], stdin, workregURL, validatorURL)
+	}
 	client, err := workreg.NewClientWithResponses(workregURL)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	c := cli{ctx: ctx, client: client, stdout: stdout, stderr: stderr, getenv: getenv}
+	c.client = client
 	switch cmd, args := args[0], args[1:]; cmd {
 	case "register":
 		return c.register(args)
 	case "agents":
 		return c.agents(args)
 	case "unregister":
+		if len(args) != 0 {
+			fmt.Fprintln(stderr, "usage: cfas unregister")
+			return 1
+		}
 		return c.unregister()
 	case "whoami":
 		return c.whoami()
@@ -87,8 +95,6 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return tui(ctx, args, stdin, stdout, stderr, workregURL, validatorURL)
 	case "init":
 		return c.initRepo(args)
-	case "hook": // run by the agent CLIs' hooks that cfas init installs
-		return c.hook(args, stdin, validatorURL)
 	case "supervise": // started by up
 		return supervise(ctx, args, stderr)
 	default:
@@ -151,6 +157,25 @@ func (c cli) register(args []string) int {
 		fmt.Fprintln(c.stderr, `no agent session (CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID): in a shell, run eval "$(cfas register --shell)"`)
 		return 1
 	}
+	root, err := currentCheckout()
+	if err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return 1
+	}
+	var enrollment string
+	if body.Session != nil {
+		enrollment = c.enrollmentPath(root, string(body.Kind), *body.Session)
+		lock, err := lockEnrollment(enrollment)
+		if err != nil {
+			fmt.Fprintln(c.stderr, err)
+			return 1
+		}
+		defer lock.Close()
+	}
+	if err := c.verifyWorkreg(root); err != nil {
+		fmt.Fprintln(c.stderr, err)
+		return 1
+	}
 	r, err := c.client.RegisterParticipantWithResponse(c.ctx, body)
 	if err != nil {
 		fmt.Fprintln(c.stderr, err)
@@ -166,6 +191,10 @@ func (c cli) register(args []string) int {
 	if body.Kind == workreg.Agent || body.Kind == workreg.Human {
 		fmt.Fprintf(c.stdout, "export CFAS_ID=%s\n", p.Id)
 	} else {
+		if err := saveEnrollment(enrollment, p.Id); err != nil {
+			fmt.Fprintln(c.stderr, "workreg registered the session, but local hook enrollment failed; retry cfas register:", err)
+			return 1
+		}
 		fmt.Fprintln(c.stdout, p.Id)
 	}
 	return 0
@@ -203,8 +232,38 @@ func (c cli) whoami() int {
 }
 
 func (c cli) unregister() int {
+	var path string
+	kind, session := c.session()
+	if id := c.getenv("CFAS_ID"); session != "" && (id == "" || strings.HasPrefix(id, "claude:") || strings.HasPrefix(id, "codex:")) {
+		root, err := currentCheckout()
+		if err != nil {
+			fmt.Fprintln(c.stderr, err)
+			return 1
+		}
+		path = c.enrollmentPath(root, string(kind), session)
+		lock, err := lockEnrollment(path)
+		if err != nil {
+			fmt.Fprintln(c.stderr, err)
+			return 1
+		}
+		defer lock.Close()
+		if err := c.verifyWorkreg(root); err != nil {
+			fmt.Fprintln(c.stderr, err)
+			return 1
+		}
+	}
+	clear := func(id string) int {
+		if err := clearEnrollment(path, id); err != nil {
+			fmt.Fprintln(c.stderr, "clearing local hook enrollment failed; retry cfas unregister:", err)
+			return 1
+		}
+		return 0
+	}
 	id, err := c.identify()
 	if err != nil {
+		if path != "" && errors.Is(err, errNotRegistered) {
+			return clear("")
+		}
 		fmt.Fprintln(c.stderr, err)
 		return 1
 	}
@@ -213,10 +272,10 @@ func (c cli) unregister() int {
 		fmt.Fprintln(c.stderr, err)
 		return 1
 	}
-	if r.StatusCode() != http.StatusNoContent {
+	if r.StatusCode() != http.StatusNoContent && !(path != "" && r.StatusCode() == http.StatusNotFound) {
 		return c.failed(r.StatusCode(), r.Body)
 	}
-	return 0
+	return clear(id)
 }
 
 // failed reports workreg's error answer: exit 2 when it refused, 1 otherwise.

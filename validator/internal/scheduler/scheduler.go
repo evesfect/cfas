@@ -112,6 +112,7 @@ type Readiness struct {
 // Scheduler runs rounds and serves the validator API.
 type Scheduler struct {
 	store    *store.Store
+	repo     string
 	wr       *workreg.ClientWithResponses
 	workreg  string
 	engine   engine.Engine
@@ -137,14 +138,15 @@ type Scheduler struct {
 	kick chan struct{}
 }
 
-// New returns a scheduler that loads its state from s. workregURL is workreg's
-// address; evidence is the folder turn evidence is copied into.
-func New(ctx context.Context, s *store.Store, workregURL string, eng engine.Engine, clock Clock, set Settings, evidence string, log *slog.Logger) (*Scheduler, error) {
+// New returns a scheduler that loads its state from s. repo is the absolute
+// checkout path, workregURL is workreg's address, and evidence is the folder
+// turn evidence is copied into.
+func New(ctx context.Context, s *store.Store, repo, workregURL string, eng engine.Engine, clock Clock, set Settings, evidence string, log *slog.Logger) (*Scheduler, error) {
 	wr, err := workreg.NewClientWithResponses(workregURL)
 	if err != nil {
 		return nil, err
 	}
-	sc := &Scheduler{store: s, wr: wr, workreg: workregURL, engine: eng, clock: clock, set: set, evidence: evidence, log: log,
+	sc := &Scheduler{store: s, repo: repo, wr: wr, workreg: workregURL, engine: eng, clock: clock, set: set, evidence: evidence, log: log,
 		ready: map[string]Readiness{}, priority: set.Priority, states: map[string]workreg.TaskState{}, kick: make(chan struct{}, 1)}
 	err = s.All(ctx, store.Rounds, func(raw []byte) error {
 		var r Round

@@ -19,21 +19,23 @@ import (
 
 // agentCLI is what the generated instructions say differently per agent CLI.
 type agentCLI struct {
-	Agent, Instructions, Approve, Reject, Wait string
+	Approve, Reject, Wait string
+	ManualFrontmatter     bool
 }
 
 var (
-	claudeCLI = agentCLI{Agent: "Claude Code", Instructions: "CLAUDE.md", Approve: "/approve", Reject: "/reject",
+	claudeCLI = agentCLI{Approve: "/approve", Reject: "/reject", ManualFrontmatter: true,
 		Wait: "run `workreg wait T` as a background command (`run_in_background`) and end your turn; Claude Code wakes you with its result when it returns."}
-	codexCLI = agentCLI{Agent: "Codex", Instructions: "AGENTS.md", Approve: "$approve", Reject: "$reject",
+	codexCLI = agentCLI{Approve: "$approve", Reject: "$reject",
 		Wait: "run `workreg wait T` in the background and end your turn; when it returns it wakes you with a message that starts with `[cfas wake]` and holds the result."}
 )
 
 const (
 	blockBegin = "<!-- cfas:begin -->"
 	blockEnd   = "<!-- cfas:end -->"
-	// hookCommand starts every hook command CFAS installs; merging replaces those entries.
+	// These prefixes identify current and legacy CFAS shell hooks when merging settings.
 	hookCommand = "cfas hook "
+	guardedHook = "if command -v cfas >/dev/null 2>&1; then cfas hook "
 	// ownMarker is in every command and skill file CFAS writes, and only overwritten where present.
 	ownMarker = "CFAS"
 )
@@ -45,8 +47,9 @@ func (c cli) initRepo(args []string) int {
 	fl := flag.NewFlagSet("init", flag.ContinueOnError)
 	fl.SetOutput(c.stderr)
 	owner := fl.String("owner", "", "the human who approves, rejects and answers (cfas.yaml owner)")
+	removeDenies := fl.Bool("remove-legacy-denies", false, "remove the shared Claude deny rules matching the old CFAS defaults")
 	if fl.Parse(args) != nil || fl.NArg() > 1 {
-		fmt.Fprintln(c.stderr, "usage: cfas init [--owner <name>] [<repo-path>]")
+		fmt.Fprintln(c.stderr, "usage: cfas init [--owner <name>] [--remove-legacy-denies] [<repo-path>]")
 		return 1
 	}
 	var repo string
@@ -63,7 +66,7 @@ func (c cli) initRepo(args []string) int {
 		repo, err = filepath.Abs(fl.Arg(0))
 	}
 	if err == nil {
-		err = c.initFiles(repo, *owner)
+		err = c.initFiles(repo, *owner, *removeDenies)
 	}
 	if err != nil {
 		fmt.Fprintln(c.stderr, "cfas init:", err)
@@ -72,7 +75,7 @@ func (c cli) initRepo(args []string) int {
 	return 0
 }
 
-func (c cli) initFiles(repo, owner string) error {
+func (c cli) initFiles(repo, owner string, removeDenies bool) error {
 	if st, err := os.Stat(repo); err != nil || !st.IsDir() {
 		return fmt.Errorf("%s is not a folder", repo)
 	}
@@ -80,17 +83,15 @@ func (c cli) initFiles(repo, owner string) error {
 	if err := w.config(owner); err != nil {
 		return err
 	}
+	for _, rel := range []string{"CLAUDE.md", "AGENTS.md"} {
+		if err := w.removePolicy(rel); err != nil {
+			return err
+		}
+	}
 	for _, cli := range []struct {
 		agentCLI
 		skills string
 	}{{claudeCLI, ".claude/skills"}, {codexCLI, ".agents/skills"}} {
-		policy, err := render("policy.md.tmpl", cli.agentCLI)
-		if err != nil {
-			return err
-		}
-		if err := w.block(cli.Instructions, policy); err != nil {
-			return err
-		}
 		skill, err := render("skill.md.tmpl", cli.agentCLI)
 		if err != nil {
 			return err
@@ -101,6 +102,7 @@ func (c cli) initFiles(repo, owner string) error {
 	}
 	for dst, src := range map[string]string{
 		".claude/commands/approve.md":               "approve-claude.md",
+		".agents/skills/cfas/agents/openai.yaml":    "codex-skill-openai.yaml",
 		".claude/commands/reject.md":                "reject-claude.md",
 		".agents/skills/approve/SKILL.md":           "approve-codex.md",
 		".agents/skills/reject/SKILL.md":            "reject-codex.md",
@@ -116,7 +118,7 @@ func (c cli) initFiles(repo, owner string) error {
 		}
 	}
 	for dst, src := range map[string]string{".claude/settings.json": "claude-settings.json", ".codex/hooks.json": "codex-hooks.json"} {
-		if err := w.settings(dst, src); err != nil {
+		if err := w.settings(dst, src, removeDenies); err != nil {
 			return err
 		}
 	}
@@ -127,12 +129,9 @@ func (c cli) initFiles(repo, owner string) error {
 		}
 	}
 	fmt.Fprintf(c.stdout, `
-Next:
-  1. Configure workreg.systems in %s for your repository.
-  2. Claude Code: start it in the repo and trust the folder.
-  3. Codex: start it with --sandbox danger-full-access (in its sandbox, unity and codex queue
-     need approval), trust the folder, and trust the CFAS hooks with /hooks.
-  4. cfas up, with the Unity Editor open on the project.
+Configure workreg.systems in %s for your repository.
+To join a session after starting CFAS, invoke /cfas (Claude Code) or $cfas (Codex).
+The Claude Code hooks require Git Bash on Windows.
 
 Unity's auto-refresh stays off under CFAS, so the Editor does not see changes made on disk
 outside it. After pulling, checking out or reverting files, press Ctrl+R (Assets > Refresh)
@@ -217,23 +216,32 @@ func (w writer) config(owner string) error {
 	return w.write("cfas.yaml", content, "wrote")
 }
 
-// block puts CFAS's section between the markers, adding it to the end the first time.
-func (w writer) block(rel, section string) error {
+func (w writer) removePolicy(rel string) error {
 	old, _, err := w.read(rel)
 	if err != nil {
 		return err
 	}
-	block := blockBegin + "\n" + section + blockEnd + "\n"
+
 	begin, end := strings.Index(old, blockBegin), strings.Index(old, blockEnd)
 	switch {
 	case begin >= 0 && end > begin:
-		return w.write(rel, old[:begin]+block+strings.TrimPrefix(old[end+len(blockEnd):], "\n"), "updated")
+		before, after := old[:begin], old[end+len(blockEnd):]
+		after = strings.TrimPrefix(strings.TrimPrefix(after, "\r"), "\n")
+		if strings.HasSuffix(before, "\n\n") && strings.HasPrefix(after, "\n") {
+			after = strings.TrimPrefix(after, "\n")
+		}
+		if strings.TrimSpace(before+after) == "" {
+			if err := os.Remove(filepath.Join(w.repo, rel)); err != nil {
+				return err
+			}
+			fmt.Fprintf(w.out, "%-9s %s\n", "removed", rel)
+			return nil
+		}
+		return w.write(rel, before+after, "updated")
 	case begin >= 0 || end >= 0:
 		return fmt.Errorf("%s has only one of the %s and %s markers; fix it by hand", rel, blockBegin, blockEnd)
-	case old == "":
-		return w.write(rel, block, "wrote")
 	}
-	return w.write(rel, strings.TrimRight(old, "\n")+"\n\n"+block, "updated")
+	return nil
 }
 
 // own writes a file CFAS owns, refusing to replace one with the same name that is not CFAS's.
@@ -251,9 +259,8 @@ func (w writer) own(rel, content string) error {
 	return w.write(rel, content, "wrote")
 }
 
-// settings merges CFAS's hooks and deny rules into a JSON settings file: CFAS's
-// earlier hook entries are replaced, everything else is kept.
-func (w writer) settings(rel, src string) error {
+// settings replaces CFAS's hooks and removes matching legacy denies only on request.
+func (w writer) settings(rel, src string, removeDenies bool) error {
 	kitData, err := fs.ReadFile(agentkit.Files, "files/"+src)
 	if err != nil {
 		return err
@@ -276,25 +283,64 @@ func (w writer) settings(rel, src string) error {
 	if hooks == nil {
 		hooks = map[string]any{}
 	}
+	hadCFAS := false
 	for event, entries := range kit["hooks"].(map[string]any) {
 		existing, _ := hooks[event].([]any)
-		kept := slices.DeleteFunc(slices.Clone(existing), isCFASHook)
-		hooks[event] = append(kept, entries.([]any)...)
-	}
-	cur["hooks"] = hooks
-	if perms, ok := kit["permissions"].(map[string]any); ok {
-		curPerms, _ := cur["permissions"].(map[string]any)
-		if curPerms == nil {
-			curPerms = map[string]any{}
-		}
-		deny, _ := curPerms["deny"].([]any)
-		for _, rule := range perms["deny"].([]any) {
-			if !slices.Contains(deny, rule) {
-				deny = append(deny, rule)
+		var kept []any
+		for _, entry := range existing {
+			if !isCFASHook(entry) {
+				kept = append(kept, entry)
+				continue
+			}
+			e := entry.(map[string]any)
+			oldHooks := e["hooks"].([]any)
+			hadCFAS = true
+			others := slices.DeleteFunc(oldHooks, isCFASCommand)
+			if len(others) > 0 {
+				e["hooks"] = others
+				kept = append(kept, e)
 			}
 		}
-		curPerms["deny"] = deny
-		cur["permissions"] = curPerms
+		for _, entry := range entries.([]any) {
+			group := entry.(map[string]any)
+			for _, handler := range group["hooks"].([]any) {
+				m := handler.(map[string]any)
+				cmd := m["command"].(string)
+				m["command"] = guardedHook + strings.TrimPrefix(cmd, hookCommand) + "; fi"
+				if src == "codex-hooks.json" {
+					// Keep the inner command ungrouped; Codex already wraps the hook when launching cmd.
+					m["commandWindows"] = `cmd.exe /d /s /c "where.exe cfas.exe >nul 2>nul || exit /b 0 & cfas.exe ` + strings.TrimPrefix(cmd, "cfas ") + `"`
+				} else {
+					m["shell"] = "bash"
+					m["onFailure"] = "continue"
+				}
+			}
+			kept = append(kept, group)
+		}
+		hooks[event] = kept
+	}
+	cur["hooks"] = hooks
+	if legacy, ok := kit["legacyDeny"].([]any); ok && hadCFAS {
+		if perms, ok := cur["permissions"].(map[string]any); ok {
+			if deny, ok := perms["deny"].([]any); ok {
+				isLegacyDeny := func(rule any) bool {
+					s, ok := rule.(string)
+					return ok && slices.Contains(legacy, any(s))
+				}
+				if slices.ContainsFunc(deny, isLegacyDeny) {
+					if !removeDenies {
+						fmt.Fprintln(w.out, "Review the shared Claude deny rules. If they came from CFAS, rerun cfas init --remove-legacy-denies.")
+					} else if remaining := slices.DeleteFunc(deny, isLegacyDeny); len(remaining) > 0 {
+						perms["deny"] = remaining
+					} else {
+						delete(perms, "deny")
+					}
+				}
+			}
+			if len(perms) == 0 {
+				delete(cur, "permissions")
+			}
+		}
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")
 	if err != nil {
@@ -312,12 +358,13 @@ func (w writer) settings(rel, src string) error {
 func isCFASHook(entry any) bool {
 	e, _ := entry.(map[string]any)
 	hooks, _ := e["hooks"].([]any)
-	for _, h := range hooks {
-		if m, _ := h.(map[string]any); m != nil {
-			if cmd, _ := m["command"].(string); strings.HasPrefix(cmd, hookCommand) {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(hooks, isCFASCommand)
+}
+
+func isCFASCommand(entry any) bool {
+	m, _ := entry.(map[string]any)
+	cmd, _ := m["command"].(string)
+	args, _ := m["args"].([]any)
+	return strings.HasPrefix(cmd, hookCommand) || strings.HasPrefix(cmd, guardedHook) ||
+		(cmd == "cfas" && len(args) == 3 && args[0] == "hook" && args[1] == "claude")
 }

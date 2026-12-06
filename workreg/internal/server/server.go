@@ -145,7 +145,7 @@ func ownerOf(path string, entries []store.Owned) *api.TaskRef {
 }
 
 func (s *Server) ListProjects(context.Context, api.ListProjectsRequestObject) (api.ListProjectsResponseObject, error) {
-	return api.ListProjects200JSONResponse{{Name: s.cfg.Project}}, nil
+	return api.ListProjects200JSONResponse{{Name: s.cfg.Project, Repo: s.repo.Dir}}, nil
 }
 
 func (s *Server) ListTasks(ctx context.Context, r api.ListTasksRequestObject) (api.ListTasksResponseObject, error) {
