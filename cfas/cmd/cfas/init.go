@@ -92,22 +92,25 @@ func (c cli) initFiles(repo, owner string, removeDenies bool) error {
 		agentCLI
 		skills string
 	}{{claudeCLI, ".claude/skills"}, {codexCLI, ".agents/skills"}} {
-		skill, err := render("skill.md.tmpl", cli.agentCLI)
-		if err != nil {
-			return err
-		}
-		if err := w.own(cli.skills+"/cfas/SKILL.md", skill); err != nil {
-			return err
+		for _, skill := range []struct{ name, template string }{{"cfas", "skill.md.tmpl"}, {"cfas-setup", "setup.md.tmpl"}} {
+			content, err := render(skill.template, cli.agentCLI)
+			if err != nil {
+				return err
+			}
+			if err := w.own(cli.skills+"/"+skill.name+"/SKILL.md", content); err != nil {
+				return err
+			}
 		}
 	}
 	for dst, src := range map[string]string{
-		".claude/commands/approve.md":               "approve-claude.md",
-		".agents/skills/cfas/agents/openai.yaml":    "codex-skill-openai.yaml",
-		".claude/commands/reject.md":                "reject-claude.md",
-		".agents/skills/approve/SKILL.md":           "approve-codex.md",
-		".agents/skills/reject/SKILL.md":            "reject-codex.md",
-		".agents/skills/approve/agents/openai.yaml": "codex-skill-openai.yaml",
-		".agents/skills/reject/agents/openai.yaml":  "codex-skill-openai.yaml",
+		".agents/skills/cfas-setup/agents/openai.yaml": "codex-skill-openai.yaml",
+		".claude/commands/approve.md":                  "approve-claude.md",
+		".agents/skills/cfas/agents/openai.yaml":       "codex-skill-openai.yaml",
+		".claude/commands/reject.md":                   "reject-claude.md",
+		".agents/skills/approve/SKILL.md":              "approve-codex.md",
+		".agents/skills/reject/SKILL.md":               "reject-codex.md",
+		".agents/skills/approve/agents/openai.yaml":    "codex-skill-openai.yaml",
+		".agents/skills/reject/agents/openai.yaml":     "codex-skill-openai.yaml",
 	} {
 		data, err := fs.ReadFile(agentkit.Files, "files/"+src)
 		if err != nil {
@@ -123,27 +126,25 @@ func (c cli) initFiles(repo, owner string, removeDenies bool) error {
 		}
 	}
 	var missing []string
+	var unityPath string
 	for _, tool := range []string{"cfas", "workreg", "validator", "unity"} {
-		if _, err := exec.LookPath(tool); err != nil {
+		if path, err := exec.LookPath(tool); err != nil {
 			missing = append(missing, tool)
+		} else if tool == "unity" {
+			unityPath = path
 		}
 	}
-	fmt.Fprintf(c.stdout, `
-Configure workreg.systems in %s for your repository.
-To join a session after starting CFAS, invoke /cfas (Claude Code) or $cfas (Codex).
-The Claude Code hooks require Git Bash on Windows.
-
-Unity's auto-refresh stays off under CFAS, so the Editor does not see changes made on disk
-outside it. After pulling, checking out or reverting files, press Ctrl+R (Assets > Refresh)
-before saving or entering Play Mode, or the Editor can save stale settings over them.
-`, filepath.Join(repo, "cfas.yaml"))
+	fmt.Fprintln(c.stdout, "\nSetup checks:")
 	if len(missing) > 0 {
-		fmt.Fprintf(c.stdout, `  Not on PATH yet: %s. Without cfas every hook silently does nothing. After adding
-  them, restart what runs the agents so it sees the new PATH: open terminals, Herdr's
-  server, and the Codex daemon (codex app-server daemon restart), which runs Codex's
-  commands and hooks with the PATH it started with.
-`, strings.Join(missing, ", "))
+		fmt.Fprintf(c.stdout, "  Not on PATH: %s. Restart the agent host after changing PATH.\n", strings.Join(missing, ", "))
+	} else {
+		fmt.Fprintln(c.stdout, "  On PATH: cfas, workreg, validator, unity.")
 	}
+	c.reportUnitySetup(repo, unityPath)
+	fmt.Fprintln(c.stdout, `
+Next: run /cfas-setup in Claude Code or $cfas-setup in Codex to have the agent prepare this repository.
+Review and trust the hooks yourself (in Codex, use /hooks).
+After setup, start CFAS with cfas up, then use /cfas or $cfas to join a session.`)
 	return nil
 }
 
@@ -194,7 +195,7 @@ func (w writer) config(owner string) error {
 	}
 	if exists {
 		if _, err := ownerOf(w.repo); err != nil {
-			return fmt.Errorf("%w (cfas.yaml exists, so cfas init keeps it: add the owner by hand)", err)
+			return fmt.Errorf("%w (cfas init preserves existing configuration)", err)
 		}
 		fmt.Fprintf(w.out, "%-9s %s\n", "kept", "cfas.yaml")
 		return nil

@@ -1,0 +1,17 @@
+---
+name: cfas-setup
+description: Prepare or update this repository for CFAS without enrolling the session.
+{{- if .ManualFrontmatter }}
+disable-model-invocation: true
+{{- end }}
+---
+
+# CFAS repository setup
+
+Run this before joining CFAS, in the intended Git checkout. If CFAS is active there, coordinate a pause before editing configuration or changing Unity. Do not start, stop, or restart services or register this session as part of setup.
+
+1. Run `cfas init` from the Git root to refresh the toolkit and see prerequisite warnings. Read `cfas.yaml` and the repository's instructions. Confirm the Unity root using `ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json`; if several projects are plausible, ask which to use. Check `cfas`, `workreg`, `validator`, and (for the Unity engine) the Unity CLI on this agent's PATH. If a machine-wide install or PATH change is needed, ask first.
+2. Edit `cfas.yaml` for the user. Fill `workreg.systems` with a small map of meaningful project areas, using repo-relative globs verified against tracked paths. Preserve existing mappings and policy choices unless asked to change them; don't guess the human owner if it still says `owner`. For a nested Unity project, align `validator.unity.projectPath`, `validator.roots` and any project-relative assumptions in `workreg.exclusive` with that layout. Keep the project identity and unrelated YAML intact. Review the diff before continuing.
+3. For the Unity engine, check `com.unity.pipeline` in the Unity project's package manifest, lock file or embedded packages. If missing, use `unity pipeline install --project-path <project> --no-skill`, provided the Unity project's change is within the user's setup request. Do not force an upgrade or replace an existing dependency. Verify the resulting package declaration or resolution; don't claim it loaded until the Editor answers.
+4. Check `unity status --project-path <project> --format json`, then `unity command editor status --project-path <project> --format json` when reachable. Report Auto Refresh and surface any blocking dialog or compile failure. If the Editor is closed or unreachable, say Auto Refresh is unverified. CFAS needs it disabled; it is a machine-wide Unity preference, so ask before changing it, target the exact project through Unity CLI, and read it back after any change. Do not run a compile, enter Play Mode or change unrelated Editor settings to verify setup. Validator manages auto tick at round time.
+5. Rerun `cfas init` to recheck setup and review the Git diff. Report what changed, what's verified, and any remaining blockers; don't commit. The user reviews and trusts the hooks in their own client (in Codex, `/hooks`). Never grant trust or edit permission settings for them. After setup and trust, the user can start CFAS and invoke the separate `cfas` skill to join.

@@ -207,6 +207,38 @@ func TestInitWithoutArguments(t *testing.T) {
 	}
 }
 
+func TestInitOffersAgentSetup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ file, manual, invocation string }{
+		{".claude/skills/cfas-setup/SKILL.md", "disable-model-invocation: true", "/cfas-setup"},
+		{".agents/skills/cfas-setup/SKILL.md", "", "$cfas-setup"},
+	} {
+		t.Run(tc.invocation, func(t *testing.T) {
+			t.Parallel()
+			repo := filepath.Join(t.TempDir(), "game")
+			cfg := "project: game\nowner: eve\nworkreg:\n  systems:\n    game: [Assets/Game/**]\n"
+			write(repo, "cfas.yaml", cfg)
+			if code, out := initCmd(t, repo); code != 0 || !strings.Contains(out, tc.invocation) || !strings.Contains(out, "Review and trust the hooks yourself") {
+				t.Fatalf("init: %s", out)
+			}
+			skill := readFile(t, repo, tc.file)
+			for _, want := range []string{"name: cfas-setup", tc.manual, "workreg.systems", "Auto Refresh", "com.unity.pipeline"} {
+				if !strings.Contains(skill, want) {
+					t.Errorf("setup skill missing %q", want)
+				}
+			}
+			if tc.manual == "" {
+				if got := readFile(t, repo, ".agents/skills/cfas-setup/agents/openai.yaml"); !strings.Contains(got, "allow_implicit_invocation: false") {
+					t.Errorf("Codex setup skill not manual-only: %s", got)
+				}
+			}
+			if got := readFile(t, repo, "cfas.yaml"); got != cfg {
+				t.Fatalf("init changed existing config: %q", got)
+			}
+		})
+	}
+}
+
 func TestInitRefusals(t *testing.T) {
 	t.Parallel()
 	for name, setup := range map[string]func(repo string){

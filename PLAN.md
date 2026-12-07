@@ -375,7 +375,7 @@ Commands run one at a time; read-only calls answer during rounds.
   - PreToolUse on shell commands → refuse the forbidden git commands (§5.1) and anything acting as a human or as CFAS (`workreg approve|reject|release|recover`, `cfas approve|reject|answer|priority|approval|testing|round|turn`, `--as human:`, `cfas hook`, `codex queue`); a command that calls `unity` → `validator` turn check (refused if validator is down). Text matching guards well-meaning agents; it is not a sandbox.
   - PostToolUse on writes → `workreg record-edit`.
   - Activity → `workreg activity`: UserPromptSubmit, PreToolUse and PostToolUse → working; Stop → idle; PermissionRequest and Notification → needs-input (Notification `idle_prompt` → idle); SessionEnd → gone.
-- **`cfas init`** finds the root of the current Git repository and writes the files in §3.3. It creates `cfas.yaml` only if absent. A rerun refreshes CFAS's commands, skills and hooks, and removes its legacy marked instructions. Since old shared denies have no ownership marker, remove matching rules only with explicit confirmation via `--remove-legacy-denies` or by hand. Uncoordinated sessions follow normal repo rules but must not edit the same checkout or use its Editor during active CFAS work.
+- **`cfas init`** finds the root of the current Git repository and writes the files in §3.3. It creates `cfas.yaml` only if absent. A rerun refreshes CFAS's commands, skills and hooks, and removes its legacy marked instructions. Init reports PATH and Unity prerequisites without changing them. The separately invoked `cfas-setup` skill lets an agent prepare the project's configuration and check Unity before enrolling. The user reviews and trusts hooks in their client. Since old shared denies have no ownership marker, remove matching rules only with explicit confirmation via `--remove-legacy-denies` or by hand. Uncoordinated sessions follow normal repo rules but must not edit the same checkout or use its Editor during active CFAS work.
 
 ### 6.5 `monitor`
 
@@ -419,7 +419,7 @@ One list, in order. Each step builds on the last and ends working, tested (fake 
 **2 · Unity and agent kit** (done)
 - The `unity` adapter (§6.3).
 - agent-kit (§6.4): the manual skill, `/approve` and `/reject`, the hold, turn and edit hooks, and `cfas init`.
-- **Done when:** `cfas init` onboards the game with only the systems map to fill in, and on the real Editor two agents (one Claude, one Codex) claim, implement, compile together in one round, test in their turns, and are approved with `/approve` into correctly formatted commits.
+- **Done when:** `cfas init` and the setup skill onboard the game without the user having to edit the systems map, and on the real Editor two agents (one Claude, one Codex) claim, implement, compile together in one round, test in their turns, and are approved with `/approve` into correctly formatted commits.
 
 **3 · Visibility** (done)
 - Activity hooks and `workreg activity`; participant names (`cfas register -n`); `cfas agents`; the terminal monitor (§6.5) with persistent in-TUI attention.
