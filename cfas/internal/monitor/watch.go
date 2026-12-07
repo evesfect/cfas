@@ -313,6 +313,10 @@ func registryAgents(participants []workreg.ParticipantRecord, tasks []workreg.Ta
 		for _, t := range agentview.ActiveTasks(p, tasks) {
 			if a.Task == "" {
 				a.Task = t.Id
+				a.TaskTitle = agentview.TaskLabel(t.Issue, t.Title)
+				if t.Title != nil && *t.Title != "" {
+					a.TaskTitle = *t.Title
+				}
 			}
 			entry := fmt.Sprintf("%s · %s", t.Id, agentview.TaskLabel(t.Issue, t.Title))
 			var systems []string

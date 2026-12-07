@@ -74,7 +74,9 @@ An agent takes part once it runs `cfas register` in its own session (it prints `
 
 Use `cfas register -n <name>` to set an agent's display name, and `cfas agents` to see agents, activity, and tasks without opening the monitor. Rerun `cfas init` on an existing game repository to install the activity hooks and review the updated hooks in Codex with `/hooks`.
 
-Run `cfas` in a terminal to start the services if needed and open the monitor. `cfas up` starts only the services; `cfas tui` opens only the monitor. Click Overview or Timeline, or cycle them with Tab. Click `/ commands` or press `/` to open the command picker, which also holds the engine controls (see Engine controls and task decisions). On Timeline, ↑/↓ changes the time window and ←/→ inspects spans. The monitor keeps the terminal's background; use `cfas tui --view timeline` to open directly to Timeline. `/quit` and Ctrl+C close only the monitor; use `cfas down` to stop the services.
+Run `cfas` in a terminal to start the services if needed and open the monitor. `cfas up` starts only the services; `cfas tui` opens only the monitor. Click a view or cycle with Tab. Press `/` to open the filterable command picker and `?` for help. On Timeline, ↑/↓ changes the time window and ←/→ inspects spans. The monitor keeps the terminal's background. Use `cfas tui --view timeline` or pass a saved view's name to open it directly. `q`, `/quit`, and Ctrl+C close only the monitor; use `cfas down` to stop the services.
+
+Use `/layout` to create, rename, and order views and panels. Enter saves the layout to `monitor-layout.json` in your CFAS data folder; Esc discards the draft. Overview and Timeline are the defaults. Use `/settings` to edit the project's `cfas.yaml`. Priority, approval, and testing mode use the running services and take effect immediately; other settings take effect after restart. Choosing a custom rule file copies its text into `cfas.yaml`, so the rule does not depend on the selected file remaining on disk. Stop the project's services before changing its Project ID. Changing that ID points CFAS to a different data folder; it does not migrate existing data.
 
 ## Running workreg
 

@@ -6,8 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
 
-	"slices"
 	"strings"
 
 	"github.com/evesfect/cfas/cfas/internal/monitor"
@@ -18,13 +18,13 @@ import (
 func tui(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, workregURL, validatorURL string, getenv func(string) string) int {
 	flags := flag.NewFlagSet("tui", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	view := flags.String("view", "overview", "open overview, timeline, agents, round, attention, holds, audit, events or help")
+	view := flags.String("view", "", "open a saved view or a monitor panel")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return 0
 	} else if err != nil {
 		return 1
 	}
-	if flags.NArg() != 0 || !slices.Contains([]string{"overview", "timeline", "agents", "round", "attention", "holds", "audit", "events", "help"}, *view) {
+	if flags.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage: cfas tui [--view <view>]")
 		return 1
 	}
@@ -42,9 +42,32 @@ func tui(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	c := cli{ctx: ctx, client: w, validator: v, getenv: getenv}
 	control := c.monitorControl()
+	repo, _ := findRepo(".")
+	supervised, active := running(ctx)
+	if active == nil {
+		repo = supervised.Repo
+	}
+	options := monitor.Options{Repo: repo, LayoutPath: filepath.Join(dataDir(getenv), "monitor-layout.json")}
+	if repo != "" {
+		path := filepath.Join(repo, "cfas.yaml")
+		options.ReadSettings = func() (map[string]string, error) { return monitor.LoadSettings(path) }
+		if control != nil {
+			options.WriteSetting = func(id, value string) error {
+				if _, err := c.user(""); err != nil {
+					return err
+				}
+				if id == "project" {
+					if st, err := running(ctx); err == nil && sameDir(st.Repo, repo) {
+						return errors.New("stop this project's CFAS services before changing the Project ID")
+					}
+				}
+				return monitor.SaveSetting(path, id, value)
+			}
+		}
+	}
 	updates, err := monitor.Watch(ctx, workregURL, validatorURL, "")
 	if err == nil {
-		err = monitor.Run(ctx, stdin, stdout, *view, updates, control)
+		err = monitor.Run(ctx, stdin, stdout, *view, updates, control, options)
 	}
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintln(stderr, "cfas tui:", err)

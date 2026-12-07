@@ -107,7 +107,7 @@ func TestTimelineDrawing(t *testing.T) {
 			return ""
 		}},
 		{"/labels hides the text", -60, []string{"/", "l", "a", "enter"}, func(lines []string) string {
-			if l := laneOf(lines, "Nova"); strings.ContainsAny(l[14:], "abcdefghijklmnopqrstuvwxyz") {
+			if l := laneOf(lines, "Nova"); len(l) < 14 || strings.ContainsAny(l[14:], "abcdefghijklmnopqrstuvwxyz") {
 				return "text left in " + l
 			}
 			return ""

@@ -1,9 +1,12 @@
 package monitor
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type monitorCommand struct{ name, description string }
@@ -21,10 +24,13 @@ var monitorCommands = [...]monitorCommand{
 	{"audit", "Conflicts and unattributed files"},
 	{"events", "Recent service events"},
 	{"help", "Monitor keys"},
+
 	{"overview", "Agent activity, attention and the current round"},
 	{"timeline", "Scheduler and Editor ownership"},
 	{"labels", "Show or hide the timeline's text"},
 	{"legend", "Show or hide the timeline's legend"},
+	{"layout", "Customize views and panels"},
+	{"settings", "Edit CFAS project settings"},
 	{"priority", "Switch Editor priority"},
 	{"approval", "Set the approval mode"},
 	{"testing", "Set the testing mode"},
@@ -86,7 +92,45 @@ func (m monitorModel) matchingCommands() []monitorCommand {
 			matches = append(matches, cmd)
 		}
 	}
+	for i, v := range m.views {
+		if v.Name == "Overview" || v.Name == "Timeline" {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(v.Name), m.query) {
+			matches = append(matches, monitorCommand{fmt.Sprintf("view:%d", i), "Open view"})
+		}
+	}
 	return matches
+}
+
+func (m monitorModel) commandName(action string) string {
+	if i, ok := viewIndex(action); ok && i < len(m.views) {
+		return m.views[i].Name
+	}
+	return action
+}
+
+func viewIndex(action string) (int, bool) {
+	value, ok := strings.CutPrefix(action, "view:")
+	if !ok {
+		return 0, false
+	}
+	i, err := strconv.Atoi(value)
+	return i, err == nil && i >= 0
+}
+
+func (m monitorModel) openNamedView(name string) monitorModel {
+	for i, v := range m.viewsOrDefault() {
+		if strings.EqualFold(name, v.Name) {
+			m.activateView(i)
+			return m
+		}
+	}
+	switch name {
+	case "overview", "timeline":
+		m.subview, m.scroll = name, 0
+	}
+	return m
 }
 
 func (m monitorModel) priorityAction() string {
@@ -114,16 +158,25 @@ func (m monitorModel) runControl(action string) tea.Cmd {
 func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	m.notice = ""
+	if key != "ctrl+c" && key != "tab" {
+		switch m.subview {
+		case "layout":
+			if !m.picker {
+				cmd := m.updateLayout(msg)
+				return m, cmd
+			}
+		case "settings":
+			if !m.picker && (key != "?" || m.settingsEditor.editing) {
+				cmd := m.updateSettings(msg)
+				return m, cmd
+			}
+		}
+	}
 	switch key {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "tab":
-		m.picker, m.choose, m.subview, m.scroll = false, "", "", 0
-		if m.mainView == "overview" {
-			m.mainView = "timeline"
-		} else {
-			m.mainView = "overview"
-		}
+		m.activateView((m.tab + 1) % len(m.viewsOrDefault()))
 		return m, nil
 	}
 	if m.picker {
@@ -140,21 +193,21 @@ func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 		case "enter":
-			if len(matches) > 0 && m.w >= len(matches[m.selection].name)+1 {
+			if len(matches) > 0 && m.commandFits(matches[m.selection].name, m.w, m.bodyRoom()) {
 				return m.openCommand(matches[m.selection].name)
 			}
 		case "backspace":
-			if len(m.query) > 0 {
-				m.query = m.query[:len(m.query)-1]
+			if query := []rune(m.query); len(query) > 0 {
+				m.query = string(query[:len(query)-1])
 				m.selection = 0
 			}
 		default:
-			if len(key) == 1 && len(m.query) < 32 {
-				letter := strings.ToLower(key)
-				if letter[0] >= 'a' && letter[0] <= 'z' {
-					m.query += letter
-					m.selection = 0
-				}
+			if msg.Text != "" && len([]rune(m.query)) < 32 {
+				m.query += strings.ToLower(monitorText(msg.Text))
+				m.selection = 0
+			} else if len(key) == 1 && key[0] >= 'a' && key[0] <= 'z' && len(m.query) < 32 {
+				m.query += key
+				m.selection = 0
 			}
 		}
 		return m, nil
@@ -162,26 +215,33 @@ func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch key {
 	case "/":
 		return m.openCommand("/")
+	case "?":
+		return m.openCommand("help")
+	case "q":
+		return m, tea.Quit
 	case "esc":
 		m.subview, m.scroll = "", 0
 		m.inspecting, m.focus = false, monitorSpanKey{}
-	case "up", "down", "left", "right":
-		if m.subview == "" && m.mainView == "timeline" {
+	case "up", "down", "left", "right", "pgup", "pgdown":
+		if m.subview == "timeline" || (m.subview == "" && m.mainView == "timeline") {
 			m.moveTimeline(key)
-		} else if m.subview != "" && (key == "up" || key == "down") {
+		} else if m.subview == "" && m.mainView == "custom" {
+			vp := m.customViewport(m.w, max(1, m.bodyRoom()))
+			vp, _ = vp.Update(msg)
+			m.scroll = vp.YOffset()
+		} else if m.subview != "" && key != "left" && key != "right" {
 			_, rows := m.subviewRows(m.w)
-			m.scroll = min(m.scroll, len(rows)-1)
-			if key == "up" {
-				m.scroll = max(0, m.scroll-1)
-			} else {
-				m.scroll = min(len(rows)-1, m.scroll+1)
-			}
+			m.scroll = scrollRows(rows, m.w, m.bodyRoom(), m.scroll, msg)
 		}
 	}
 	return m, nil
 }
 
 func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
+	if i, ok := viewIndex(name); ok && i < len(m.views) {
+		m.activateView(i)
+		return m, nil
+	}
 	if policy := m.choose; policy != "" {
 		m.picker, m.choose = false, ""
 		return m, m.runControl(policy + "-" + name)
@@ -191,6 +251,13 @@ func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "/":
 		m.picker, m.query, m.selection = !m.picker, "", 0
+	case "layout":
+		m.picker = false
+		m.openLayout()
+	case "settings":
+		m.picker = false
+		cmd := m.openSettings("")
+		return m, cmd
 	case "priority":
 		m.picker = false
 		return m, m.runControl(m.priorityAction())
@@ -205,14 +272,15 @@ func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
 		return m, m.runControl(engineActions[name])
 	default:
 		m.picker, m.subview, m.scroll = false, name, 0
-		if name == "overview" || name == "timeline" {
-			m.mainView, m.subview = name, ""
-		}
+		m = m.openNamedView(name)
 	}
 	return m, nil
 }
 
 func (m monitorModel) tabs(w, y int) (string, []monitorHit) {
+	if m.views != nil {
+		return m.layoutTabs(w, y)
+	}
 	main := [...]struct{ name, label, compact string }{{"overview", "Overview", "OVR"}, {"timeline", "Timeline", "TIME"}}
 	var tabs string
 	var hits []monitorHit
@@ -274,7 +342,9 @@ func (m monitorModel) subviewRows(w int) (string, []string) {
 		return "HELP", []string{
 			controls,
 			"Approve, reject and answer in the agent's session or with cfas.",
-			"Tab / click Overview / Timeline",
+			"Tab / click to switch views; /layout edits views and panels",
+			"? or /help           Show this help",
+			"/settings           CFAS project settings",
 			"↑ / ↓       Timeline zoom; scroll drill-downs",
 			"← / →       Inspect timeline spans",
 			"/ or click  Open the command picker",
@@ -290,12 +360,13 @@ func (m monitorModel) commandPicker(w, h int) ([]string, []monitorHit) {
 		if len(matches) == 0 {
 			return []string{"/ No matches"}, nil
 		}
-		name := matches[m.selection].name
+		action := matches[m.selection].name
+		name := m.commandName(action)
 		row := []string{m.paint("/"+name, monitorCyan, true)}
-		if w < len(name)+1 {
+		if !m.commandFits(action, w, h) {
 			return row, nil
 		}
-		return row, []monitorHit{{right: w, action: name}}
+		return row, []monitorHit{{right: w, action: action}}
 	}
 	inner, slots := w, h-1
 	firstRow := 1
@@ -316,12 +387,14 @@ func (m monitorModel) commandPicker(w, h int) ([]string, []monitorHit) {
 		first := max(0, m.selection-slots+1)
 		for i := first; i < min(first+slots, len(matches)); i++ {
 			cmd := matches[i]
-			hits = append(hits, monitorHit{y: firstRow + len(rows), right: w, action: cmd.name})
-			name := "/" + cmd.name
+			name := "/" + m.commandName(cmd.name)
 			if m.choose != "" {
 				name = cmd.name
 			}
-			label := monitorPad(name, 12) + cmd.description
+			if m.commandFits(cmd.name, w, h) {
+				hits = append(hits, monitorHit{y: firstRow + len(rows), right: w, action: cmd.name})
+			}
+			label := monitorPad(name, max(12, ansi.StringWidth(name)+1)) + cmd.description
 			if i == m.selection {
 				rows = append(rows, m.paint("› "+label, monitorCyan, true))
 			} else {
@@ -332,13 +405,45 @@ func (m monitorModel) commandPicker(w, h int) ([]string, []monitorHit) {
 	return m.panel(title, rows, w, h), hits
 }
 
+func (m monitorModel) commandFits(action string, w, h int) bool {
+	n := ansi.StringWidth(m.commandName(action))
+	if h <= 0 {
+		return false
+	}
+	if h == 1 || w < 12 {
+		return n+1 <= w
+	}
+	if m.choose == "" {
+		n++
+	}
+	if w >= 18 && h >= 4 {
+		w -= 4
+	}
+	return n+2 <= w
+}
+
 func (m monitorModel) body(w, h int) []string {
 	if h <= 0 {
 		return nil
 	}
 	if m.subview != "" {
+		switch m.subview {
+		case "layout":
+			rows := m.layoutRows(w, h)
+			return rows[:min(h, len(rows))]
+		case "settings":
+			rows := m.settingsRows(w, h)
+			return rows[:min(h, len(rows))]
+		case "overview":
+			return m.overview(w, h)
+		case "timeline":
+			return m.timeline(w, h)
+		}
 		title, rows := m.subviewRows(w)
-		return m.panel(title, rows[min(m.scroll, len(rows)-1):], w, h)
+		return m.panel(title, rows[max(0, min(m.scroll, len(rows)-1)):], w, h)
+	}
+	if m.mainView == "custom" {
+		return strings.Split(m.customViewport(w, h).View(), "\n")
 	}
 	if m.mainView == "timeline" {
 		return m.timeline(w, h)

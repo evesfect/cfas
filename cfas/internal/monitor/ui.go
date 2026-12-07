@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	lg "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -34,8 +35,8 @@ type Hold struct {
 
 // Agent summarizes a registered participant and any reason they need the user.
 type Agent struct {
-	ID, Name, Kind, Task, Status, Detail string
-	Reasons                              []string
+	ID, Name, Kind, Task, TaskTitle, Status, Detail string
+	Reasons                                         []string
 }
 
 // Lane groups related intervals on the shared timeline.
@@ -74,8 +75,22 @@ type monitorModel struct {
 	inspecting bool
 	control    Control
 	// notice is what the last engine control did, shown until the next key.
-	notice     string
-	noticeWarn bool
+	notice         string
+	noticeWarn     bool
+	options        Options
+	views          []viewSpec
+	tab            int
+	editor         layoutEditor
+	input          textinput.Model
+	settingsEditor settingsEditor
+	values         map[string]string
+}
+
+// Options connects layout preferences and the current project's settings.
+type Options struct {
+	Repo, LayoutPath string
+	ReadSettings     func() (map[string]string, error)
+	WriteSetting     func(id, value string) error
 }
 
 // Control runs one control (priority-user, priority-agents, approval-<mode>,
@@ -88,6 +103,7 @@ func newMonitor(view string, updates <-chan Snapshot) monitorModel {
 	switch view {
 	case "timeline":
 		m.mainView = view
+		m.tab = 1
 	case "agents", "round", "attention", "holds", "audit", "events", "help":
 		m.subview = view
 	}
@@ -96,11 +112,29 @@ func newMonitor(view string, updates <-chan Snapshot) monitorModel {
 
 // Run displays snapshots until the monitor is closed or ctx is canceled. control
 // runs the engine controls; nil leaves them unavailable.
-func Run(ctx context.Context, in io.Reader, out io.Writer, view string, updates <-chan Snapshot, control Control) error {
+func Run(ctx context.Context, in io.Reader, out io.Writer, view string, updates <-chan Snapshot, control Control, options ...Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newMonitor(view, updates)
 	m.done, m.control = ctx.Done(), control
+	if len(options) > 0 {
+		m.options = options[0]
+		views, err := loadLayout(m.options.LayoutPath)
+		if err != nil {
+			m.notice, m.noticeWarn = "Layout: "+err.Error(), true
+		} else if m.options.LayoutPath != "" {
+			m.views = views
+		}
+		if m.views != nil && m.subview == "" {
+			m.activateView(0)
+		}
+	}
+	if view != "" {
+		m = m.openNamedView(view)
+		if m.subview == "" && !strings.EqualFold(view, m.viewsOrDefault()[m.tab].Name) {
+			return fmt.Errorf("unknown monitor view %q", view)
+		}
+	}
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out), tea.WithWindowSize(m.w, m.h)).Run()
 	return err
 }
@@ -132,6 +166,10 @@ func (m monitorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = max(1, msg.Width), max(1, msg.Height)
+		m.input.SetWidth(max(1, m.w-ansi.StringWidth(m.input.Prompt)))
+		if m.pickingRule() {
+			m.settingsEditor.files.SetHeight(max(1, m.settingsFileRoom()))
+		}
 	case snapshotMsg:
 		m.snapshot = Snapshot(msg)
 		return m, m.waitForSnapshot()
@@ -146,6 +184,23 @@ func (m monitorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onKey(msg)
 	case monitorClick:
 		return m.openCommand(string(msg))
+	case settingsSaved:
+		if msg.err != nil {
+			m.notice, m.noticeWarn = msg.err.Error(), true
+		} else {
+			if m.values == nil {
+				m.values = make(map[string]string)
+			}
+			m.values[msg.id] = msg.value
+			m.notice, m.noticeWarn = "Saved to cfas.yaml · restart to apply", false
+		}
+		m.settingsEditor.notice = m.notice
+	default:
+		if m.pickingRule() {
+			var cmd tea.Cmd
+			m.settingsEditor.files, cmd = m.settingsEditor.files.Update(msg)
+			return m, cmd
+		}
 	}
 	return m, nil
 }
@@ -305,26 +360,46 @@ func (m monitorModel) dataRows(lines []string, empty string) []string {
 }
 
 func (m monitorModel) overview(w, h int) []string {
-	agentTitle := fmt.Sprintf("AGENTS  /  %d", len(m.snapshot.Agents))
-	attentionTitle := fmt.Sprintf("NEEDS YOU  /  %d", m.attentionCount())
-	round := m.dataRows(m.snapshot.Round, "No round reported")
-	if h < 6 {
-		return m.panel(agentTitle, m.agentLines(false, w), w, h)
+	if w <= 0 || h <= 0 {
+		return nil
 	}
-	if w >= 72 {
-		left := w * 55 / 100
-		top := min(h-2, max(4, len(m.snapshot.Agents)+3))
-		agents := m.panel(agentTitle, m.agentLines(false, w-4), w, top)
-		room := h - len(agents)
-		attention := m.panel(attentionTitle, m.attentionLines(false, left-4), left, room)
-		round := m.panel("ROUND", round, w-left, room)
-		both := lg.JoinHorizontal(lg.Top, strings.Join(attention, "\n"), strings.Join(round, "\n"))
-		return append(agents, strings.Split(both, "\n")...)
+	timeline := m.overviewCanDrawTimeline(w)
+	var rows []string
+	if w >= 80 {
+		right := max(36, w/3)
+		left := w - right - 3
+		if w >= 84 && left < 48 {
+			left, right = 48, w-51
+		}
+		agents := m.overviewAgentRows(left, h)
+		side := m.overviewAttentionRows(right, h)
+		side = m.overviewRound(side, right, h, timeline && h-len(agents) >= overviewTimelineHeight)
+		for i := range max(len(agents), len(side)) {
+			var a, b string
+			if i < len(agents) {
+				a = agents[i]
+			}
+			if i < len(side) {
+				b = side[i]
+			}
+			rows = append(rows, monitorPad(a, left)+m.dim(" │ ")+b)
+		}
+	} else {
+		agentRoom := h
+		if h >= 4 {
+			agentRoom -= 2
+		}
+		rows = m.overviewAgentRows(w, agentRoom)
+		if h >= 4 {
+			rows = append(rows, m.overviewAttentionRows(w, h-len(rows))...)
+		}
+		rows = m.overviewRound(rows, w, h, timeline)
 	}
-	agents := m.panel(agentTitle, m.agentLines(false, w-4), w, min(h-4, max(4, len(m.snapshot.Agents)+3)))
-	room := h - len(agents)
-	attention := m.panel(attentionTitle, m.attentionLines(false, w-4), w, min(room-2, max(4, m.attentionCount()+3)))
-	return append(append(agents, attention...), m.panel("ROUND", round, w, room-len(attention))...)
+	if room := h - len(rows); timeline && room >= overviewTimelineHeight {
+		rows = append(rows, m.overviewRule(w))
+		rows = append(rows, m.timelineRows(w, room-1, "TIMELINE")...)
+	}
+	return rows
 }
 
 func (m monitorModel) services(w int, labels bool) []string {
@@ -355,6 +430,9 @@ func (m monitorModel) services(w int, labels bool) []string {
 
 func (m monitorModel) footer(w int) string {
 	hint := "/ commands"
+	if w >= 62 {
+		hint = "/ commands  ? help"
+	}
 	if w < 25 {
 		hint = "/"
 	}
@@ -384,7 +462,12 @@ func (m monitorModel) footer(w int) string {
 	return monitorRow(m.dim(left), m.paint(hint, monitorCyan, true), w)
 }
 
-func (m monitorModel) View() tea.View {
+func (m monitorModel) bodyRoom() int {
+	rows, _, bottom := m.chrome()
+	return max(0, m.h-len(rows)-bottom)
+}
+
+func (m monitorModel) chrome() ([]string, []monitorHit, int) {
 	w, h := m.w, m.h
 	var rows []string
 	var hits []monitorHit
@@ -420,6 +503,12 @@ func (m monitorModel) View() tea.View {
 		rows = append(rows, tabs)
 		hits = append(hits, targets...)
 	}
+	return rows, hits, bottom
+}
+
+func (m monitorModel) View() tea.View {
+	w, h := m.w, m.h
+	rows, hits, bottom := m.chrome()
 	room := h - len(rows) - bottom
 	if m.picker {
 		picker, targets := m.commandPicker(w, room)

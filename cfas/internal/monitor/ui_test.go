@@ -217,10 +217,10 @@ func TestMonitorNavigation(t *testing.T) {
 		keys        []string
 		want        string
 	}{
-		{"tab advances", "overview", []string{"tab"}, "SCHEDULER TIMELINE"},
+		{"tab advances", "overview", []string{"tab"}, "TIMELINE"},
 		{"tab wraps", "overview", []string{"tab", "tab"}, "AGENTS"},
 		{"tab leaves drill down", "timeline", []string{"/", "a", "g", "enter", "tab"}, "AGENTS"},
-		{"escape dismisses picker", "timeline", []string{"/", "esc"}, "SCHEDULER TIMELINE"},
+		{"escape dismisses picker", "timeline", []string{"/", "esc"}, "TIMELINE"},
 		{"no matches", "overview", []string{"/", "z", "enter"}, "No matching commands"},
 		{"picker selection", "overview", []string{"/", "down", "enter"}, "Barrier check"},
 		{"backspace refilters", "overview", []string{"/", "e", "e", "backspace", "enter"}, "Permission requested"},
@@ -231,7 +231,7 @@ func TestMonitorNavigation(t *testing.T) {
 		{"audit", "overview", []string{"/", "a", "u", "enter"}, "Foreign change"},
 		{"events", "overview", []string{"/", "e", "v", "enter"}, "Permission requested"},
 		{"help", "overview", []string{"/", "h", "e", "enter"}, "Engine controls"},
-		{"timeline shortcut", "overview", []string{"/", "t", "i", "enter"}, "SCHEDULER TIMELINE"},
+		{"timeline shortcut", "overview", []string{"/", "t", "i", "enter"}, "TIMELINE"},
 		{"overview shortcut", "timeline", []string{"/", "o", "v", "enter"}, "AGENTS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -303,10 +303,10 @@ func TestMonitorTimeline(t *testing.T) {
 		{"left selects prior span", 80, 18, []string{"left", "left"}, []string{"4m", "First turn", "14:32:30–14:33:00"}},
 		{"right returns to latest span", 80, 18, []string{"left", "left", "right"}, []string{"4m", "LIVE", "Owns the Editor"}},
 		{"left pans back beyond current window", 80, 18, []string{"left", "left", "left", "left", "left", "left"}, []string{"4m", "HISTORY", "Previous round", "Earlier round finished"}},
-		{"compact inspector", 44, 8, []string{"right"}, []string{"SCHEDULER TIMELINE", "Round R07", "Unity Edit", "Nova / T14"}},
+		{"compact inspector", 44, 8, []string{"right"}, []string{"TIMELINE", "Round R07", "Unity Edit", "Nova / T14"}},
 		{"compact lanes keep the selected one visible", 44, 8, []string{"left", "left", "left", "left"}, []string{"Round R07", "Ready / wait"}},
 		{"the legend wraps in a narrow window", 40, 24, nil, []string{"● work  ● wait", "● testing"}},
-		{"tiny", 1, 1, nil, []string{"S"}},
+		{"tiny", 1, 1, nil, []string{"T"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

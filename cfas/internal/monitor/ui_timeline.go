@@ -88,11 +88,7 @@ func (m *monitorModel) moveTimeline(key string) {
 }
 
 func (m monitorModel) timeline(w, h int) []string {
-	title := "SCHEDULER TIMELINE"
-	if w < 32 && w >= 14 {
-		title = "TIMELINE"
-	}
-	return m.timelineRows(w, h, title)
+	return m.timelineRows(w, h, "TIMELINE")
 }
 
 func (m monitorModel) timelineRows(w, h int, title string) []string {
