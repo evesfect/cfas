@@ -44,14 +44,15 @@ Add `~/.local/bin` to your `PATH` if needed.
 
 ## prerequisites
 
-- For Editor validation, open the Unity project with Auto Refresh disabled. CFAS needs the Pipeline package and the `unity` CLI on your `PATH`.
-- Trust the CFAS hooks in your agent client before registering. Claude Code hooks require Bash (Git Bash on Windows). (this needs fixing, it shouldnt REQUIRE git bash)
+- auto refresh disabled in Unity. Pipeline package installed and the `unity CLI` on your `PATH`.
+- trust the CFAS hooks in your agent client before registering.
 
 ## quick start
 
-1. Run `cfas init` in your Unity project's Git repository.
-2. `cfas` starts the TUI and the service detached. Use `cfas down` to stop the service.
-3. Use `/cfas` in Claude Code or `$cfas` in Codex to register the active agent session with CFAS.
+1. Run `cfas init` in your project's Git repository.
+2. Use `/cfas-setup` or `$cfas-setup` (codex) skill with your agent to prepare CFAS for your project.
+3. `cfas` starts the TUI and the service detached. Use `cfas down` to stop the service.
+4. Use `/cfas` in Claude Code or `$cfas` in Codex to register the active agent session with CFAS.
 
 ## docs
 
