@@ -17,6 +17,10 @@
 </p>
 
 <p align="center">
+  English · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
 <em>parallel coding, batched compilation, serialized runtime testing</em>
 </p>
 
