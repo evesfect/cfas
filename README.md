@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  collision-free parallel agent coordination for projects <br /> with a singleton worktree/build/test bottleneck, especially for game engines.
+  collision-free parallel agent coordination for projects <br/>with a singleton worktree and shared build/test pipeline, especially for game engines
   <br />
   <a href="#install">install</a> · <a href="#quick-start">quick start</a>
 </p>
@@ -16,13 +16,20 @@
   <img src="https://img.shields.io/badge/engine-Unity-666666?labelColor=333333&amp;logo=unity" alt="Unity" />
 </p>
 
----
+<p align="center">
+<em>parallel coding, batched compilation, serialized runtime testing</em>
+</p>
 
-- **<1 compilation per task goal** : batch tests for agents to reduce the total time spent compiling and runtime testing
-- **0 extra credit usage** : cfas is deterministic, it does not use any 'coordinator' agent
-- **multiple agents working on a single worktree** : asset claims per task to avoid collisions during parallel work
-- **user-agent priority modes** : barriers for agents to not interrupt your work, or give them the priority
-- **per project, per agent** : cfas is enabled per project, and registration is optional per agent
+---
+- **<1 compilation per task on average** : batch compilation and runtime tests across agents
+- **0 additional LLM usage** : deterministic coordination, without a 'coordinator' agent
+- **shared worktree** : task-level asset claims to prevent collisions during parallel work
+- **user/agent priority modes** : control when agents can interrupt your workflow
+- **opt-in coordination** : enabled per project, with optional registration per agent
+<br/><br/>
+<p align="center">
+  <img width="514" height="211" alt="image" src="https://github.com/user-attachments/assets/07f1ca7e-e6aa-4548-8a5e-d53f63196363" />
+</p> 
 
 ## install
 
@@ -32,7 +39,7 @@
 irm https://github.com/evesfect/cfas/releases/latest/download/install.ps1 | iex
 ```
 
-Open a new terminal after installation.
+open a new terminal after installation.
 
 **Linux x64**
 
@@ -40,28 +47,27 @@ Open a new terminal after installation.
 curl -fsSL https://github.com/evesfect/cfas/releases/latest/download/install.sh | sh
 ```
 
-Add `~/.local/bin` to your `PATH` if needed.
+add `~/.local/bin` to your `PATH` if needed.
 
 ## prerequisites
 
-- auto refresh disabled in Unity. Pipeline package installed and the `unity CLI` on your `PATH`.
-- trust the CFAS hooks in your agent client before registering.
+- unity Auto Refresh disabled.
+- unity pipeline package installed.
+- unity CLI available on your PATH.
+- CFAS hooks trusted in your agent client.
 
 ## quick start
 
-1. Run `cfas init` in your project's Git repository.
-2. Use `/cfas-setup` or `$cfas-setup` (codex) skill with your agent to prepare CFAS for your project.
-3. `cfas` starts the TUI and the service detached. Use `cfas down` to stop the service.
-4. Use `/cfas` in Claude Code or `$cfas` in Codex to register the active agent session with CFAS.
+1. run `cfas init` in your project's Git repository.
+2. use `/cfas-setup` or `$cfas-setup` (codex) skill with your agent to prepare CFAS for your project.
+3. `cfas` starts the TUI and launches the service in the background, use `cfas down` to stop the service.
+4. use `/cfas` in Claude Code or `$cfas` in Codex to register the active agent session with CFAS.
+5. you can monitor and manage the cfas from the TUI.
 
 ## docs
 
 - [Configuration, commands, and troubleshooting](docs/development.md)
 - [Engine controls and task decisions](docs/development.md#engine-controls-and-task-decisions)
-
-## agent instructions
-
-Read [AGENTS.md](AGENTS.md) before making changes to this repository.
 
 ## development
 
