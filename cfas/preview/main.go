@@ -1,12 +1,16 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	lg "charm.land/lipgloss/v2"
@@ -24,6 +28,7 @@ var agents = []struct{ name, kind, task, issue string }{
 var (
 	switchTab = binding("tab", "tab", "switch view")
 	commands  = binding("/", "/", "commands")
+	helpKey   = binding("?", "?", "help")
 	quit      = binding("q", "q", "quit")
 )
 
@@ -32,10 +37,18 @@ func binding(input, label, action string) key.Binding {
 }
 
 type model struct {
-	w, h, tab int
-	page      string
-	pager     viewport.Model
-	timeline  monitor.TimelineView
+	w, h, tab      int
+	page           string
+	pager          viewport.Model
+	timeline       monitor.TimelineView
+	views          []viewSpec
+	layoutPath     string
+	editor         layoutEditor
+	input          textinput.Model
+	selected       int
+	offset         int
+	values         map[string]string
+	settingsEditor settingsEditor
 }
 
 func (m model) Init() tea.Cmd { return nil }
@@ -45,37 +58,70 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.pager.SetWidth(max(1, m.w))
-		m.pager.SetHeight(max(1, m.h-len(m.header(m.w, m.h))-4))
+		m.pager.SetHeight(max(1, m.bodyRoom()-1))
+		m.input.SetWidth(max(1, m.w-ansi.StringWidth(m.input.Prompt)))
+		if m.pickingRule() {
+			m.settingsEditor.files.SetHeight(max(1, m.settingsFileRoom()))
+		}
 	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if m.page == "layout" {
+			cmd := m.updateLayout(msg)
+			return m, cmd
+		}
+		if m.page == "commands" {
+			cmd := m.updatePicker(msg)
+			return m, cmd
+		}
+		if m.page == "settings" && (!key.Matches(msg, helpKey) || m.settingsEditor.editing) {
+			cmd := m.updateSettings(msg)
+			return m, cmd
+		}
 		switch {
-		case key.Matches(msg, quit) || msg.String() == "ctrl+c":
+		case key.Matches(msg, helpKey):
+			m.openPanel("help")
+		case key.Matches(msg, quit):
 			return m, tea.Quit
 		case key.Matches(msg, switchTab):
-			m.tab, m.page = 1-m.tab, ""
+			m.tab, m.page, m.offset = (m.tab+1)%len(m.viewsOrDefault()), "", 0
 			m.timeline.Move("esc")
 		case key.Matches(msg, commands):
-			m.page = "commands"
+			m.page, m.selected = "commands", 0
+			cmd := m.openInput("/", "")
+			return m, cmd
 		case msg.String() == "esc":
 			if m.page == "" {
 				m.timeline.Move("esc")
 			}
 			m.page = ""
 		case msg.String() == "e" || msg.String() == "a":
-			m.page = "EVENTS"
+			name := "events"
 			if msg.String() == "a" {
-				m.page = "AUDIT"
+				name = "audit"
 			}
-			m.pager.SetContent(logRows(m.page))
-			m.pager.GotoTop()
+			m.openPanel(name)
 		default:
-			if m.page == "" && m.tab == 1 {
-				m.timeline.Move(msg.String())
-			}
-			if m.page == "EVENTS" || m.page == "AUDIT" {
+			if m.page == "panel" {
 				var cmd tea.Cmd
 				m.pager, cmd = m.pager.Update(msg)
 				return m, cmd
 			}
+			panels := m.viewsOrDefault()[m.tab].Panels
+			if slices.Equal(panels, []string{"timeline"}) {
+				m.timeline.Move(msg.String())
+			} else if !slices.Equal(panels, overviewPanels) {
+				vp := m.viewPort(max(1, m.w), max(1, m.bodyRoom()), panels)
+				vp, _ = vp.Update(msg)
+				m.offset = vp.YOffset()
+			}
+		}
+	default:
+		if m.pickingRule() {
+			var cmd tea.Cmd
+			m.settingsEditor.files, cmd = m.settingsEditor.files.Update(msg)
+			return m, cmd
 		}
 	}
 	return m, nil
@@ -200,11 +246,8 @@ func (m model) header(w, h int) []string {
 	if h < 6 {
 		return []string{color("CFAS / MOCK", "6")}
 	}
-	tabs := "[Overview]  Timeline"
-	if m.tab == 1 {
-		tabs = " Overview  [Timeline]"
-	}
-	top := []string{color("CFAS", "6") + dim(" / MOCK · Starling (Unity)")}
+	tabs := m.tabs(w)
+	top := []string{color("CFAS", "6") + dim(" / MOCK · "+m.settingValue("project")+" ("+m.settingValue("engine")+")")}
 	status := health(w)
 	if len(status) == 1 && ansi.StringWidth(tabs)+2+ansi.StringWidth(status[0]) <= w {
 		top = append(top, pad(heading(tabs), w-ansi.StringWidth(status[0]))+status[0])
@@ -214,12 +257,23 @@ func (m model) header(w, h int) []string {
 	return append(top, rule(w))
 }
 
+func (m model) bodyRoom() int {
+	footer := 0
+	if m.h >= 8 {
+		footer = 2
+	} else if m.h >= 4 {
+		footer = 1
+	}
+	return max(0, m.h-len(m.header(max(1, m.w), m.h))-footer)
+}
+
 func (m model) frame() string {
 	w, h := max(1, m.w), max(1, m.h)
 	top := m.header(w, h)
 	var body, bottom []string
-	modes := "priority:agents"
-	for _, next := range []string{"approval:auto", "testing:balanced"} {
+	modes := "priority:" + m.settingValue("priority")
+	for _, id := range []string{"approval", "testing"} {
+		next := id + ":" + m.settingValue(id)
 		if ansi.StringWidth(modes)+2+ansi.StringWidth(next) > w {
 			break
 		}
@@ -228,7 +282,7 @@ func (m model) frame() string {
 	if h >= 8 {
 		hints := help.New()
 		hints.SetWidth(w)
-		keys := []key.Binding{switchTab, commands, quit}
+		keys := []key.Binding{commands, helpKey, switchTab, quit}
 		bottom = []string{dim(modes), hints.ShortHelpView(keys)}
 	} else if h >= 4 {
 		bottom = []string{dim(modes)}
@@ -236,17 +290,17 @@ func (m model) frame() string {
 	room := max(0, h-len(top)-len(bottom))
 	switch m.page {
 	case "commands":
-		body = []string{heading("COMMANDS · preview only"), "e    Events", "a    Audit", "Esc  Back", "q    Quit"}
-	case "EVENTS", "AUDIT":
+		body = m.pickerRows(w, room)
+	case "layout":
+		body = m.layoutRows(w, room)
+	case "settings":
+		body = m.settingsRows(w, room)
+	case "panel":
 		p := m.pager
-		p.SetHeight(max(1, room-2))
-		body = append([]string{heading(m.page), dim("↑/↓ scroll · pgup/pgdn page · Esc back")}, strings.Split(p.View(), "\n")...)
+		p.SetHeight(max(1, room-1))
+		body = append([]string{dim("↑/↓ scroll · pgup/pgdn page · Esc back")}, strings.Split(p.View(), "\n")...)
 	default:
-		if m.tab == 0 {
-			body = overview(w, room)
-		} else {
-			body = m.timeline.Rows(w, room)
-		}
+		body = m.viewRows(w, room)
 	}
 	rows := append(top, body[:min(room, len(body))]...)
 	for len(rows) < h-len(bottom) {
@@ -272,8 +326,20 @@ func logRows(page string) string {
 }
 
 func main() {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	layoutPath := flag.String("layout-file", filepath.Join(base, "cfas-preview", "layout.json"), "preview layout file (empty keeps changes in memory)")
+	flag.Parse()
+	views, err := loadViews(*layoutPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "load layout:", err)
+		os.Exit(1)
+	}
 	pager := viewport.New(viewport.WithWidth(110), viewport.WithHeight(18))
-	if _, err := tea.NewProgram(model{w: 110, h: 24, pager: pager, timeline: mockTimeline()}).Run(); err != nil {
+	if _, err := tea.NewProgram(model{w: 110, h: 24, pager: pager, timeline: mockTimeline(), views: views, layoutPath: *layoutPath}).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

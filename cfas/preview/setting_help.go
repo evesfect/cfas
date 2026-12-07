@@ -1,0 +1,26 @@
+package main
+
+var settingHelp = map[string]struct{ purpose, format, prompt string }{
+	"priority":         {"Decides who gets first use of the Unity Editor.", "agents: validator schedules turns automatically. user: you decide when a round runs.", ""},
+	"approval":         {"Decides when a passed task needs human approval before commit.", "auto: commit on pass. balanced: agent decides when to ask. manual: always ask. custom: follow the selected rule file.", ""},
+	"testing":          {"Decides which tasks need a Unity Editor test after compilation.", "balanced: agent decides. strict: every task gets a turn. custom: follow the selected rule file.", ""},
+	"issues":           {"Controls whether a task needs an issue number when it is claimed.", "optional: a short task title is enough. required: use an issue number.", ""},
+	"approval-rule":    {"Instructions for when an agent should ask before committing a passed task.", "Choose a Markdown or plain-text rule file. Used only in custom approval mode.", ""},
+	"testing-rule":     {"Instructions for when an agent must run a Unity Editor test.", "Choose a Markdown or plain-text rule file. Used only in custom testing mode.", ""},
+	"project":          {"CFAS project ID. It names the local service data folder; it is not the Unity project path. Starling is the example ID in this mock.", "Use a short identifier like my-game: letters, digits, hyphens, underscores, or dots. Do not start with a dot.", "Project ID: "},
+	"owner":            {"Identifies the human who approves, rejects, and answers in agent sessions.", "Enter their username, e.g. demo-owner.", "Username: "},
+	"systems":          {"Names systems that tasks can claim, and the paths each system covers.", `Enter a JSON map of system names to path globs, e.g. {"ui":["Assets/UI/**"]}.`, "Systems: "},
+	"exclusive":        {"Files matching these globs must not be edited by two tasks at once.", `Enter a JSON list of path globs, e.g. ["**/*.unity","**/*.prefab"]. Use [] for none.`, "Globs: "},
+	"stale":            {"How long a claim can go without activity before Workreg flags it as stale.", "Enter a whole number of hours, e.g. 6.", "Hours: "},
+	"workreg-notify":   {"Runs a shell command for each new Workreg attention event. The event JSON is sent on standard input.", "Enter a command such as notify-attention.cmd. Leave blank to disable. The mock never runs it.", "Command: "},
+	"engine":           {"Chooses which engine Validator uses to compile and test tasks.", "unity: use a real Unity project. fake: simulate the engine for testing CFAS.", ""},
+	"roots":            {"Directories Validator checks for changes that may need validation.", `Enter a nonempty JSON list of repo folders, e.g. ["Assets","Packages"].`, "Folders: "},
+	"notice":           {"How much advance notice Validator gives agents before a round begins.", "Enter a whole number of seconds. Use 0 for no notice period.", "Seconds: "},
+	"round":            {"How long a round can wait before Validator flags it for attention.", "Enter a positive whole number of minutes, e.g. 45.", "Minutes: "},
+	"turn":             {"Maximum time an agent gets for one exclusive Unity Editor test turn.", "Enter a positive whole number of minutes, e.g. 20.", "Minutes: "},
+	"budget":           {"How many failed rounds a task can go through before it needs attention.", "Enter a positive whole number, e.g. 3.", "Failed rounds: "},
+	"results":          {"Caps the diagnostic lines included in the validation result for each task.", "Enter a positive whole number of lines, e.g. 20.", "Lines: "},
+	"validator-notify": {"Runs a shell command for each new Validator attention event. The event JSON is sent on standard input.", "Enter a command such as notify-attention.cmd. Leave blank to disable. The mock never runs it.", "Command: "},
+	"unity-path":       {"Tells Validator where the Unity project lives inside the repository.", "Enter a repo-relative folder, e.g. Game. Use . if Unity is at the repo root.", "Folder: "},
+	"unity-timeout":    {"How long Validator waits for Unity compilation before reporting a timeout.", "Enter a positive whole number of minutes, e.g. 10.", "Minutes: "},
+}
