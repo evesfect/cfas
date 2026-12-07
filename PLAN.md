@@ -433,10 +433,6 @@ One list, in order. Each step builds on the last and ends working, tested (fake 
 - Retry budget, stale claims, the pre-round engine check's attention events, `notifyCommand`.
 - **Done when:** fake-engine tests cover each.
 
-**6 · Trial**
-- A week of real work on the game with at least 3 agents, using everything above; fix what blocks it.
-- **Done when:** the five success criteria hold, measured from the services' event history.
-
 ## 8. Out of scope
 
 Not built unless this document is changed first:
