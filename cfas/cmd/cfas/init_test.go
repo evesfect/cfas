@@ -105,13 +105,16 @@ func TestInit(t *testing.T) {
 					if entry.Matcher != "" {
 						continue
 					}
+					if tt.kind == "claude" {
+						if h.Command == "cfas" && strings.Join(h.Args, " ") == "hook claude "+arg && h.Shell == "" && h.OnFailure == "continue" {
+							count++
+						}
+						continue
+					}
 					if h.Command != "if command -v cfas >/dev/null 2>&1; then cfas hook "+tt.kind+" "+arg+"; fi" {
 						continue
 					}
-					if tt.kind == "claude" && (h.Shell != "bash" || h.Args != nil || h.OnFailure != "continue") {
-						t.Errorf("Claude %s must launch in bash with no exec args and continue on failure: %+v", event, h)
-					}
-					if tt.kind == "codex" && !strings.HasSuffix(h.CommandWindows, `cfas.exe hook codex `+arg+`"`) {
+					if !strings.HasSuffix(h.CommandWindows, `cfas.exe hook codex `+arg+`"`) {
 						t.Errorf("Codex %s must dispatch the Windows hook: %+v", event, h)
 					}
 					count++
@@ -147,7 +150,7 @@ func TestInitMigratesRepositoryWidePolicy(t *testing.T) {
 			t.Parallel()
 			repo := filepath.Join(t.TempDir(), "project")
 			write(repo, tc.file, tc.old)
-			write(repo, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"cfas hook claude pre-tool"},{"type":"command","command":"cfas","args":["hook","claude","pre-tool"],"onFailure":"continue"},{"type":"command","command":"keep-me"}]}]},"permissions":{"deny":["Bash(git commit*)","PowerShell","Bash(rm *)"]}}`)
+			write(repo, ".claude/settings.json", `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"cfas hook claude pre-tool"},{"type":"command","command":"if command -v cfas >/dev/null 2>&1; then cfas hook claude pre-tool; fi","shell":"bash"},{"type":"command","command":"cfas","args":["hook","claude","pre-tool"],"onFailure":"continue"},{"type":"command","command":"keep-me"}]}]},"permissions":{"deny":["Bash(git commit*)","PowerShell","Bash(rm *)"]}}`)
 			if code, out := initCmd(t, repo); code != 0 || !strings.Contains(out, "--remove-legacy-denies") {
 				t.Fatalf("init without permission to remove denies: %s", out)
 			}
@@ -166,8 +169,8 @@ func TestInitMigratesRepositoryWidePolicy(t *testing.T) {
 				t.Errorf("%s = %q, %v; want %q", tc.file, got, err, tc.want)
 			}
 			settings := readFile(t, repo, ".claude/settings.json")
-			if strings.Contains(settings, `"command": "cfas"`) || strings.Count(settings, "; then cfas hook claude pre-tool; fi") != 1 {
-				t.Errorf("legacy hooks were not replaced by one guarded hook:\n%s", settings)
+			if strings.Contains(settings, "cfas hook claude pre-tool") || strings.Count(settings, `"pre-tool"`) != 1 {
+				t.Errorf("legacy hooks were not replaced by one exec hook:\n%s", settings)
 			}
 			if !strings.Contains(settings, "keep-me") || !strings.Contains(settings, "Bash(rm *)") || strings.Contains(settings, "Bash(git commit*)") || strings.Contains(settings, "PowerShell") {
 				t.Errorf("legacy migration changed the wrong settings:\n%s", settings)

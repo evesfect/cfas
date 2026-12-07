@@ -306,12 +306,13 @@ func (w writer) settings(rel, src string, removeDenies bool) error {
 			for _, handler := range group["hooks"].([]any) {
 				m := handler.(map[string]any)
 				cmd := m["command"].(string)
-				m["command"] = guardedHook + strings.TrimPrefix(cmd, hookCommand) + "; fi"
 				if src == "codex-hooks.json" {
+					m["command"] = guardedHook + strings.TrimPrefix(cmd, hookCommand) + "; fi"
 					// Keep the inner command ungrouped; Codex already wraps the hook when launching cmd.
 					m["commandWindows"] = `cmd.exe /d /s /c "where.exe cfas.exe >nul 2>nul || exit /b 0 & cfas.exe ` + strings.TrimPrefix(cmd, "cfas ") + `"`
 				} else {
-					m["shell"] = "bash"
+					m["command"] = "cfas"
+					m["args"] = strings.Fields(strings.TrimPrefix(cmd, "cfas "))
 					m["onFailure"] = "continue"
 				}
 			}

@@ -15,16 +15,7 @@ func TestInitHookLaunchers(t *testing.T) {
 	t.Parallel()
 	cmdPath := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
 	powershell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	bash := os.Getenv("CLAUDE_CODE_GIT_BASH_PATH")
-	if git, err := exec.LookPath("git.exe"); bash == "" && err == nil {
-		for dir := filepath.Dir(git); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
-			candidate := filepath.Join(dir, "bin", "bash.exe")
-			if _, err := os.Stat(candidate); err == nil {
-				bash = candidate
-				break
-			}
-		}
-	}
+
 	repo := filepath.Join(t.TempDir(), "game with spaces")
 	write(repo, "cfas.yaml", "project: game\nowner: eve\n")
 	if code, out := initCmd(t, repo); code != 0 {
@@ -34,45 +25,38 @@ func TestInitHookLaunchers(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", filepath.Join(fixtureDir, "cfas.exe"), "./testdata/hookfixture").CombinedOutput(); err != nil {
 		t.Fatalf("building hook fixture: %v: %s", err, out)
 	}
-	readHook := func(file string) string {
+	type hook struct {
+		Command, CommandWindows, Shell string
+		Args                           []string
+	}
+	readHook := func(file string) hook {
 		t.Helper()
-		type hook struct{ Command, CommandWindows, Shell string }
 		var cfg struct {
 			Hooks map[string][]struct{ Hooks []hook }
 		}
 		if err := json.Unmarshal([]byte(readFile(t, repo, file)), &cfg); err != nil {
 			t.Fatal(err)
 		}
-		h := cfg.Hooks["PreToolUse"][0].Hooks[0]
-		if h.CommandWindows != "" {
-			return h.CommandWindows
-		}
-		if h.Shell != "bash" {
-			t.Fatalf("Claude hook shell = %q; want bash", h.Shell)
-		}
-		return h.Command
+		return cfg.Hooks["PreToolUse"][0].Hooks[0]
 	}
-	codex := readHook(".codex/hooks.json")
+	codex := readHook(".codex/hooks.json").CommandWindows
 	claude := readHook(".claude/settings.json")
 	for _, launcher := range []struct {
 		name, agent string
-		command     func(*testing.T) *exec.Cmd
+		command     func() *exec.Cmd
 	}{
-		{"Codex/cmd", "codex", func(t *testing.T) *exec.Cmd {
+		{"Codex/cmd", "codex", func() *exec.Cmd {
 			// Codex 0.174 wraps the hook in literal quotes and passes it as a raw /C argument.
 			cmd := exec.Command(cmdPath)
 			const createNoWindow = 0x08000000
 			cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `"` + cmdPath + `" /C "` + codex + `"`, CreationFlags: createNoWindow}
 			return cmd
 		}},
-		{"Codex/PowerShell", "codex", func(t *testing.T) *exec.Cmd {
+		{"Codex/PowerShell", "codex", func() *exec.Cmd {
 			return exec.Command(powershell, "-NoProfile", "-NonInteractive", "-Command", codex+"\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1")
 		}},
-		{"Claude/Git Bash", "claude", func(t *testing.T) *exec.Cmd {
-			if bash == "" {
-				t.Skip("Git Bash is not installed")
-			}
-			return exec.Command(bash, "-c", claude)
+		{"Claude/exec", "claude", func() *exec.Cmd {
+			return exec.Command(filepath.Join(fixtureDir, claude.Command+".exe"), claude.Args...)
 		}},
 	} {
 		for _, tc := range []struct {
@@ -84,6 +68,9 @@ func TestInitHookLaunchers(t *testing.T) {
 			{"present", `{"tool":"fixture","path":"café"}`, true, 0},
 			{"propagates exit code", `{"block":true}`, true, 2},
 		} {
+			if launcher.agent == "claude" && !tc.present {
+				continue // Claude's onFailure policy is checked in TestInit.
+			}
 			t.Run(launcher.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				path := filepath.Dir(cmdPath)
@@ -92,7 +79,7 @@ func TestInitHookLaunchers(t *testing.T) {
 					path = fixtureDir + ";" + path
 					wantOut = "hook " + launcher.agent + " pre-tool\n" + tc.input
 				}
-				cmd := launcher.command(t)
+				cmd := launcher.command()
 				cmd.Dir = repo
 				cmd.Env = append(os.Environ(), "PATH="+path)
 				cmd.Stdin = strings.NewReader(tc.input)
