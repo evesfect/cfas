@@ -56,8 +56,8 @@ add `~/.local/bin` to your `PATH` if needed.
 ## prerequisites
 
 - unity Auto Refresh disabled.
-- unity pipeline package installed.
-- unity CLI available on your PATH.
+- [unity pipeline package](https://docs.unity.com/en-us/unity-cli/unity-pipeline/unity-pipeline-package) installed.
+- [unity CLI](https://docs.unity.com/en-us/unity-cli) available on your PATH.
 - CFAS hooks trusted in your agent client.
 
 ## quick start
