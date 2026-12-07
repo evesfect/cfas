@@ -13,7 +13,8 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-666666?labelColor=333333" alt="MIT license" /></a>
   <a href="https://github.com/evesfect/cfas/releases"><img src="https://img.shields.io/badge/release-v0.1.0-666666?labelColor=333333" alt="v0.1.0" /></a>
-  <img src="https://img.shields.io/badge/engine-Unity-666666?labelColor=333333&amp;logo=unity" alt="Unity" />
+  <img src="https://img.shields.io/badge/-Go-666666?labelColor=333333&logo=go&logoColor=white" alt="Go" />
+  <img src="https://img.shields.io/badge/-Unity-666666?labelColor=333333&logo=unity" alt="Unity" />
 </p>
 
 <p align="center">
