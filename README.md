@@ -59,7 +59,7 @@ add `~/.local/bin` to your `PATH` if needed.
 ## quick start
 
 1. run `cfas init` in your project's Git repository.
-2. use `/cfas-setup` or `$cfas-setup` (codex) skill with your agent to prepare CFAS for your project.
+2. use `/cfas-setup` or `$cfas-setup` (codex) skill with your agent to create a CFAS config for your project.
 3. `cfas` starts the TUI and launches the service in the background, use `cfas down` to stop the service.
 4. use `/cfas` in Claude Code or `$cfas` in Codex to register the active agent session with CFAS.
 5. you can monitor and manage the cfas from the TUI.
