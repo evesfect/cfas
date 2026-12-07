@@ -7,7 +7,7 @@ var settingHelp = map[string]struct{ purpose, format, prompt string }{
 	"issues":           {"Controls whether a task needs an issue number when it is claimed.", "optional: a short task title is enough. required: use an issue number.", ""},
 	"approval-rule":    {"Instructions for when an agent should ask before committing a passed task.", "Choose a Markdown or plain-text rule file. Used only in custom approval mode.", ""},
 	"testing-rule":     {"Instructions for when an agent must run a Unity Editor test.", "Choose a Markdown or plain-text rule file. Used only in custom testing mode.", ""},
-	"project":          {"CFAS project ID. It names the local service data folder; it is not the Unity project path. Starling is the example ID in this mock.", "Use a short identifier like my-game: letters, digits, hyphens, underscores, or dots. Do not start with a dot.", "Project ID: "},
+	"project":          {"CFAS project ID. It names the local service data folder; it is not the Unity project path.", "Use a short identifier like " + previewProjectID + ": letters, digits, hyphens, underscores, or dots. Do not start with a dot.", "Project ID: "},
 	"owner":            {"Identifies the human who approves, rejects, and answers in agent sessions.", "Enter their username, e.g. demo-owner.", "Username: "},
 	"systems":          {"Names systems that tasks can claim, and the paths each system covers.", `Enter a JSON map of system names to path globs, e.g. {"ui":["Assets/UI/**"]}.`, "Systems: "},
 	"exclusive":        {"Files matching these globs must not be edited by two tasks at once.", `Enter a JSON list of path globs, e.g. ["**/*.unity","**/*.prefab"]. Use [] for none.`, "Globs: "},

@@ -18,11 +18,29 @@ import (
 	"github.com/evesfect/cfas/cfas/internal/monitor"
 )
 
-var agents = []struct{ name, kind, task, issue string }{
-	{"Nova", "Claude", "T-148", "Texture import"},
-	{"Rowan", "Codex", "T-135", "Player camera"},
-	{"Iris", "Claude", "T-137", "Pickup effects"},
-	{"Mika", "Codex", "T-142", "Scene ownership"},
+type mockAgent struct{ name, kind, task, title string }
+
+func (a mockAgent) ref() string { return a.name + " / " + a.task }
+
+var (
+	lilly  = mockAgent{"Lilly", "claude", "T-7", "Dither shader fix"}
+	joshy  = mockAgent{"Joshy", "codex", "T-8", "Taunt animations"}
+	eve    = mockAgent{"Eve", "claude", "T-11", "Blender modelling"}
+	iris   = mockAgent{"Iris", "codex", "T-15", "Shadow quality target"}
+	agents = []mockAgent{lilly, joshy, eve, iris}
+)
+
+const (
+	ditherQuestion = "Ordered or error diffusion?"
+	editorScene    = "Assets/Scenes/Arena.unity"
+)
+
+func attentionRows() []string {
+	return []string{accentHeading("NEEDS YOU", "9") + dim("  01"), color(lilly.task, "3") + "  " + ditherQuestion}
+}
+
+func roundRows() []string {
+	return []string{accentHeading("ROUND 07", "6"), "Compile passed · 18s", "Editor turn: " + joshy.ref(), "Next: " + eve.ref()}
 }
 
 var (
@@ -135,7 +153,10 @@ func (m model) View() tea.View {
 
 func color(s, c string) string { return lg.NewStyle().Foreground(lg.Color(c)).Render(s) }
 func heading(s string) string  { return lg.NewStyle().Bold(true).Render(s) }
-func dim(s string) string      { return color(s, "8") }
+func accentHeading(s, foreground string) string {
+	return lg.NewStyle().Bold(true).Foreground(lg.Color(foreground)).Render(s)
+}
+func dim(s string) string { return color(s, "8") }
 func fit(s string, w int) string {
 	return ansi.Truncate(s, max(0, w), "")
 }
@@ -166,7 +187,7 @@ func health(w int) []string {
 }
 
 func agentRows(w int, snapshot monitor.Snapshot) []string {
-	rows := []string{heading("AGENTS") + dim("  04")}
+	rows := []string{accentHeading("AGENTS", "6") + dim("  04")}
 	nameWidth := 7
 	if w >= 52 {
 		nameWidth = 16
@@ -194,15 +215,15 @@ func agentRows(w int, snapshot monitor.Snapshot) []string {
 			}
 			row += pad(activity, 10)
 		}
-		rows = append(rows, row+color(a.task, "6")+" "+a.issue)
+		rows = append(rows, row+color(a.task, "6")+" "+a.title)
 	}
 	return rows
 }
 
 func overview(w, h int) []string {
 	snapshot := mockSnapshot()
-	attention := []string{heading("NEEDS YOU") + color("  01", "3"), color("T-142", "3") + "  Which scene owns the pickup?"}
-	round := []string{heading("ROUND 07"), "Compile passed · 18s", "Editor turn: Rowan / T-135", "Next: Iris / T-137"}
+	attention := attentionRows()
+	round := roundRows()
 	var rows []string
 	if w >= 80 {
 		left := w - max(36, w/3) - 3
@@ -243,11 +264,16 @@ func overview(w, h int) []string {
 }
 
 func (m model) header(w, h int) []string {
+	title := color("CFAS", "6")
 	if h < 6 {
-		return []string{color("CFAS / MOCK", "6")}
+		return []string{title}
+	}
+	project := m.settingValue("project")
+	if project == previewProjectID {
+		project = "A Bit Physical"
 	}
 	tabs := m.tabs(w)
-	top := []string{color("CFAS", "6") + dim(" / MOCK · "+m.settingValue("project")+" ("+m.settingValue("engine")+")")}
+	top := []string{title + dim(" · "+project+" ("+m.settingValue("engine")+")")}
 	status := health(w)
 	if len(status) == 1 && ansi.StringWidth(tabs)+2+ansi.StringWidth(status[0]) <= w {
 		top = append(top, pad(heading(tabs), w-ansi.StringWidth(status[0]))+status[0])
@@ -318,11 +344,34 @@ func logRows(page string) string {
 	if page == "AUDIT" {
 		return "06:00  Approval mode: auto\n06:00  Testing mode: balanced\n06:00  Priority: agents"
 	}
-	rows := []string{"06:00  Workreg connected", "06:00  Validator connected", "06:00  Round 07 queued"}
-	for i := range 24 {
-		rows = append(rows, fmt.Sprintf("06:%02d  T-%03d  Mock activity report", i+1, 150+i))
+	events := []struct {
+		at   int
+		text string
+	}{
+		{0, "Workreg connected"},
+		{0, "Validator connected"},
+		{0, "Editor connected"},
+		{0, lilly.ref() + " started " + lilly.title},
+		{8, joshy.ref() + " started " + joshy.title},
+		{15, iris.ref() + " started " + iris.title},
+		{26, eve.ref() + " started " + eve.title},
+		{94, joshy.ref() + " waiting for compile"},
+		{110, eve.ref() + " waiting for compile"},
+		{110, "Round 07 queued"},
+		{compileStart, "Round 07 compile started"},
+		{editorStart, "Round 07 compile passed"},
+		{editorStart, joshy.ref() + " began Editor turn"},
+		{editorStart, joshy.ref() + " holds " + editorScene},
+		{editorStart, eve.ref() + " waiting for Editor"},
+		{151, joshy.ref() + " previewed taunts in the arena"},
+		{162, lilly.ref() + " compared dithering methods"},
+		{questionStart, lilly.ref() + " asked: " + ditherQuestion},
 	}
-	return strings.Join(append(rows, "06:25  Round 07 compiled", "06:26  Rowan began Editor turn", "06:27  T-142  Mika asked which scene owns the pickup"), "\n")
+	rows := make([]string, 0, len(events))
+	for _, event := range events {
+		rows = append(rows, mockTime(event.at).Format("15:04:05")+"  "+event.text)
+	}
+	return strings.Join(rows, "\n")
 }
 
 func main() {

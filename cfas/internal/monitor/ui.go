@@ -99,13 +99,12 @@ type Options struct {
 type Control func(action string) (string, error)
 
 func newMonitor(view string, updates <-chan Snapshot) monitorModel {
-	m := monitorModel{w: 110, h: 24, updates: updates, mainView: "overview", zoom: 2}
+	m := monitorModel{w: 110, h: 24, updates: updates, mainView: "timeline", zoom: 2}
 	switch view {
-	case "timeline":
-		m.mainView = view
-		m.tab = 1
 	case "agents", "round", "attention", "holds", "audit", "events", "help":
 		m.subview = view
+	default:
+		m = m.openNamedView(view)
 	}
 	return m
 }
@@ -131,7 +130,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, view string, updates 
 	}
 	if view != "" {
 		m = m.openNamedView(view)
-		if m.subview == "" && !strings.EqualFold(view, m.viewsOrDefault()[m.tab].Name) {
+		if m.subview == "" && !strings.EqualFold(view, m.viewsOrDefault()[m.tab].Name) && view != "overview" && view != "timeline" {
 			return fmt.Errorf("unknown monitor view %q", view)
 		}
 	}
@@ -206,11 +205,12 @@ func (m monitorModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 const (
-	monitorLine = "8"
-	monitorMute = "8"
-	monitorCyan = "6"
-	monitorWarn = "3"
-	monitorOK   = "2"
+	monitorLine  = "8"
+	monitorMute  = "8"
+	monitorCyan  = "6"
+	monitorWarn  = "3"
+	monitorAlert = "9"
+	monitorOK    = "2"
 )
 
 func (m monitorModel) paint(s, foreground string, bold bool) string {
@@ -222,6 +222,20 @@ func (m monitorModel) paint(s, foreground string, bold bool) string {
 }
 
 func (m monitorModel) dim(s string) string { return m.paint(s, monitorMute, false) }
+
+func (m monitorModel) sectionTitle(title string) string {
+	foreground := ""
+	switch title {
+	case "AGENTS", "ROUND", "HOLDS", "TIMELINE":
+		foreground = monitorCyan
+	case "NEEDS YOU":
+		foreground = monitorCyan
+		if m.attentionCount() > 0 {
+			foreground = monitorAlert
+		}
+	}
+	return m.paint(title, foreground, true)
+}
 
 func monitorText(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -255,7 +269,7 @@ func (m monitorModel) panel(title string, lines []string, w, h int) []string {
 	if border {
 		inner, rows = w-4, h-2
 	}
-	body := []string{m.paint(title, "", true)}
+	body := []string{m.sectionTitle(title)}
 	cap := min(len(lines), rows-1)
 	body = append(body, lines[:cap]...)
 	if cap < len(lines) && cap > 1 {
@@ -499,7 +513,7 @@ func (m monitorModel) chrome() ([]string, []monitorHit, int) {
 		}
 	}
 	if h >= 5 && len(rows)+bottom+1 < h {
-		tabs, targets := m.tabs(w, len(rows))
+		tabs, targets := m.layoutTabs(w, len(rows))
 		rows = append(rows, tabs)
 		hits = append(hits, targets...)
 	}

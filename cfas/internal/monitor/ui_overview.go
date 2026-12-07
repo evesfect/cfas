@@ -15,7 +15,7 @@ func (m monitorModel) overviewRule(w int) string {
 }
 
 func (m monitorModel) overviewAgentRows(w, h int) []string {
-	rows := []string{monitorFit(m.paint(fmt.Sprintf("AGENTS  /  %d", len(m.snapshot.Agents)), "", true), w)}
+	rows := []string{monitorFit(m.sectionTitle("AGENTS")+m.dim(fmt.Sprintf("  /  %d", len(m.snapshot.Agents))), w)}
 	if h == 1 {
 		return rows
 	}
@@ -88,7 +88,7 @@ func (m monitorModel) overviewActivities() map[[2]string]string {
 }
 
 func (m monitorModel) overviewAttentionRows(w, h int) []string {
-	rows := []string{m.paint(fmt.Sprintf("NEEDS YOU  /  %d", m.attentionCount()), "", true)}
+	rows := []string{m.sectionTitle("NEEDS YOU") + m.dim(fmt.Sprintf("  /  %d", m.attentionCount()))}
 	rows = append(rows, m.attentionLines(false, w)...)
 	rows = rows[:min(h, len(rows))]
 	for i, row := range rows {
@@ -109,7 +109,7 @@ func (m monitorModel) overviewRound(rows []string, w, h int, reserveTimeline boo
 		rows = append(rows, m.overviewRule(w))
 		room--
 	}
-	rows = append(rows, m.paint("ROUND", "", true))
+	rows = append(rows, m.sectionTitle("ROUND"))
 	round := m.dataRows(m.snapshot.Round, "No round reported")
 	for _, row := range round[:min(room-1, len(round))] {
 		rows = append(rows, monitorFit(row, w))

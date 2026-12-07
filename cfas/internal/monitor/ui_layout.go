@@ -28,7 +28,7 @@ var panelNames = [...]string{"agents", "attention", "round", "timeline", "events
 var overviewPanels = []string{"agents", "attention", "round", "timeline"}
 
 func defaultViews() []viewSpec {
-	return []viewSpec{{"Overview", slices.Clone(overviewPanels)}, {"Timeline", []string{"timeline"}}}
+	return []viewSpec{{"View 1", []string{"timeline"}}, {"View 2", slices.Clone(overviewPanels)}}
 }
 
 func loadLayout(path string) ([]viewSpec, error) {
@@ -60,6 +60,10 @@ func loadLayout(path string) ([]viewSpec, error) {
 			}
 			seen = append(seen, panel)
 		}
+	}
+	if len(views) == 2 && views[0].Name == "Overview" && slices.Equal(views[0].Panels, overviewPanels) &&
+		views[1].Name == "Timeline" && slices.Equal(views[1].Panels, []string{"timeline"}) {
+		return defaultViews(), nil
 	}
 	return views, nil
 }
@@ -114,10 +118,17 @@ func (m monitorModel) viewsOrDefault() []viewSpec {
 
 func (m monitorModel) layoutTabs(w, y int) (string, []monitorHit) {
 	views := m.viewsOrDefault()
+	label := func(i int) string {
+		name := views[i].Name
+		if w < 16 && (name == "View 1" || name == "View 2") {
+			return "V" + name[len(name)-1:]
+		}
+		return name
+	}
 	first, end := m.tab, m.tab+1
-	used := ansi.StringWidth(views[m.tab].Name) + 2
+	used := ansi.StringWidth(label(m.tab)) + 2
 	for first > 0 {
-		n := ansi.StringWidth(views[first-1].Name) + 2
+		n := ansi.StringWidth(label(first-1)) + 2
 		if used+n > w {
 			break
 		}
@@ -125,7 +136,7 @@ func (m monitorModel) layoutTabs(w, y int) (string, []monitorHit) {
 		first--
 	}
 	for end < len(views) {
-		n := ansi.StringWidth(views[end].Name) + 2
+		n := ansi.StringWidth(label(end)) + 2
 		if used+n > w {
 			break
 		}
@@ -135,15 +146,20 @@ func (m monitorModel) layoutTabs(w, y int) (string, []monitorHit) {
 	var hits []monitorHit
 	var row string
 	for i := first; i < end; i++ {
-		name := views[i].Name
-		if i == m.tab {
+		name := label(i)
+		active := i == m.tab
+		if active {
 			name = "[" + name + "]"
 		}
 		if row != "" {
 			row += "  "
 		}
 		left := ansi.StringWidth(row)
-		row += name
+		if active {
+			row += m.paint(name, monitorCyan, true)
+		} else {
+			row += m.dim(name)
+		}
 		hits = append(hits, monitorHit{y: y, left: left, right: min(w, ansi.StringWidth(row)), action: fmt.Sprintf("view:%d", i)})
 	}
 	return row, hits
@@ -380,7 +396,7 @@ func (m monitorModel) customViewport(w, h int) viewport.Model {
 		sub := m
 		sub.subview = panel
 		title, data := sub.subviewRows(w)
-		rows = append(rows, heading(title))
+		rows = append(rows, sub.sectionTitle(title))
 		rows = append(rows, data...)
 	}
 	if len(rows) == 0 {

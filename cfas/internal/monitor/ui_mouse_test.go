@@ -17,12 +17,12 @@ func TestMonitorClick(t *testing.T) {
 		picker                  bool
 		button                  tea.MouseButton
 	}{
-		{"timeline", "overview", "Timeline", "timeline", 80, 18, false, tea.MouseLeft},
-		{"overview after resize", "timeline", "OVR", "overview", 15, 8, false, tea.MouseLeft},
+		{"timeline", "overview", "View 1", "timeline", 80, 18, false, tea.MouseLeft},
+		{"overview after resize", "timeline", "V2", "overview", 15, 8, false, tea.MouseLeft},
 		{"bottom bar", "overview", "/ commands", "picker", 80, 18, false, tea.MouseLeft},
 		{"choose picker command", "overview", "/agents", "agents", 80, 18, true, tea.MouseLeft},
 		{"choose compact picker command", "overview", "/agents", "agents", 8, 1, true, tea.MouseLeft},
-		{"right button ignored", "overview", "Timeline", "overview", 80, 18, false, tea.MouseRight},
+		{"right button ignored", "overview", "View 1", "overview", 80, 18, false, tea.MouseRight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -92,7 +93,7 @@ func (m monitorModel) matchingCommands() []monitorCommand {
 			matches = append(matches, cmd)
 		}
 	}
-	for i, v := range m.views {
+	for i, v := range m.viewsOrDefault() {
 		if v.Name == "Overview" || v.Name == "Timeline" {
 			continue
 		}
@@ -104,8 +105,8 @@ func (m monitorModel) matchingCommands() []monitorCommand {
 }
 
 func (m monitorModel) commandName(action string) string {
-	if i, ok := viewIndex(action); ok && i < len(m.views) {
-		return m.views[i].Name
+	if i, ok := viewIndex(action); ok && i < len(m.viewsOrDefault()) {
+		return m.viewsOrDefault()[i].Name
 	}
 	return action
 }
@@ -128,6 +129,16 @@ func (m monitorModel) openNamedView(name string) monitorModel {
 	}
 	switch name {
 	case "overview", "timeline":
+		panels := overviewPanels
+		if name == "timeline" {
+			panels = []string{"timeline"}
+		}
+		for i, v := range m.viewsOrDefault() {
+			if slices.Equal(v.Panels, panels) {
+				m.activateView(i)
+				return m
+			}
+		}
 		m.subview, m.scroll = name, 0
 	}
 	return m
@@ -238,7 +249,7 @@ func (m monitorModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
-	if i, ok := viewIndex(name); ok && i < len(m.views) {
+	if i, ok := viewIndex(name); ok && i < len(m.viewsOrDefault()) {
 		m.activateView(i)
 		return m, nil
 	}
@@ -275,43 +286,6 @@ func (m monitorModel) openCommand(name string) (tea.Model, tea.Cmd) {
 		m = m.openNamedView(name)
 	}
 	return m, nil
-}
-
-func (m monitorModel) tabs(w, y int) (string, []monitorHit) {
-	if m.views != nil {
-		return m.layoutTabs(w, y)
-	}
-	main := [...]struct{ name, label, compact string }{{"overview", "Overview", "OVR"}, {"timeline", "Timeline", "TIME"}}
-	var tabs string
-	var hits []monitorHit
-	x := 0
-	for _, tab := range main {
-		label := tab.label
-		if w < 20 {
-			label = tab.compact
-		}
-		if w < 12 {
-			label = label[:1]
-		}
-		active := m.mainView == tab.name && m.subview == ""
-		if active {
-			label = "[" + label + "]"
-		} else {
-			label = " " + label + " "
-		}
-		end := x + len(label)
-		if end > w && w < 6 {
-			return m.paint(strings.ToUpper(m.mainView[:1]), monitorCyan, true), nil
-		}
-		hits = append(hits, monitorHit{y: y, left: x, right: min(end, w), action: tab.name})
-		if active {
-			tabs += m.paint(label, monitorCyan, true)
-		} else {
-			tabs += m.dim(label)
-		}
-		x = end
-	}
-	return monitorRow(tabs, m.dim("Tab next"), w), hits
 }
 
 func (m monitorModel) subviewRows(w int) (string, []string) {

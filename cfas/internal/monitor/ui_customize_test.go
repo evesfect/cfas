@@ -34,6 +34,32 @@ func customizeKeys(m monitorModel, keys ...string) (monitorModel, tea.Cmd) {
 	return m, cmd
 }
 
+func TestMonitorLoadDefaultLayout(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, saved, first, second string }{
+		{"fresh", "", "View 1", "View 2"},
+		{"old defaults", `[{"name":"Overview","panels":["agents","attention","round","timeline"]},{"name":"Timeline","panels":["timeline"]}]`, "View 1", "View 2"},
+		{"customized", `[{"name":"Overview","panels":["agents","holds"]},{"name":"Timeline","panels":["timeline"]}]`, "Overview", "Timeline"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "layout.json")
+			if tc.saved != "" {
+				if err := os.WriteFile(path, []byte(tc.saved), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			views, err := loadLayout(path)
+			if err != nil || len(views) != 2 || views[0].Name != tc.first || views[1].Name != tc.second {
+				t.Fatalf("views = %#v, error = %v", views, err)
+			}
+			if tc.first == "View 1" && (strings.Join(views[0].Panels, ",") != "timeline" || strings.Join(views[1].Panels, ",") != "agents,attention,round,timeline") {
+				t.Fatalf("unexpected default panels: %#v", views)
+			}
+		})
+	}
+}
+
 func TestMonitorCustomizeLayout(t *testing.T) {
 	t.Parallel()
 	m := newMonitor("overview", nil)

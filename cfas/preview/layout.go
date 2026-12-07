@@ -27,7 +27,7 @@ var panelNames = [...]string{"agents", "attention", "round", "timeline", "events
 var overviewPanels = []string{"agents", "attention", "round", "timeline"}
 
 func defaultViews() []viewSpec {
-	return []viewSpec{{"Overview", slices.Clone(overviewPanels)}, {"Timeline", []string{"timeline"}}}
+	return []viewSpec{{"View 1", []string{"timeline"}}, {"View 2", slices.Clone(overviewPanels)}}
 }
 
 func loadViews(path string) ([]viewSpec, error) {
@@ -59,6 +59,12 @@ func loadViews(path string) ([]viewSpec, error) {
 			}
 			seen = append(seen, panel)
 		}
+	}
+	// Match the old defaults exactly so customized layouts keep their names and order.
+	if len(views) == 2 &&
+		views[0].Name == "Overview" && slices.Equal(views[0].Panels, []string{"agents", "attention", "round", "timeline"}) &&
+		views[1].Name == "Timeline" && slices.Equal(views[1].Panels, []string{"timeline"}) {
+		return defaultViews(), nil
 	}
 	return views, nil
 }
@@ -382,13 +388,13 @@ func panelRows(p string, w int) []string {
 	case "agents":
 		return agentRows(w, mockSnapshot())
 	case "attention":
-		return []string{heading("NEEDS YOU"), "T-142  Which scene owns the pickup?"}
+		return attentionRows()
 	case "round":
-		return []string{heading("ROUND 07"), "Compile passed · 18s", "Editor turn: Rowan / T-135", "Next: Iris / T-137"}
+		return roundRows()
 	case "events", "audit":
 		return append([]string{heading(strings.ToUpper(p))}, strings.Split(logRows(strings.ToUpper(p)), "\n")...)
 	case "holds":
-		return []string{heading("HOLDS"), "Assets/Scenes/Forest.unity · Rowan · Editor turn"}
+		return []string{accentHeading("HOLDS", "6"), editorScene + " · " + joshy.ref() + " · Editor turn"}
 	default:
 		return keyboardHelp(w)
 	}

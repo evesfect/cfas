@@ -217,9 +217,12 @@ func TestMonitorNavigation(t *testing.T) {
 		keys        []string
 		want        string
 	}{
-		{"tab advances", "overview", []string{"tab"}, "TIMELINE"},
-		{"tab wraps", "overview", []string{"tab", "tab"}, "AGENTS"},
+		{"opens on View 1", "", nil, "[View 1]"},
+		{"tab advances to View 2", "", []string{"tab"}, "[View 2]"},
+		{"tab wraps to View 1", "", []string{"tab", "tab"}, "[View 1]"},
 		{"tab leaves drill down", "timeline", []string{"/", "a", "g", "enter", "tab"}, "AGENTS"},
+		{"named View 1 is the timeline", "View 1", nil, "No spans reported"},
+		{"named View 2 is the overview", "View 2", nil, "AGENTS"},
 		{"escape dismisses picker", "timeline", []string{"/", "esc"}, "TIMELINE"},
 		{"no matches", "overview", []string{"/", "z", "enter"}, "No matching commands"},
 		{"picker selection", "overview", []string{"/", "down", "enter"}, "Barrier check"},
@@ -277,8 +280,27 @@ func TestMonitorReadOnlySubviewScrolls(t *testing.T) {
 		t.Fatalf("did not scroll to the end:\n%s", frame)
 	}
 	m = sendMonitor(m, monitorKey("esc"))
-	if !strings.Contains(plain(m), "AGENTS") {
+	if !strings.Contains(plain(m), "TIMELINE") {
 		t.Fatal("Escape did not leave subview")
+	}
+}
+
+func TestTimelineLaneAgentTypeFits(t *testing.T) {
+	t.Parallel()
+	m := newMonitor("timeline", nil)
+	for _, tc := range []struct {
+		name, kind, want string
+		gutter           int
+	}{
+		{"Lilly", "claude", "Lilly claude", 12},
+		{"LongAgentName", "codex", "LongAgentName", 15},
+		{"Round", "", "Round", 12},
+	} {
+		row := m.timelineLane(Lane{Name: tc.name, Kind: tc.kind}, time.Time{}, time.Time{}, tc.gutter, 1, false, -1, nil)
+		label, _, _ := strings.Cut(ansi.Strip(row), "│")
+		if got := strings.TrimSpace(label); got != tc.want {
+			t.Errorf("label = %q, want %q", got, tc.want)
+		}
 	}
 }
 

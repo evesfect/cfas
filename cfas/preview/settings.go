@@ -20,6 +20,8 @@ type setting struct {
 	typeOf             string
 }
 
+const previewProjectID = "a-bit-physical"
+
 var settings = []setting{
 	{"priority", "Priority", "agents", []string{"agents", "user"}, ""},
 	{"approval", "Approval", "auto", []string{"auto", "balanced", "manual", "custom"}, ""},
@@ -27,7 +29,7 @@ var settings = []setting{
 	{"issues", "Issues", "optional", []string{"optional", "required"}, ""},
 	{"approval-rule", "Approval custom rule", "", nil, "file"},
 	{"testing-rule", "Testing custom rule", "", nil, "file"},
-	{"project", "Project ID", "Starling", nil, "project"},
+	{"project", "Project ID", previewProjectID, nil, "project"},
 	{"owner", "Owner", "demo-owner", nil, "required"},
 	{"systems", "Workreg systems", `{"ui":["Assets/UI/**"]}`, nil, "systems"},
 	{"exclusive", "Workreg exclusive globs", `["**/*.unity","**/*.prefab"]`, nil, "list"},

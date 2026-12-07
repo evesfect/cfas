@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 var monitorZooms = [...]struct {
@@ -99,7 +101,7 @@ func (m monitorModel) timelineRows(w, h int, title string) []string {
 		mode = "HISTORY"
 	}
 	status := m.paint(" "+mode+" ", monitorCyan, true) + m.dim("  "+zoom.label)
-	rows := []string{monitorRow(m.paint(title, "", true), status, w)}
+	rows := []string{monitorRow(m.sectionTitle(title), status, w)}
 	if h == 1 {
 		return rows
 	}
@@ -182,8 +184,9 @@ func (m monitorModel) timelineTicks(start time.Time, window time.Duration, gutte
 // and markers cross every lane where a compile or the test turns start or end.
 func (m monitorModel) timelineLane(lane Lane, start, end time.Time, gutter, plot int, selected bool, focus int, markers map[int]phaseMarker) string {
 	label := monitorText(lane.Name)
-	if lane.Kind != "" {
-		label += m.dim(" " + monitorText(lane.Kind))
+	kind := monitorText(lane.Kind)
+	if kind != "" && ansi.StringWidth(label)+1+ansi.StringWidth(kind) <= gutter {
+		label += m.dim(" " + kind)
 	}
 	owners := make([]int, plot)
 	lefts := make([]int, len(lane.Spans))

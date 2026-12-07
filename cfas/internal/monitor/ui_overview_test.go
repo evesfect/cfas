@@ -10,6 +10,34 @@ import (
 	"github.com/evesfect/cfas/cfas/internal/workreg"
 )
 
+func TestMonitorSectionTitleColors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, view, title, color string
+		snapshot                 Snapshot
+	}{
+		{"overview agents", "overview", "AGENTS", "6", Snapshot{}},
+		{"overview round", "overview", "ROUND", "6", Snapshot{}},
+		{"overview clear", "overview", "NEEDS YOU", "6", Snapshot{}},
+		{"overview agent waiting", "overview", "NEEDS YOU", "9", Snapshot{Agents: []Agent{{Name: "Iris", Reasons: []string{"Awaiting a decision"}}}}},
+		{"attention detail clear", "attention", "NEEDS YOU", "6", Snapshot{}},
+		{"attention detail blocked", "attention", "NEEDS YOU", "9", Snapshot{Attention: []string{"Editor needs input"}}},
+		{"agents detail", "agents", "AGENTS", "6", Snapshot{}},
+		{"round detail", "round", "ROUND", "6", Snapshot{}},
+		{"holds detail", "holds", "HOLDS", "6", Snapshot{}},
+		{"timeline", "timeline", "TIMELINE", "6", Snapshot{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMonitor(tc.view, nil)
+			m.w, m.h, m.snapshot = 110, 24, tc.snapshot
+			if got, want := m.View().Content, m.paint(tc.title, tc.color, true); !strings.Contains(got, want) {
+				t.Errorf("missing title %q with foreground %s", tc.title, tc.color)
+			}
+		})
+	}
+}
+
 func TestOverviewActivityAndTask(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)

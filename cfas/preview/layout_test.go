@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,6 +19,50 @@ func press(m model, keys ...tea.Key) model {
 		m = next.(model)
 	}
 	return m
+}
+
+func TestPreviewLoadSavedViews(t *testing.T) {
+	t.Parallel()
+	oldOverview := viewSpec{"Overview", []string{"agents", "attention", "round", "timeline"}}
+	oldTimeline := viewSpec{"Timeline", []string{"timeline"}}
+	renamed := viewSpec{"Ops", oldOverview.Panels}
+	reordered := viewSpec{"Overview", []string{"attention", "agents", "round", "timeline"}}
+	extra := viewSpec{"Ops", []string{"events"}}
+	for _, tc := range []struct {
+		name  string
+		saved []viewSpec
+		want  []viewSpec
+	}{
+		{"old defaults", []viewSpec{oldOverview, oldTimeline}, []viewSpec{{"View 1", oldTimeline.Panels}, {"View 2", oldOverview.Panels}}},
+		{"renamed view", []viewSpec{renamed, oldTimeline}, nil},
+		{"changed panels", []viewSpec{reordered, oldTimeline}, nil},
+		{"swapped views", []viewSpec{oldTimeline, oldOverview}, nil},
+		{"extra view", []viewSpec{oldOverview, oldTimeline, extra}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			want := tc.want
+			if want == nil {
+				want = tc.saved
+			}
+			path := filepath.Join(t.TempDir(), "layout.json")
+			before, err := json.Marshal(tc.saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, before, 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := loadViews(path)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("loadViews = %#v, %v; want %#v", got, err, want)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(after, before) {
+				t.Fatalf("saved layout was changed: %q, %v", after, err)
+			}
+		})
+	}
 }
 
 func TestPreviewCustomize(t *testing.T) {
