@@ -26,7 +26,7 @@
 
 ---
 - **<1 compilation per task on average** : batch compilation and runtime tests across agents
-- **0 additional LLM usage** : deterministic coordination, without a 'coordinator' agent
+- **no additional LLM usage** : deterministic coordination, without a 'coordinator' agent
 - **shared worktree** : task-level asset claims to prevent collisions during parallel work
 - **user/agent priority modes** : control when agents can interrupt your workflow
 - **opt-in coordination** : enabled per project, with optional registration per agent
